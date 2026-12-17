@@ -51,6 +51,7 @@ pub fn main() !void {
     try std.testing.expectError(error.ExecutionFailed, db.transaction("", add));
     try db.transaction("committed", add);
     try std.testing.expectEqual(1, try db.run(Users.delete(.postgres, .id), .{3}));
+    try @import("retry.zig").verify(db, "DO $$ BEGIN RAISE EXCEPTION 'serialization fixture' USING ERRCODE = '40001'; END $$");
     std.debug.print("PostgreSQL CRUD and transactions passed\n", .{});
 }
 
