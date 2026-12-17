@@ -49,11 +49,13 @@ pub fn select(comptime M: type, comptime d: Dialect, comptime sql: []const u8) t
     // Each predicate consumes at least three bytes (x=?).
     var filters: [sql.len / 3]M.Filter = undefined;
     var used: usize = 0;
-    var options = M.Options{};
+    var connector: ?M.Combine = null;
     p.space();
     if (p.rest.len != 0) {
         p.keyword("WHERE");
         while (true) {
+            var opens: usize = 0;
+            while (p.take("(")) opens += 1;
             const col = p.field(M.Field);
             p.space();
             const Op = @FieldType(M.Filter, "op");
@@ -69,16 +71,15 @@ pub fn select(comptime M: type, comptime d: Dialect, comptime sql: []const u8) t
                 if (!p.take("?")) @compileError("expected SQL parameter ?");
                 break :blk cmp;
             };
-            filters[used] = .{ .field = col, .op = op };
+            var closes: usize = 0;
+            while (p.take(")")) closes += 1;
+            filters[used] = .{ .field = col, .op = op, .connector = connector, .open_groups = opens, .close_groups = closes };
             used += 1;
             p.space();
             if (p.rest.len == 0) break;
             const token = p.word();
-            const mode: @FieldType(M.Options, "combine") = if (std.ascii.eqlIgnoreCase(token, "AND")) .all else if (std.ascii.eqlIgnoreCase(token, "OR")) .any else @compileError("expected AND or OR");
-            if (used > 1 and mode != options.combine) @compileError("mixed AND and OR are unsupported");
-            options.combine = mode;
+            connector = if (std.ascii.eqlIgnoreCase(token, "AND")) .all else if (std.ascii.eqlIgnoreCase(token, "OR")) .any else @compileError("expected AND or OR");
         }
     }
-    options.filters = filters[0..used];
-    return M.find(d, cols[0..n], options);
+    return M.find(d, cols[0..n], .{ .filters = filters[0..used] });
 }

@@ -24,10 +24,10 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
         try std.testing.expect(book.id == 10 and try matches.next() == null);
     }
     {
-        const Find = Authors.checkedSelect(d, "SELECT id FROM authors WHERE bio IS NULL OR id = ?");
-        var matches = try db.query(Find, .{99});
+        const Find = Authors.checkedSelect(d, "SELECT id FROM authors WHERE (bio IS NULL OR id = ?) AND id <> ?");
+        var matches = try db.query(Find, .{ 2, 1 });
         defer matches.close();
-        try std.testing.expectEqual(1, (try matches.next()).?.id);
+        try std.testing.expectEqual(2, (try matches.next()).?.id);
         try std.testing.expect(try matches.next() == null);
     }
     const List = Authors.join(d, Books, .left, .id, .author_id, &.{ .id, .bio }, &.{ .id, .title });

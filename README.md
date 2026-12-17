@@ -128,7 +128,7 @@ var matches = try db.query(Find, .{ 1, 10 });
 defer matches.close();
 ```
 
-The [shared example](examples/joins.zig) uses a literal SELECT on one model. List fields explicitly. Optional WHERE comparisons support `=`, `<>`, `<`, `<=`, `>` and `>=` plus `IS NULL` and `IS NOT NULL`. Use either AND or OR throughout a query. Mixing them is rejected. NULL checks consume no arguments. Bind each value with `?` even on PostgreSQL. The compiler checks model names, infers the result and argument types, and generates quoted SQL with driver-specific placeholders. Keywords ignore case. Identifiers match the model exactly. Wildcards, literals, comments, semicolons and joins are outside this subset. Use checkColumns separately to check the live schema.
+The [shared example](examples/joins.zig) uses a literal SELECT on one model. List fields explicitly. Optional WHERE comparisons support `=`, `<>`, `<`, `<=`, `>` and `>=` plus `IS NULL` and `IS NOT NULL`. Combine AND and OR with parentheses. AND binds more tightly than OR by default. For example, `(bio IS NULL OR id = ?) AND id <> ?` applies the exclusion to both alternatives. NULL checks consume no arguments. Bind each value with `?` even on PostgreSQL. The compiler checks model names, infers the result and argument types, and generates quoted SQL with driver-specific placeholders. Keywords ignore case. Identifiers match the model exactly. Wildcards, literals, comments, semicolons and joins are outside this subset. Use checkColumns separately to check the live schema.
 
 ## 한국어
 
@@ -205,4 +205,4 @@ MySQL과 MariaDB는 같은 연결에서 SHOW COLUMNS로 임시 테이블까지 �
 
 ### SELECT 컴파일 시점 검사
 
-[공통 예제](examples/joins.zig)의 `Books.checkedSelect`는 하나의 모델에서 명시한 필드만 조회합니다. WHERE에서 `=`, `<>`, `<`, `<=`, `>`, `>=` 비교와 `IS NULL`, `IS NOT NULL`을 지원합니다. 한 쿼리 안에서는 AND 또는 OR 중 하나만 사용하세요. NULL 검사에는 인자를 전달하지 않습니다. PostgreSQL에서도 값은 `?`로 표시합니다. 컴파일러가 모델과 대조해 결과와 인자 타입을 추론하고 DB에 맞는 SQL을 생성합니다. 키워드는 대소문자를 구분하지 않지만 테이블과 필드 이름은 모델과 일치해야 합니다. 별표, 리터럴 값, 주석, 세미콜론, JOIN은 지원하지 않습니다. 실제 DB 스키마 검사는 `checkColumns`로 별도 실행합니다.
+[공통 예제](examples/joins.zig)의 `Books.checkedSelect`는 하나의 모델에서 명시한 필드만 조회합니다. WHERE에서 `=`, `<>`, `<`, `<=`, `>`, `>=` 비교와 `IS NULL`, `IS NOT NULL`을 지원합니다. AND와 OR를 함께 쓰면 AND가 우선합니다. `(bio IS NULL OR id = ?) AND id <> ?`처럼 괄호로 묶으면 두 조건 모두에 ID 제외 조건이 적용됩니다. NULL 검사에는 인자를 전달하지 않습니다. PostgreSQL에서도 값은 `?`로 표시합니다. 컴파일러가 모델과 대조해 결과와 인자 타입을 추론하고 DB에 맞는 SQL을 생성합니다. 키워드는 대소문자를 구분하지 않지만 테이블과 필드 이름은 모델과 일치해야 합니다. 별표, 리터럴 값, 주석, 세미콜론, JOIN은 지원하지 않습니다. 실제 DB 스키마 검사는 `checkColumns`로 별도 실행합니다.
