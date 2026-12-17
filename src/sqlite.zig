@@ -1,0 +1,157 @@
+const std = @import("std");
+const c = @import("c.zig");
+const Db = @This();
+handle: *c.sqlite3,
+
+pub fn open(path: [:0]const u8) !Db {
+    var db: ?*c.sqlite3 = null;
+    if (c.sqlite3_open(path.ptr, &db) != c.SQLITE_OK) {
+        if (db) |handle| _ = c.sqlite3_close_v2(handle);
+        return error.OpenFailed;
+    }
+    return .{ .handle = db.? };
+}
+
+pub fn close(self: Db) void {
+    _ = c.sqlite3_close_v2(self.handle);
+}
+
+/// Execute trusted SQL, e.g. schema definitions. Use run/query for user data.
+pub fn exec(self: Db, sql: [:0]const u8) !void {
+    if (c.sqlite3_exec(self.handle, sql.ptr, null, null, null) != c.SQLITE_OK)
+        return error.ExecFailed;
+}
+
+fn prepare(self: Db, comptime Plan: type, args: Plan.Args) !*c.sqlite3_stmt {
+    if (@hasDecl(Plan, "dialect") and Plan.dialect != .sqlite) @compileError("expected SQLite plan");
+    var ptr: ?*c.sqlite3_stmt = null;
+    const sql: [:0]const u8 = Plan.sql;
+    if (c.sqlite3_prepare_v2(self.handle, sql.ptr, -1, &ptr, null) != c.SQLITE_OK)
+        return error.PrepareFailed;
+    const stmt = ptr orelse return error.EmptyStatement;
+    errdefer _ = c.sqlite3_finalize(stmt);
+    const fields = comptime std.meta.fieldNames(Plan.Args);
+    if (c.sqlite3_bind_parameter_count(stmt) != fields.len) return error.ParameterCount;
+    inline for (fields, 1..) |field, i| try bind(stmt, i, @field(args, field));
+    return stmt;
+}
+
+// SQLITE_TRANSIENT is the all-ones sentinel, not an aligned function pointer.
+// Use the ABI-compatible opaque pointer to pass it on strict-alignment targets.
+extern fn sqlite3_bind_text(stmt: *c.sqlite3_stmt, index: c_int, data: [*]const u8, len: c_int, destructor: ?*anyopaque) c_int;
+
+fn bind(stmt: *c.sqlite3_stmt, i: c_int, value: anytype) !void {
+    const T = @TypeOf(value);
+    const rc = if (@typeInfo(T) == .optional)
+        if (value) |v| return bind(stmt, i, v) else c.sqlite3_bind_null(stmt, i)
+    else if (T == i64)
+        c.sqlite3_bind_int64(stmt, i, value)
+    else if (T == f64)
+        c.sqlite3_bind_double(stmt, i, value)
+    else if (T == bool)
+        c.sqlite3_bind_int(stmt, i, @intFromBool(value))
+    else if (T == []const u8)
+        sqlite3_bind_text(stmt, i, if (value.len == 0) "" else value.ptr, std.math.cast(c_int, value.len) orelse return error.TextTooLong, @ptrFromInt(std.math.maxInt(usize)))
+    else
+        @compileError("unsupported SQLite parameter: " ++ @typeName(T));
+    if (rc != c.SQLITE_OK) return error.BindFailed;
+}
+
+pub fn run(self: Db, comptime Plan: type, args: Plan.Args) !usize {
+    const stmt = try self.prepare(Plan, args);
+    defer _ = c.sqlite3_finalize(stmt);
+    if (c.sqlite3_column_count(stmt) != 0) return error.ExpectedWrite;
+    if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.WriteFailed;
+    return @intCast(c.sqlite3_changes(self.handle));
+}
+
+pub fn query(self: Db, comptime Plan: type, args: Plan.Args) !Cursor(Plan.Row) {
+    const stmt = try self.prepare(Plan, args);
+    errdefer _ = c.sqlite3_finalize(stmt);
+    if (c.sqlite3_column_count(stmt) != std.meta.fieldNames(Plan.Row).len) return error.ColumnCount;
+    return .{ .stmt = stmt };
+}
+
+pub fn Cursor(comptime Row: type) type {
+    return struct {
+        stmt: *c.sqlite3_stmt,
+        done: bool = false,
+
+        pub fn close(self: @This()) void {
+            _ = c.sqlite3_finalize(self.stmt);
+        }
+
+        /// Text slices are borrowed until the next step or close.
+        pub fn next(self: *@This()) !?Row {
+            if (self.done) return null;
+            self.done = true;
+            switch (c.sqlite3_step(self.stmt)) {
+                c.SQLITE_DONE => return null,
+                c.SQLITE_ROW => {},
+                else => return error.ReadFailed,
+            }
+            var row: Row = undefined;
+            inline for (comptime std.meta.fieldNames(Row), 0..) |field, i| {
+                @field(row, field) = try read(@FieldType(Row, field), self.stmt, i);
+            }
+            self.done = false;
+            return row;
+        }
+    };
+}
+
+fn read(comptime T: type, stmt: *c.sqlite3_stmt, i: c_int) !T {
+    const kind = c.sqlite3_column_type(stmt, i);
+    if (@typeInfo(T) == .optional) {
+        if (kind == c.SQLITE_NULL) return null;
+        return try read(@typeInfo(T).optional.child, stmt, i);
+    }
+    if (kind == c.SQLITE_NULL) return error.UnexpectedNull;
+    if (T == i64 or T == bool) {
+        if (kind != c.SQLITE_INTEGER) return error.ColumnType;
+        const n = c.sqlite3_column_int64(stmt, i);
+        if (T == i64) return n;
+        return switch (n) {
+            0 => false,
+            1 => true,
+            else => error.InvalidBoolean,
+        };
+    }
+    if (T == f64) {
+        if (kind != c.SQLITE_FLOAT and kind != c.SQLITE_INTEGER) return error.ColumnType;
+        return c.sqlite3_column_double(stmt, i);
+    }
+    if (T == []const u8) {
+        if (kind != c.SQLITE_TEXT) return error.ColumnType;
+        const ptr = c.sqlite3_column_text(stmt, i) orelse return error.OutOfMemory;
+        return ptr[0..@intCast(c.sqlite3_column_bytes(stmt, i))];
+    }
+    @compileError("unsupported SQLite column: " ++ @typeName(T));
+}
+
+test "SQLite copies text parameters, handles nullable values and rejects invalid booleans" {
+    const db = try open(":memory:");
+    defer db.close();
+    const Plan = struct {
+        pub const Args = struct { text: []const u8, n: ?i64, flag: bool, score: f64 };
+        pub const Row = Args;
+        pub const sql = "SELECT ?, ?, ?, ?";
+    };
+    var bytes = [_]u8{ 'a', 0, 'b' };
+    var cursor = try db.query(Plan, .{ .text = &bytes, .n = 42, .flag = true, .score = 1.5 });
+    defer cursor.close();
+    bytes[0] = 'z';
+    const row = (try cursor.next()).?;
+    try std.testing.expectEqualStrings("a\x00b", row.text);
+    try std.testing.expect(row.n == 42 and row.flag and row.score == 1.5);
+    try std.testing.expect(try cursor.next() == null);
+    try std.testing.expect(try cursor.next() == null);
+    const Bad = struct {
+        pub const Args = struct {};
+        pub const Row = struct { flag: bool };
+        pub const sql = "SELECT 2";
+    };
+    var bad = try db.query(Bad, .{});
+    defer bad.close();
+    try std.testing.expectError(error.InvalidBoolean, bad.next());
+}

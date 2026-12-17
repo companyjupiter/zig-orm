@@ -1,0 +1,18 @@
+const std = @import("std");
+const orm = @import("orm");
+const Users = orm.Model("users", struct { id: i64, name: []const u8, age: ?i64 });
+pub fn main() !void {
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    try db.exec("CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INTEGER)");
+    _ = try db.run(Users.insert(.sqlite), .{ 1, "Ada", null });
+    _ = try db.run(Users.update(.sqlite, .age, .id), .{ 36, 1 });
+    {
+        const Find = Users.select(.sqlite, &.{ .name, .age }, .id);
+        var rows = try db.query(Find, .{1});
+        defer rows.close();
+        while (try rows.next()) |user| std.debug.print("{s} age {?d}\n", .{ user.name, user.age });
+    }
+    _ = try db.run(Users.delete(.sqlite, .id), .{1});
+    std.debug.print("{s}\n", .{Users.select(.postgres, &.{.name}, .id).sql});
+}

@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+zig_bin=${ZIG:-zig}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+check() {
+    cat > "$tmp/check.zig" <<ZIG
+const orm = @import("orm");
+const U = orm.Model("users", struct { id: i64, name: []const u8 });
+test {
+    $1
+}
+ZIG
+    if "$zig_bin" test -fno-emit-bin --dep orm -Mroot="$tmp/check.zig" -Morm=src/root.zig 2>"$tmp/log"; then
+        echo "Unexpected success: $1" >&2
+        exit 1
+    fi
+    grep -F "$2" "$tmp/log" || { cat "$tmp/log"; exit 1; }
+}
+check '_ = U.delete(.sqlite, .missing);' "has no member named 'missing'"
+check 'const args: U.delete(.sqlite, .id).Args = .{"bad"}; _ = args;' "expected type 'i64'"

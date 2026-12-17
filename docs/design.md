@@ -1,6 +1,6 @@
 # Architecture decision 001 · Typed relational core
 
-Use Zig 0.14.1. Model(table, Row) derives a field enum from the struct. Static statements compile into sentinel-terminated SQL literals. Each operation returns a plan type exposing SQL, parameter tuple and result type. Values only enter the driver at bind time. Validate identifiers with a conservative ASCII grammar. Quote identifiers per dialect and number PostgreSQL parameters in binding order.
+Use Zig 0.17.1. Model(table, Row) derives a field enum from the struct. Static statements compile into sentinel-terminated SQL literals. Each operation returns a plan type exposing SQL, parameter tuple and result type. Values only enter the driver at bind time. Validate identifiers with a conservative ASCII grammar. Quote identifiers per dialect and number PostgreSQL parameters in binding order.
 
 Start with equality on one required field for reads and targeted writes. Projection types are anonymous named-field structs. No implicit primary keys, joins, lazy fetches or global allocator. The SQLite adapter owns connections and prepared statements. Text inputs are copied by SQLite and text results are borrowed through the next cursor step or close. Drivers can allocate. Only statement generation promises no runtime allocation.
 
