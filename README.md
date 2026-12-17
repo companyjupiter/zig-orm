@@ -8,6 +8,7 @@ Build SQL from Zig structs at compile time. Bind values separately and stream on
 | --- | --- | --- |
 | SQLite | In-memory CRUD tested | Yes |
 | PostgreSQL | Optional libpq CRUD (17.5) | Numbered parameters |
+| CockroachDB | Experimental single-node CRUD (23.1.30) | PostgreSQL plans via libpq |
 | MySQL / MariaDB | Prepared CRUD via Connector/C | CRUD and duplicate-key update |
 
 Run from the repository root.
@@ -164,6 +165,12 @@ _ = try db.run(ByAuthor, .{});
 
 The [shared example](examples/joins.zig) creates a composite index. Use `.{ .unique = true }` for a unique index. Existing duplicate values may prevent creation. For MySQL and MariaDB TEXT columns, specify a positive character count such as `.{ .field = .label, .prefix = 3 }`. A unique prefix rejects both `abc-one` and `abc-two` coexisting, as the [client example](examples/mysql_client.zig) demonstrates. The server enforces byte limits for the selected character set. Index creation can implicitly commit a transaction on those engines. Run it outside transaction callbacks. `checkColumns` does not inspect indexes.
 
+### CockroachDB compatibility example
+
+Build with the PostgreSQL option above. With the CockroachDB 23.1.30 binary on PATH, run `sh examples/check-cockroach.sh`. Alternatively set `COCKROACH` to its executable path. The script starts an ephemeral in-memory node on random loopback ports without TLS or authentication and stops it on exit. Use an isolated development machine.
+
+The [example](examples/cockroach.zig) uses `orm.Postgres` and `.postgres` plans for batch insertion, nullable reads, updates, deletes and callback rollback. It enables temporary tables for its session. Multi-node transactions, automatic retries and catalog checks are unverified.
+
 ## 한국어
 
 Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 바인딩합니다. 조회할 필드를 선택하면 해당 필드만 담은 결과 타입이 생성됩니다. 초기 개발 단계이며 Zig 0.17.1과 SQLite 3 개발 헤더 및 라이브러리가 필요합니다.
@@ -252,3 +259,9 @@ MySQL과 MariaDB는 같은 연결에서 SHOW COLUMNS로 임시 테이블까지 �
 ### 인덱스 생성
 
 [공통 예제](examples/joins.zig)는 `Books.createIndex`로 저자 ID는 오름차순, 책 ID는 내림차순인 복합 인덱스를 생성합니다. 마지막 인자에 `.{ .unique = true }`를 지정하면 고유 인덱스를 만들며 기존 데이터에 중복이 있으면 실패할 수 있습니다. MySQL과 MariaDB의 TEXT 인덱스에는 `.{ .field = .label, .prefix = 3 }`처럼 양의 정수로 문자 수를 지정하세요. [클라이언트 예제](examples/mysql_client.zig)에서 고유 인덱스는 앞 세 글자가 같은 `abc-one`과 `abc-two`의 중복 저장을 거부합니다. 문자셋에 따른 바이트 한도는 서버가 검사합니다. 인덱스 생성이 암묵적 커밋을 일으킬 수 있으므로 트랜잭션 콜백 밖에서 실행하세요. `checkColumns`는 인덱스를 검사하지 않습니다.
+
+### CockroachDB 호환성 예제
+
+PostgreSQL 옵션으로 빌드한 뒤 CockroachDB 23.1.30 실행 파일을 PATH에 두거나 `COCKROACH`에 경로를 지정하고 `sh examples/check-cockroach.sh`를 실행하세요. 이 스크립트는 로컬 임의 포트에서 인증과 TLS 없이 메모리 전용 노드를 실행한 뒤 종료하므로 격리된 개발 환경에서 사용하세요.
+
+[예제](examples/cockroach.zig)는 기존 PostgreSQL 어댑터와 쿼리를 재사용합니다. 임시 테이블에서 일괄 삽입, NULL 조회, 수정, 삭제, 롤백을 검증합니다. 다중 노드 트랜잭션과 자동 재시도, 카탈로그 검사는 검증하지 않았습니다.
