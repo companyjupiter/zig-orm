@@ -169,7 +169,13 @@ The [shared example](examples/joins.zig) creates a composite index. Use `.{ .uni
 
 Build with the PostgreSQL option above. With the CockroachDB 23.1.30 binary on PATH, run `sh examples/check-cockroach.sh`. Alternatively set `COCKROACH` to its executable path. The script starts an ephemeral in-memory node on random loopback ports without TLS or authentication and stops it on exit. Use an isolated development machine.
 
-The [example](examples/cockroach.zig) uses `orm.Postgres` and `.postgres` plans for batch insertion, nullable reads, updates, deletes and callback rollback. It enables temporary tables for its session. Multi-node transactions, automatic retries and catalog checks are unverified.
+The [example](examples/cockroach.zig) uses `orm.Postgres` and `.postgres` plans for batch insertion, nullable reads, updates, deletes and callback rollback. It enables temporary tables for its session. Multi-node transactions and catalog checks are unverified.
+
+### PostgreSQL and CockroachDB serialization retries
+
+Use `try db.transactionRetry(3, context, callback)` for up to three attempts including the first. The adapter maps SQLSTATE 40001 to `error.SerializationFailure`. Only this error triggers immediate replay of the entire callback on an idle connection. Zero attempts is invalid. Other failures, including uncertain commits, return immediately. Plain `transaction` still runs once.
+
+Propagate database errors and reserve `SerializationFailure` for the driver. Keep external effects such as sending email outside the callback. Database rollback does not undo changes to Zig state. The [retry example](examples/retry.zig) tests exhaustion, eventual success and a non-retryable duplicate key using server-generated failures.
 
 ## 한국어
 
@@ -264,4 +270,10 @@ MySQL과 MariaDB는 같은 연결에서 SHOW COLUMNS로 임시 테이블까지 �
 
 PostgreSQL 옵션으로 빌드한 뒤 CockroachDB 23.1.30 실행 파일을 PATH에 두거나 `COCKROACH`에 경로를 지정하고 `sh examples/check-cockroach.sh`를 실행하세요. 이 스크립트는 로컬 임의 포트에서 인증과 TLS 없이 메모리 전용 노드를 실행한 뒤 종료하므로 격리된 개발 환경에서 사용하세요.
 
-[예제](examples/cockroach.zig)는 기존 PostgreSQL 어댑터와 쿼리를 재사용합니다. 임시 테이블에서 일괄 삽입, NULL 조회, 수정, 삭제, 롤백을 검증합니다. 다중 노드 트랜잭션과 자동 재시도, 카탈로그 검사는 검증하지 않았습니다.
+[예제](examples/cockroach.zig)는 기존 PostgreSQL 어댑터와 쿼리를 재사용합니다. 임시 테이블에서 일괄 삽입, NULL 조회, 수정, 삭제, 롤백을 검증합니다. 다중 노드 트랜잭션과 카탈로그 검사는 검증하지 않았습니다.
+
+### PostgreSQL과 CockroachDB 직렬화 실패 재시도
+
+`try db.transactionRetry(3, context, callback)`은 첫 실행을 포함해 최대 세 번 시도합니다. SQLSTATE 40001에 해당하는 `error.SerializationFailure`가 전달되고 연결이 유휴 상태일 때만 콜백 전체를 즉시 다시 실행합니다. 0회는 허용하지 않으며 커밋 결과가 불확실하거나 다른 오류가 발생하면 재시도하지 않습니다. 기존 `transaction`은 한 번만 실행합니다.
+
+콜백에서는 DB 오류를 그대로 전달하고 직접 `SerializationFailure`를 반환하지 마세요. 롤백해도 Zig 변수의 변경이나 메일 발송은 취소되지 않으므로 외부 작업은 성공 후에 실행하세요. [재시도 예제](examples/retry.zig)에서 횟수 소진, 재시도 성공, 중복 키 오류를 검증합니다.

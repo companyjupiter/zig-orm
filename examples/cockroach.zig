@@ -35,5 +35,6 @@ pub fn main(init: std.process.Init) !void {
     defer rows.close();
     try std.testing.expectEqual(@as(?f64, 1.25), (try rows.next()).?.score);
     try std.testing.expectEqual(1, try db.run(Items.delete(.postgres, .id), .{1}));
+    try @import("retry.zig").verify(db, "SELECT crdb_internal.force_retry('1h'::INTERVAL)");
     std.debug.print("CockroachDB CRUD and rollback passed\n", .{});
 }

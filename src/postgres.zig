@@ -8,6 +8,7 @@ extern fn PQconnectdb([*:0]const u8) ?*Conn;
 extern fn PQfinish(*Conn) void;
 extern fn PQstatus(*Conn) c_int;
 extern fn PQexecParams(*Conn, [*:0]const u8, c_int, [*]const c_uint, [*]const ?[*]const u8, [*]const c_int, [*]const c_int, c_int) ?*Result;
+extern fn PQresultErrorField(*Result, c_int) ?[*:0]const u8;
 extern fn PQclear(*Result) void;
 extern fn PQresultStatus(*Result) c_int;
 extern fn PQcmdTuples(*Result) [*:0]const u8;
@@ -72,7 +73,13 @@ fn execute(self: Db, comptime P: type, args: P.Args, expected: c_int) !*Result {
     }
     const result = PQexecParams(self.handle, P.sql.ptr, n, &types, &values, &lengths, &formats, 1) orelse return error.ExecutionFailed;
     errdefer PQclear(result);
-    if (PQresultStatus(result) != expected) return error.ExecutionFailed;
+    if (PQresultStatus(result) != expected) {
+        // PG_DIAG_SQLSTATE remains valid only until PQclear.
+        if (PQresultErrorField(result, 'C')) |state| {
+            if (std.mem.eql(u8, std.mem.span(state), "40001")) return error.SerializationFailure;
+        }
+        return error.ExecutionFailed;
+    }
     return result;
 }
 pub fn run(self: Db, comptime P: type, args: P.Args) !usize {
@@ -166,6 +173,21 @@ pub fn transaction(self: Db, context: anytype, comptime callback: anytype) !void
         try self.rollback();
         return err;
     };
+}
+
+/// Replay the entire callback only on SerializationFailure. The first attempt counts.
+/// Keep external effects outside the callback and propagate database errors.
+pub fn transactionRetry(self: Db, max_attempts: u8, context: anytype, comptime callback: anytype) !void {
+    if (max_attempts == 0) return error.InvalidAttemptLimit;
+    var remaining = max_attempts;
+    while (true) {
+        remaining -= 1;
+        self.transaction(context, callback) catch |err| {
+            if (err == error.SerializationFailure and remaining > 0 and PQtransactionStatus(self.handle) == .idle) continue;
+            return err;
+        };
+        return;
+    }
 }
 
 /// Resolve the quoted table via the connection's search path, including pg_temp.
