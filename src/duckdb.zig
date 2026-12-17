@@ -1,0 +1,153 @@
+// DuckDB 1.4 C ABI. Text borrows the current data chunk.
+const std = @import("std");
+const Db = @This();
+const Database = opaque {};
+const Connection = opaque {};
+const Statement = opaque {};
+const Result = extern struct {
+    legacy_counts: [3]u64,
+    legacy_columns: ?*anyopaque,
+    legacy_error: ?[*:0]u8,
+    internal: ?*anyopaque,
+};
+const Text = extern struct { length: u32, prefix: [4]u8, tail: [8]u8 align(8) };
+const Chunk = opaque {};
+const Vector = opaque {};
+database: *Database,
+connection: *Connection,
+extern fn duckdb_open([*:0]const u8, *?*Database) c_int;
+extern fn duckdb_close(*?*Database) void;
+extern fn duckdb_connect(*Database, *?*Connection) c_int;
+extern fn duckdb_disconnect(*?*Connection) void;
+extern fn duckdb_prepare(*Connection, [*:0]const u8, *?*Statement) c_int;
+extern fn duckdb_destroy_prepare(*?*Statement) void;
+extern fn duckdb_nparams(*Statement) u64;
+extern fn duckdb_bind_null(*Statement, u64) c_int;
+extern fn duckdb_bind_int64(*Statement, u64, i64) c_int;
+extern fn duckdb_bind_boolean(*Statement, u64, bool) c_int;
+extern fn duckdb_bind_double(*Statement, u64, f64) c_int;
+extern fn duckdb_bind_varchar_length(*Statement, u64, [*]const u8, u64) c_int;
+extern fn duckdb_execute_prepared(*Statement, *Result) c_int;
+extern fn duckdb_destroy_result(*Result) void;
+extern fn duckdb_rows_changed(*Result) u64;
+extern fn duckdb_column_count(*Result) u64;
+extern fn duckdb_column_type(*Result, u64) c_int;
+extern fn duckdb_fetch_chunk(Result) ?*Chunk;
+extern fn duckdb_destroy_data_chunk(*?*Chunk) void;
+extern fn duckdb_data_chunk_get_size(*Chunk) u64;
+extern fn duckdb_data_chunk_get_vector(*Chunk, u64) *Vector;
+extern fn duckdb_vector_get_data(*Vector) *anyopaque;
+extern fn duckdb_vector_get_validity(*Vector) ?[*]u64;
+extern fn duckdb_validity_row_is_valid([*]u64, u64) bool;
+extern fn duckdb_string_t_data(*Text) [*]const u8;
+extern fn duckdb_result_error(*Result) ?[*:0]const u8;
+
+pub fn open(path: [:0]const u8) !Db {
+    if (std.mem.findScalar(u8, path, 0) != null) return error.InvalidPath;
+    var database: ?*Database = null;
+    if (duckdb_open(path.ptr, &database) != 0) return error.OpenFailed;
+    errdefer duckdb_close(&database);
+    var connection: ?*Connection = null;
+    if (duckdb_connect(database.?, &connection) != 0) return error.ConnectionFailed;
+    return .{ .database = database.?, .connection = connection.? };
+}
+pub fn close(self: Db) void {
+    var connection: ?*Connection = self.connection;
+    var database: ?*Database = self.database;
+    duckdb_disconnect(&connection);
+    duckdb_close(&database);
+}
+fn bind(stmt: *Statement, i: u64, value: anytype) !void {
+    const T = @TypeOf(value);
+    const rc = if (@typeInfo(T) == .optional)
+        if (value) |v| return bind(stmt, i, v) else duckdb_bind_null(stmt, i)
+    else if (T == i64 or T == u32) duckdb_bind_int64(stmt, i, value) else if (T == bool) duckdb_bind_boolean(stmt, i, value) else if (T == f64) duckdb_bind_double(stmt, i, value) else if (T == []const u8) duckdb_bind_varchar_length(stmt, i, if (value.len == 0) "" else value.ptr, value.len) else @compileError("unsupported DuckDB parameter");
+    if (rc != 0) return error.BindFailed;
+}
+fn execute(self: Db, comptime P: type, args: P.Args) !Result {
+    if (P.dialect != .duckdb) @compileError("expected DuckDB plan");
+    var stmt: ?*Statement = null;
+    defer duckdb_destroy_prepare(&stmt);
+    if (duckdb_prepare(self.connection, P.sql.ptr, &stmt) != 0) return error.PrepareFailed;
+    const fields = comptime std.meta.fieldNames(P.Args);
+    if (duckdb_nparams(stmt.?) != fields.len) return error.ParameterCount;
+    inline for (fields, 1..) |name, i| try bind(stmt.?, i, @field(args, name));
+    var result = std.mem.zeroes(Result);
+    errdefer duckdb_destroy_result(&result);
+    if (duckdb_execute_prepared(stmt.?, &result) != 0) return error.ExecutionFailed;
+    return result;
+}
+pub fn run(self: Db, comptime P: type, args: P.Args) !u64 {
+    if (P.Row != void) @compileError("expected DuckDB write");
+    var result = try self.execute(P, args);
+    defer duckdb_destroy_result(&result);
+    return duckdb_rows_changed(&result);
+}
+fn base(comptime T: type) type {
+    return if (@typeInfo(T) == .optional) @typeInfo(T).optional.child else T;
+}
+pub fn query(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
+    var result = try self.execute(P, args);
+    errdefer duckdb_destroy_result(&result);
+    const fields = comptime std.meta.fieldNames(P.Row);
+    if (duckdb_column_count(&result) != fields.len) return error.ColumnCount;
+    inline for (fields, 0..) |name, i| {
+        const id: c_int = switch (base(@FieldType(P.Row, name))) {
+            bool => 1,
+            i64 => 5,
+            f64 => 11,
+            []const u8 => 17,
+            else => @compileError("unsupported DuckDB column"),
+        };
+        if (duckdb_column_type(&result, i) != id) return error.ColumnType;
+    }
+    return .{ .result = result };
+}
+pub fn Cursor(comptime Row: type) type {
+    return struct {
+        result: Result,
+        chunk: ?*Chunk = null,
+        index: usize = 0,
+        done: bool = false,
+        pub fn close(self: *@This()) void {
+            if (self.chunk != null) duckdb_destroy_data_chunk(&self.chunk);
+            duckdb_destroy_result(&self.result);
+        }
+        pub fn next(self: *@This()) !?Row {
+            if (self.done) return null;
+            if (self.chunk == null or self.index >= duckdb_data_chunk_get_size(self.chunk.?)) {
+                if (self.chunk != null) duckdb_destroy_data_chunk(&self.chunk);
+                self.chunk = duckdb_fetch_chunk(self.result);
+                if (self.chunk == null) {
+                    self.done = true;
+                    if (duckdb_result_error(&self.result) != null) return error.FetchFailed;
+                    return null;
+                }
+                self.index = 0;
+            }
+            var row: Row = undefined;
+            inline for (comptime std.meta.fieldNames(Row), 0..) |name, i| {
+                const T = @FieldType(Row, name);
+                const vector = duckdb_data_chunk_get_vector(self.chunk.?, i);
+                const valid = if (duckdb_vector_get_validity(vector)) |bits| duckdb_validity_row_is_valid(bits, self.index) else true;
+                if (!valid) {
+                    if (@typeInfo(T) != .optional) return error.UnexpectedNull;
+                    @field(row, name) = null;
+                } else {
+                    const data = duckdb_vector_get_data(vector);
+                    const F = base(T);
+                    if (F == []const u8) {
+                        const strings: [*]Text = @ptrCast(@alignCast(data));
+                        const str = &strings[self.index];
+                        @field(row, name) = duckdb_string_t_data(str)[0..str.length];
+                    } else {
+                        const values: [*]const F = @ptrCast(@alignCast(data));
+                        @field(row, name) = values[self.index];
+                    }
+                }
+            }
+            self.index += 1;
+            return row;
+        }
+    };
+}

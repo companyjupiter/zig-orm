@@ -2,6 +2,7 @@ const std = @import("std");
 pub const Db = @import("sqlite.zig");
 pub const Dialect = enum {
     sqlite,
+    duckdb,
     postgres,
     mysql,
     mariadb,
@@ -367,3 +368,4 @@ test {
 }
 pub const Postgres = @import("postgres.zig");
 pub const MySql = @import("mysql.zig");
+pub const DuckDb = @import("duckdb.zig");

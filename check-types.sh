@@ -68,3 +68,4 @@ check '_ = U.createIndex(.sqlite,"idx;DROP",&.{.{.field=.id}},.{});' 'invalid SQ
 check '_ = U.createIndex(.mysql,"idx",&.{.{.field=.name,.prefix=0}},.{});' 'index prefix must be positive'
 check '_ = U.createIndex(.mariadb,"idx",&.{.{.field=.id,.prefix=3}},.{});' 'index prefixes require a TEXT field'
 check '_ = U.createIndex(.postgres,"idx",&.{.{.field=.name,.prefix=3}},.{});' 'index prefixes require MySQL or MariaDB'
+check 'const db: orm.DuckDb = undefined; _ = try db.run(U.delete(.sqlite, .id), .{1});' 'expected DuckDB plan'
