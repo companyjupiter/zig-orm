@@ -71,3 +71,6 @@ check '_ = U.createIndex(.postgres,"idx",&.{.{.field=.name,.prefix=3}},.{});' 'i
 check 'const db: orm.DuckDb = undefined; _ = try db.run(U.delete(.sqlite, .id), .{1});' 'expected DuckDB plan'
 check '_ = U.onConflictMany(.duckdb,2,&.{.id},&.{.name,.name});' 'duplicate conflict update'
 check '_ = U.onConflictMany(.postgres,0,&.{.id},&.{});' 'empty insert batch'
+check '_ = U.onDuplicateMany(.mysql,2,&.{});' 'empty duplicate update list'
+check '_ = U.onDuplicateMany(.mariadb,2,&.{.name,.name});' 'duplicate update field'
+check '_ = U.onDuplicateMany(.sqlite,2,&.{.name});' 'onDuplicateMany requires MySQL or MariaDB'

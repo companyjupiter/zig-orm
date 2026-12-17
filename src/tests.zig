@@ -309,3 +309,11 @@ test "batch conflicts keep continuous parameter numbers and reuse insert argumen
     try t.expect(Save.Args == U.insertMany(.postgres, 2).Args);
     try t.expectEqualStrings("INSERT INTO \"users\" (\"id\", \"name\", \"age\") VALUES ($1, $2, $3), ($4, $5, $6) ON CONFLICT (\"id\") DO UPDATE SET \"age\" = excluded.\"age\"", Save.sql);
 }
+
+test "duplicate batches keep incoming values distinct from a same-named table" {
+    const M = orm.Model("incoming", struct { id: i64, name: []const u8, age: ?i64 });
+    const Save = M.onDuplicateMany(.mysql, 2, &.{ .name, .age });
+    try t.expect(Save.Args == M.insertMany(.mysql, 2).Args);
+    try t.expect(std.mem.endsWith(u8, Save.sql, "AS `incoming_row` ON DUPLICATE KEY UPDATE `name` = `incoming_row`.`name`, `age` = `incoming_row`.`age`"));
+    try t.expect(std.mem.endsWith(u8, M.onDuplicateMany(.mariadb, 2, &.{.age}).sql, "ON DUPLICATE KEY UPDATE `age` = VALUES(`age`)"));
+}

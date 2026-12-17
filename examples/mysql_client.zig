@@ -6,7 +6,12 @@ pub fn main(init: std.process.Init) !void {
     const password = try init.arena.allocator().dupeSentinel(u8, init.environ_map.get("ORM_PASSWORD") orelse return error.MissingPassword, 0);
     const db = try orm.MySql.open(.{ .host = "127.0.0.1", .port = port, .user = "fixture", .database = "fixture", .password = password });
     defer db.close();
-    try @import("joins.zig").verify(db, .mysql);
+    const engine = init.environ_map.get("ORM_ENGINE") orelse return error.MissingEngine;
+    if (std.mem.eql(u8, engine, "mariadb")) {
+        try @import("joins.zig").verify(db, .mariadb);
+    } else if (std.mem.eql(u8, engine, "mysql")) {
+        try @import("joins.zig").verify(db, .mysql);
+    } else return error.UnknownEngine;
     try db.exec("CREATE TEMPORARY TABLE items(id BIGINT PRIMARY KEY,name VARBINARY(128),active BOOLEAN,score DOUBLE) ENGINE=InnoDB");
     const Metrics = orm.Model("order", struct { id: i64, active: bool, score: ?f64 });
     try std.testing.expectError(error.NoVisibleColumns, db.checkColumns(Metrics));

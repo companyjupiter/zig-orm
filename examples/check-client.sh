@@ -13,7 +13,7 @@ for i in $(seq 1 90); do
     if docker exec -e MYSQL_PWD="$ORM_PASSWORD" "$container" "$1" -h127.0.0.1 -ufixture fixture -e 'SELECT 1' >/dev/null 2>&1; then
         ORM_PORT=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "3306/tcp") 0).HostPort}}' "$container")
         export ORM_PORT
-        ./zig-out/bin/mysql-client
+        ORM_ENGINE="$1" ./zig-out/bin/mysql-client
         exit 0
     fi
     sleep 1
