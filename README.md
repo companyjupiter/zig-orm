@@ -38,6 +38,10 @@ Insert arguments follow struct declaration order. Updates take the new value the
 
 [Transfers](examples/transfer.zig) use `try db.transaction(context, callback)`. The callback receives the connection and context. Close cursors before returning. A callback or commit error triggers rollback. Reserve the connection for the callback and avoid nested transactions.
 
+### Caller-owned results
+
+[Batch example](examples/batch.zig) uses `try db.fetchInto(Plan, args, &rows, &text)` to read the entire result. Text (including optional fields) is copied into the byte buffer before each cursor step. Keep both buffers alive and unchanged while reading. Insufficient capacity returns `RowBufferTooSmall` or `TextBufferTooSmall`. Discard partial contents on error. Use a cursor for unbounded results.
+
 ## 한국어
 
 Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 바인딩합니다. 조회할 필드를 선택하면 해당 필드만 담은 결과 타입이 생성됩니다. 초기 개발 단계이며 Zig 0.17.1과 SQLite 3 개발 헤더 및 라이브러리가 필요합니다.
@@ -56,3 +60,7 @@ Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 �
 [조건 조회 예제](examples/filters.zig)는 나이와 ID로 필터링한 뒤 나이가 가장 많은 한 명을 조회합니다. `find`는 기본적으로 AND를 사용하며 `.combine = .any`로 OR를 선택할 수 있습니다. 조건이 없으면 전체를 조회합니다. 값은 필터 순서대로 넣되 `.is_null`과 `.is_not_null`은 건너뜁니다.
 
 [송금 예제](examples/transfer.zig)는 수취인이 없으면 출금을 취소합니다. `db.transaction(context, callback)`은 콜백이나 커밋이 실패하면 롤백합니다. 콜백에서 연결을 독점하고 반환 전에 커서를 닫으세요. 중첩 트랜잭션은 지원하지 않습니다.
+
+### 호출자가 제공하는 버퍼로 조회
+
+[일괄 조회 예제](examples/batch.zig)는 `try db.fetchInto(Plan, args, &rows, &text)`로 결과 전체를 읽습니다. 문자열은 다음 행으로 이동하기 전에 바이트 버퍼에 복사하므로 DB를 닫은 뒤에도 읽을 수 있습니다. 결과를 사용하는 동안 두 버퍼를 유지하고 덮어쓰지 마세요. 공간이 부족하면 `RowBufferTooSmall` 또는 `TextBufferTooSmall`이 발생합니다. 오류 시 부분 결과는 버리고, 크기를 예측하기 어려운 조회에는 커서를 사용하세요.

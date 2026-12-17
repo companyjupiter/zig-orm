@@ -43,3 +43,27 @@ test "null predicates skip slots and OR returns the highest matching id" {
     try t.expectEqual(@as(i64, 2), (try rows.next()).?.id);
     try t.expect(try rows.next() == null);
 }
+
+test "fetchInto owns text after close and rejects partial results" {
+    const People = orm.Model("people", struct { id: i64, name: []const u8, alias: ?[]const u8 });
+    const List = People.find(.sqlite, &.{ .id, .name, .alias }, .{ .order_by = .id });
+    var rows: [2]List.Row = undefined;
+    var text: [6]u8 = undefined;
+    const result = blk: {
+        const db = try orm.Db.open(":memory:");
+        defer db.close();
+        try db.exec("CREATE TABLE people(id INTEGER,name TEXT,alias TEXT)");
+        try t.expectEqual(0, (try db.fetchInto(List, .{}, rows[0..0], text[0..0])).len);
+        _ = try db.run(People.insert(.sqlite), .{ 1, "a\x00b", null });
+        _ = try db.run(People.insert(.sqlite), .{ 2, "", "별" });
+        try t.expectError(error.RowBufferTooSmall, db.fetchInto(List, .{}, rows[0..1], &text));
+        try t.expectError(error.TextBufferTooSmall, db.fetchInto(List, .{}, &rows, text[0..5]));
+        break :blk try db.fetchInto(List, .{}, &rows, &text);
+    };
+    try t.expectEqual(2, result.len);
+    try t.expectEqualStrings("a\x00b", result[0].name);
+    try t.expect(result[0].alias == null);
+    try t.expectEqualStrings("", result[1].name);
+    try t.expectEqualStrings("별", result[1].alias.?);
+    try t.expect(result[1].alias.?.ptr == text[3..].ptr);
+}
