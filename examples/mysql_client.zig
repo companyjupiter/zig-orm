@@ -11,7 +11,38 @@ pub fn main(init: std.process.Init) !void {
     try std.testing.expectEqual(1, try db.run(Items.insert(.mysql), .{ -7, name, true, null }));
     try std.testing.expectEqual(1, try db.run(Items.update(.mysql, .score, .id), .{ -3.25, -7 }));
     try std.testing.expectEqual(2, try db.run(Items.onDuplicateUpdate(.mysql, .active), .{ -7, "", true, null, false }));
+    _ = try db.run(Items.insert(.mariadb), .{ 8, "", true, null });
+    {
+        var rows = try db.query(Items.find(.mysql, &.{ .id, .name, .active, .score }, .{ .filters = &.{.{ .field = .id, .op = .gte }}, .order_by = .id }), .{-7});
+        defer rows.close();
+        const first = (try rows.next()).?;
+        try std.testing.expectEqualStrings(name, first.name);
+        try std.testing.expect(first.id == -7 and !first.active and first.score.? == -3.25);
+        const second = (try rows.next()).?;
+        try std.testing.expect(second.id == 8 and second.active and second.score == null and second.name.len == 0);
+        try std.testing.expect(try rows.next() == null);
+        try std.testing.expect(try rows.next() == null);
+    }
+    {
+        var rows = try db.query(Items.count(.mariadb, .{}), .{});
+        defer rows.close();
+        try std.testing.expectEqual(2, (try rows.next()).?.total);
+    }
+    const Wrong = orm.Model("items", struct { id: i64, name: i64 });
+    try std.testing.expectError(error.ColumnType, db.query(Wrong.select(.mysql, &.{.name}, .id), .{8}));
     try std.testing.expectEqual(1, try db.run(Items.delete(.mysql, .name), .{name}));
     try std.testing.expectEqual(0, try db.run(Items.delete(.mysql, .id), .{-7}));
-    std.debug.print("Connector/C prepared writes passed\n", .{});
+    try db.exec("UPDATE items SET active=2 WHERE id=8");
+    {
+        var rows = try db.query(Items.select(.mysql, &.{.active}, .id), .{8});
+        defer rows.close();
+        try std.testing.expectError(error.InvalidBoolean, rows.next());
+    }
+    const Required = orm.Model("items", struct { id: i64, score: f64 });
+    {
+        var rows = try db.query(Required.select(.mysql, &.{.score}, .id), .{8});
+        defer rows.close();
+        try std.testing.expectError(error.UnexpectedNull, rows.next());
+    }
+    std.debug.print("Connector/C prepared CRUD passed\n", .{});
 }

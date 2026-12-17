@@ -55,15 +55,98 @@ fn param(ptr: anytype) Param {
         else => @compileError("unsupported MySQL parameter"),
     } };
 }
-pub fn run(self: Db, comptime P: type, args: P.Args) !u64 {
+fn execute(self: Db, comptime P: type, args: P.Args, comptime read: bool) !*Statement {
     if (P.dialect != .mysql and P.dialect != .mariadb) @compileError("expected MySQL or MariaDB plan");
     const stmt = mysql_stmt_init(self.handle) orelse return error.OutOfMemory;
-    defer _ = mysql_stmt_close(stmt);
+    errdefer _ = mysql_stmt_close(stmt);
     if (mysql_stmt_prepare(stmt, P.sql.ptr, P.sql.len) != 0) return error.PrepareFailed;
-    if (mysql_stmt_field_count(stmt) != 0) return error.ExpectedWrite;
+    if (read) {
+        if (mysql_stmt_field_count(stmt) != std.meta.fieldNames(P.Row).len) return error.ColumnCount;
+    } else if (mysql_stmt_field_count(stmt) != 0) return error.ExpectedWrite;
     const fields = comptime std.meta.fieldNames(P.Args);
     var params: [fields.len]Param = undefined;
     inline for (fields, 0..) |name, i| params[i] = param(&@field(args, name));
     if (orm_execute(stmt, &params, params.len) != 0) return error.ExecutionFailed;
+    return stmt;
+}
+pub fn run(self: Db, comptime P: type, args: P.Args) !u64 {
+    const stmt = try self.execute(P, args, false);
+    defer _ = mysql_stmt_close(stmt);
     return mysql_stmt_affected_rows(stmt);
+}
+
+const Columns = opaque {};
+const Kind = @FieldType(Param, "kind");
+extern fn orm_columns(*Statement, [*]const Kind, usize, **Columns) c_int;
+extern fn orm_free_columns(*Columns, usize) void;
+extern fn orm_cell(*Columns, usize, **const anyopaque, *c_ulong) c_int;
+extern fn mysql_stmt_fetch(*Statement) c_int;
+
+fn base(comptime T: type) type {
+    return if (@typeInfo(T) == .optional) @typeInfo(T).optional.child else T;
+}
+pub fn query(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
+    const stmt = try self.execute(P, args, true);
+    errdefer _ = mysql_stmt_close(stmt);
+    const fields = comptime std.meta.fieldNames(P.Row);
+    var kinds: [fields.len]Kind = undefined;
+    inline for (fields, 0..) |name, i| kinds[i] = switch (base(@FieldType(P.Row, name))) {
+        i64 => .integer,
+        f64 => .real,
+        bool => .boolean,
+        []const u8 => .text,
+        else => @compileError("unsupported MySQL result type"),
+    };
+    var cols: *Columns = undefined;
+    switch (orm_columns(stmt, &kinds, kinds.len, &cols)) {
+        0 => return .{ .stmt = stmt, .cols = cols },
+        2 => return error.ColumnType,
+        else => return error.ResultFailed,
+    }
+}
+pub fn Cursor(comptime Row: type) type {
+    return struct {
+        stmt: *Statement,
+        cols: *Columns,
+        done: bool = false,
+        pub fn close(self: @This()) void {
+            _ = mysql_stmt_close(self.stmt);
+            orm_free_columns(self.cols, std.meta.fieldNames(Row).len);
+        }
+        /// Text borrows the current row until the next fetch or close.
+        pub fn next(self: *@This()) !?Row {
+            if (self.done) return null;
+            self.done = true;
+            switch (mysql_stmt_fetch(self.stmt)) {
+                0 => {},
+                100 => return null,
+                else => return error.FetchFailed,
+            }
+            var row: Row = undefined;
+            inline for (comptime std.meta.fieldNames(Row), 0..) |name, i| {
+                const T = @FieldType(Row, name);
+                var data: *const anyopaque = undefined;
+                var len: c_ulong = undefined;
+                switch (orm_cell(self.cols, i, &data, &len)) {
+                    0 => {
+                        if (@typeInfo(T) != .optional) return error.UnexpectedNull;
+                        @field(row, name) = null;
+                    },
+                    1 => @field(row, name) = switch (base(T)) {
+                        i64, f64 => @as(*const base(T), @ptrCast(@alignCast(data))).*,
+                        bool => switch (@as(*const u8, @ptrCast(data)).*) {
+                            0 => false,
+                            1 => true,
+                            else => return error.InvalidBoolean,
+                        },
+                        []const u8 => @as([*]const u8, @ptrCast(data))[0..@intCast(len)],
+                        else => unreachable,
+                    },
+                    else => return error.Truncated,
+                }
+            }
+            self.done = false;
+            return row;
+        }
+    };
 }
