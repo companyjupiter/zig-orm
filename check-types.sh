@@ -33,3 +33,7 @@ check '_ = U.join(.postgres,U,.left,.id,.id,&.{.id,.id},&.{});' 'duplicate join 
 check '_ = U.createTable(.sqlite,.{.primary_key=&.{.id,.id}});' 'duplicate primary key field'
 check '_ = U.createTable(.mysql,.{.primary_key=&.{.name}});' 'TEXT primary key requires'
 check '_ = orm.Model("x",struct{id:?i64}).createTable(.postgres,.{.primary_key=&.{.id}});' 'nullable primary key'
+check '_ = orm.Model("users",struct{id:i64}).addColumnFrom(.sqlite,U);' 'migration removes a field'
+check '_ = orm.Model("users",struct{id:i64,name:?[]const u8}).addColumnFrom(.postgres,U);' 'migration changes a field type'
+check '_ = orm.Model("users",struct{id:i64,name:[]const u8,x:i64}).addColumnFrom(.mysql,U);' 'added field must be optional'
+check '_ = orm.Model("users",struct{id:i64,name:[]const u8,x:?i64,y:?i64}).addColumnFrom(.sqlite,U);' 'add one column at a time'

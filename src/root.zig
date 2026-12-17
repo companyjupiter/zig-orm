@@ -34,22 +34,44 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             primary_key: []const Field = &.{},
         };
 
+        fn definition(comptime d: Dialect, comptime name: []const u8) []const u8 {
+            const F = @FieldType(T, name);
+            const optional = @typeInfo(F) == .optional;
+            const Base = if (optional) @typeInfo(F).optional.child else F;
+            const column = switch (Base) {
+                i64 => "BIGINT",
+                f64 => if (d == .postgres) "DOUBLE PRECISION" else "DOUBLE",
+                bool => "BOOLEAN",
+                []const u8 => "TEXT",
+                else => @compileError("unsupported table column type: " ++ name),
+            };
+            return d.quote(name) ++ " " ++ column ++ (if (optional) " NULL" else " NOT NULL");
+        }
+
+        /// Compare model declarations only. The caller must verify the live schema.
+        pub fn addColumnFrom(comptime d: Dialect, comptime Old: type) type {
+            if (!std.mem.eql(u8, Old.table_name, table)) @compileError("migration table mismatch");
+            for (std.meta.fieldNames(Old.Row)) |name| {
+                if (!@hasField(T, name)) @compileError("migration removes a field");
+                if (@FieldType(Old.Row, name) != @FieldType(T, name)) @compileError("migration changes a field type");
+            }
+            var added: ?[]const u8 = null;
+            for (std.meta.fieldNames(T)) |name| {
+                if (@hasField(Old.Row, name)) continue;
+                if (added != null) @compileError("add one column at a time");
+                if (@typeInfo(@FieldType(T, name)) != .optional) @compileError("added field must be optional");
+                added = name;
+            }
+            const name = added orelse @compileError("no added column");
+            return Plan("ALTER TABLE " ++ d.quote(table) ++ " ADD COLUMN " ++ definition(d, name) ++ "", @Tuple(&.{}), void, d);
+        }
+
         pub fn createTable(comptime d: Dialect, comptime options: TableOptions) type {
             const fields = std.meta.fieldNames(T);
             if (fields.len == 0) @compileError("empty table");
             var sql: []const u8 = (if (options.temporary) "CREATE TEMPORARY TABLE " else "CREATE TABLE ") ++ d.quote(table) ++ " (";
             for (fields, 0..) |name, i| {
-                const F = @FieldType(T, name);
-                const optional = @typeInfo(F) == .optional;
-                const Base = if (optional) @typeInfo(F).optional.child else F;
-                const column = switch (Base) {
-                    i64 => "BIGINT",
-                    f64 => if (d == .postgres) "DOUBLE PRECISION" else "DOUBLE",
-                    bool => "BOOLEAN",
-                    []const u8 => "TEXT",
-                    else => @compileError("unsupported table column type: " ++ name),
-                };
-                sql = sql ++ (if (i == 0) "" else ", ") ++ d.quote(name) ++ " " ++ column ++ (if (optional) " NULL" else " NOT NULL");
+                sql = sql ++ (if (i == 0) "" else ", ") ++ definition(d, name);
             }
             if (options.primary_key.len != 0) {
                 sql = sql ++ ", PRIMARY KEY (";

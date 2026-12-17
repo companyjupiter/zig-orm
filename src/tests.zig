@@ -162,3 +162,16 @@ test "generated table enforces composite uniqueness and required fields" {
     const row = (try rows.next()).?;
     try t.expect(row.active and row.price == 3.5);
 }
+
+test "nullable migration quotes reserved words and preserves existing rows" {
+    const Old = orm.Model("order", struct { id: i64 });
+    const New = orm.Model("order", struct { id: i64, select: ?f64 });
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    _ = try db.run(Old.createTable(.sqlite, .{}), .{});
+    _ = try db.run(Old.insert(.sqlite), .{7});
+    _ = try db.run(New.addColumnFrom(.sqlite, Old), .{});
+    var rows = try db.query(New.select(.sqlite, &.{.select}, .id), .{7});
+    defer rows.close();
+    try t.expect((try rows.next()).?.select == null);
+}
