@@ -102,6 +102,15 @@ defer rows.close();
 
 Both sides may select the same column name. The result exposes `left_id`, `right_id` and `right_title`. A left join makes every right field optional. Use `.inner` for matching rows only. Keys must have the same Zig type after removing optionality. This API currently supports one equality condition across two sources, including self joins.
 
+### Create tables from models
+
+```zig
+const Create = Users.createTable(.sqlite, .{ .primary_key = &.{.id} });
+_ = try db.run(Create, .{});
+```
+
+Review `Create.sql` before execution. Fields map to BIGINT, DOUBLE (DOUBLE PRECISION on PostgreSQL), BOOLEAN and TEXT. Optional fields allow NULL. List several required fields for a composite key. MySQL and MariaDB TEXT keys need custom DDL. The [join example](examples/joins.zig) uses temporary tables. Existing tables cause an error. This operation does not migrate existing schemas.
+
 ## 한국어
 
 Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 바인딩합니다. 조회할 필드를 선택하면 해당 필드만 담은 결과 타입이 생성됩니다. 초기 개발 단계이며 Zig 0.17.1과 SQLite 3 개발 헤더 및 라이브러리가 필요합니다.
@@ -160,3 +169,7 @@ MySQL과 MariaDB에서도 InnoDB 같은 트랜잭션 지원 테이블에 `try db
 ### 두 모델 조인
 
 [저자와 책 예제](examples/joins.zig)는 `Authors.join(.sqlite, Books, .left, .id, .author_id, &.{.id}, &.{ .id, .title })`로 책이 없는 저자도 조회합니다. 결과의 `left_id`와 `right_id`로 각 테이블의 ID를 구분합니다. LEFT JOIN의 오른쪽 필드는 모두 옵셔널이며, 일치하는 행만 필요하면 `.inner`를 사용하세요. 옵셔널을 제외한 조인 키 타입이 같아야 합니다. 현재 셀프 조인을 포함해 두 대상 사이의 동등 조건 하나를 지원합니다.
+
+### 모델에서 테이블 만들기
+
+`Users.createTable(.sqlite, .{ .primary_key = &.{.id} })`로 생성한 SQL을 확인한 뒤 `db.run(Create, .{})`으로 실행하세요. 옵셔널 필드에만 NULL을 허용합니다. 기본 키 목록에 여러 필드를 넣으면 복합 키가 됩니다. MySQL과 MariaDB의 TEXT 기본 키에는 별도 DDL이 필요합니다. [조인 예제](examples/joins.zig)는 임시 테이블을 사용합니다. 기존 테이블이 있으면 오류를 반환하며 스키마를 자동 변경하지 않습니다.
