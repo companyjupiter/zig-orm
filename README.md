@@ -191,6 +191,8 @@ _ = try db.run(Save, Stock.batchArgs(batch.len, &batch));
 
 On SQLite, PostgreSQL and DuckDB, the [stock example](examples/upsert.zig) inserts new rows and updates only the quantity for an existing shop and item. An empty update list skips conflicts. Supply each key at most once per batch because engines handle repeated keys within one statement differently.
 
+For MySQL 8.4 and MariaDB 11.4, use `Stock.onDuplicateMany(d, batch.len, &.{.qty})` with the same batch arguments. Each collision uses that row's incoming quantity. Any unique key may trigger the update. Select the matching dialect because MySQL uses an incoming row alias and MariaDB uses VALUES. A changed row counts as two affected rows on the example connection.
+
 ## 한국어
 
 Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 바인딩합니다. 조회할 필드를 선택하면 해당 필드만 담은 결과 타입이 생성됩니다. 초기 개발 단계이며 Zig 0.17.1과 SQLite 3 개발 헤더 및 라이브러리가 필요합니다.
@@ -299,3 +301,7 @@ DuckDB 1.4.3 공유 라이브러리가 있는 디렉터리를 지정해 `zig bui
 ### 여러 행의 충돌 처리
 
 SQLite, PostgreSQL, DuckDB에서 `Stock.onConflictMany(d, batch.len, &.{ .shop, .item }, &.{.qty})`를 사용할 수 있습니다. [재고 예제](examples/upsert.zig)는 새 행을 추가하고 매장과 상품이 일치하면 수량만 갱신합니다. 갱신 필드 목록을 비우면 충돌한 행을 건너뜁니다. 한 문장 안의 중복 키는 DB마다 처리 방식이 다르므로 배치 안에서 같은 키는 한 번만 전달하세요.
+
+### MySQL과 MariaDB의 일괄 갱신
+
+[재고 예제](examples/upsert.zig)에서 `Stock.onDuplicateMany(d, batch.len, &.{.qty})`는 기본 키나 고유 키가 충돌하면 입력 행마다 해당 수량을 반영합니다. MySQL 8.4는 행 별칭, MariaDB 11.4는 VALUES를 사용하므로 서버에 맞는 방언을 선택하세요. 예제 연결에서 기존 행 하나를 변경하면 영향받은 행 수는 2로 계산됩니다.

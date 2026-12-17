@@ -9,10 +9,23 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
         .{ .shop = 1, .item = 7, .label = "ignored", .qty = null },
         .{ .shop = 2, .item = 7, .label = "new", .qty = 15 },
     };
-    const Save = Stock.onConflictMany(d, batch.len, &.{ .shop, .item }, &.{.qty});
-    try std.testing.expectEqual(2, try db.run(Save, Stock.batchArgs(batch.len, &batch)));
-    const Skip = Stock.onConflictMany(d, 2, &.{ .shop, .item }, &.{});
-    try std.testing.expectEqual(0, try db.run(Skip, .{ 1, 7, "changed", 42, 2, 7, "changed", 43 }));
+    if (d == .mysql or d == .mariadb) {
+        const Save = Stock.onDuplicateMany(d, batch.len, &.{.qty});
+        try std.testing.expectEqual(3, try db.run(Save, Stock.batchArgs(batch.len, &batch)));
+        try std.testing.expectEqual(4, try db.run(Save, .{ 1, 7, "keep", 31, 2, 7, "keep", 32 }));
+        {
+            var changed = try db.query(Stock.find(d, &.{.qty}, .{ .order_by = .shop }), .{});
+            defer changed.close();
+            try std.testing.expect((try changed.next()).?.qty == 31);
+            try std.testing.expect((try changed.next()).?.qty == 32);
+        }
+        _ = try db.run(Save, Stock.batchArgs(batch.len, &batch));
+    } else {
+        const Save = Stock.onConflictMany(d, batch.len, &.{ .shop, .item }, &.{.qty});
+        try std.testing.expectEqual(2, try db.run(Save, Stock.batchArgs(batch.len, &batch)));
+        const Skip = Stock.onConflictMany(d, 2, &.{ .shop, .item }, &.{});
+        try std.testing.expectEqual(0, try db.run(Skip, .{ 1, 7, "changed", 42, 2, 7, "changed", 43 }));
+    }
     var rows = try db.query(Stock.find(d, &.{ .label, .qty }, .{ .order_by = .shop }), .{});
     defer rows.close();
     const first = (try rows.next()).?;

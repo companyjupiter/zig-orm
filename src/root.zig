@@ -232,6 +232,23 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             types[fields.len] = @FieldType(T, @tagName(col));
             return Plan(insert(d).sql ++ " ON DUPLICATE KEY UPDATE " ++ d.quote(@tagName(col)) ++ " = ?", @Tuple(&types), void, d);
         }
+        /// Each collision takes the selected values from its own incoming row.
+        pub fn onDuplicateMany(comptime d: Dialect, comptime size: usize, comptime updates: []const Field) type {
+            if (d != .mysql and d != .mariadb) @compileError("onDuplicateMany requires MySQL or MariaDB");
+            if (updates.len == 0) @compileError("empty duplicate update list");
+            const batch = insertMany(d, size);
+            const alias = d.quote(if (std.ascii.eqlIgnoreCase(table, "incoming")) "incoming_row" else "incoming");
+            var sql: []const u8 = batch.sql;
+            if (d == .mysql) sql = sql ++ " AS " ++ alias;
+            sql = sql ++ " ON DUPLICATE KEY UPDATE ";
+            for (updates, 0..) |field, i| {
+                for (updates[0..i]) |prev| if (prev == field) @compileError("duplicate update field");
+                const col = d.quote(@tagName(field));
+                const value = if (d == .mysql) alias ++ "." ++ col else "VALUES(" ++ col ++ ")";
+                sql = sql ++ (if (i == 0) "" else ", ") ++ col ++ " = " ++ value;
+            }
+            return Plan(sql ++ "", batch.Args, void, d);
+        }
         pub fn checkedSelect(comptime d: Dialect, comptime sql: []const u8) type {
             return @import("checked.zig").select(@This(), d, sql);
         }
