@@ -27,3 +27,4 @@ check '_ = U.onConflict(.mysql, &.{.id}, &.{});' 'onConflict requires SQLite or 
 check '_ = U.find(.sqlite, &.{.id}, .{.limit=3,.offset=3});' 'offset requires limit and order_by'
 check '_ = U.find(.mysql, &.{.id}, .{.order_by=.id,.offset=3});' 'offset requires limit and order_by'
 check '_ = U.find(.postgres, &.{.id}, .{.order_by=.id,.tie_breaker=.id});' 'tie_breaker requires a different order_by field'
+check 'const db: orm.MySql = undefined; _ = try db.run(U.delete(.postgres, .id), .{1});' 'expected MySQL or MariaDB plan'

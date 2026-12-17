@@ -17,6 +17,15 @@ pub fn build(b: *std.Build) void {
         sql.root_module.addImport("orm", orm);
         b.step(engine ++ "-plans", "Build " ++ engine ++ " integration example").dependOn(&b.addInstallArtifact(sql, .{}).step);
     }
+    if (b.option([]const u8, "mariadb-prefix", "MariaDB Connector/C installation prefix")) |prefix| {
+        orm.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "include", "mariadb" }) });
+        orm.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "lib" }) });
+        orm.addCSourceFile(.{ .file = b.path("src/mysql_bind.c") });
+        orm.linkSystemLibrary("mariadb", .{ .use_pkg_config = .no });
+        const client = b.addExecutable(.{ .name = "mysql-client", .root_module = b.createModule(.{ .root_source_file = b.path("examples/mysql_client.zig"), .target = target, .optimize = optimize }) });
+        client.root_module.addImport("orm", orm);
+        b.installArtifact(client);
+    }
     const tests = b.addTest(.{ .root_module = orm });
     b.step("test", "Run tests").dependOn(&b.addRunArtifact(tests).step);
     const examples = b.step("example", "Run all examples");
