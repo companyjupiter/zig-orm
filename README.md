@@ -8,7 +8,7 @@ Build SQL from Zig structs at compile time. Bind values separately and stream on
 | --- | --- | --- |
 | SQLite | In-memory CRUD tested | Yes |
 | PostgreSQL | Optional libpq CRUD (17.5) | Numbered parameters |
-| MySQL / MariaDB | Pending | Backticks and positional parameters |
+| MySQL / MariaDB | Server CLI tests, Zig drivers pending | CRUD and duplicate-key update |
 
 Run from the repository root.
 
@@ -59,11 +59,21 @@ PostgreSQL supports `try db.transaction(context, callback)`. Nested calls fail w
 
 Pass the same options to `Users.find` and `Users.count`. The [shared example](examples/totals.zig) reads one row with `total: i64`, including zero for no matches. Filters and binding order stay the same. Sorting and limits apply only to the page. These are separate queries and concurrent writes can change the total.
 
+### MySQL and MariaDB prepared SQL
+
+`Users.onDuplicateUpdate(.mysql, .name)` takes the insert fields in declaration order followed by the name to use on conflict. Any primary or unique key can trigger the update. The [fixture](examples/prepared.zig) runs generated SQL via the server CLI inside isolated Docker containers. Native Zig connectors are pending.
+
+```sh
+zig build mysql-plans mariadb-plans
+sh examples/check-mysql.sh mysql
+sh examples/check-mysql.sh mariadb
+```
+
 ## 한국어
 
 Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 바인딩합니다. 조회할 필드를 선택하면 해당 필드만 담은 결과 타입이 생성됩니다. 초기 개발 단계이며 Zig 0.17.1과 SQLite 3 개발 헤더 및 라이브러리가 필요합니다.
 
-SQLite와 PostgreSQL에서 CRUD를 실행할 수 있습니다. MySQL과 MariaDB는 SQL 생성까지만 지원합니다. [로드맵](docs/roadmap.md)에 관계형 DB 드라이버를 먼저 추가하고 이후 MongoDB와 Redis를 별도 API로 실험하는 계획을 정리했습니다.
+SQLite와 PostgreSQL에서 CRUD를 실행할 수 있습니다. MySQL과 MariaDB는 생성한 SQL을 서버 CLI에서 검증하며 Zig 연결 드라이버는 아직 개발 전입니다. [로드맵](docs/roadmap.md)에 관계형 DB 드라이버를 먼저 추가하고 이후 MongoDB와 Redis를 별도 API로 실험하는 계획을 정리했습니다.
 
 저장소 루트에서 `zig build test`로 테스트하고 `zig build example`로 [예제](examples/users.zig)를 실행하세요. 메모리 DB에 Ada를 등록하고 나이를 수정한 뒤 이름과 나이만 조회합니다. 데이터를 삭제한 다음 PostgreSQL용 SQL을 출력합니다.
 
@@ -93,3 +103,7 @@ PostgreSQL에서도 `try db.transaction(context, callback)`을 사용할 수 있
 ### 페이지 제한 전 전체 개수
 
 `Users.find`와 `Users.count`에 같은 옵션을 전달할 수 있습니다. [공통 예제](examples/totals.zig)에서 조건과 값의 순서는 유지하고 정렬과 개수 제한을 제외한 전체 건수를 조회합니다. 일치하는 행이 없어도 `total`이 0인 행 하나를 반환합니다. 두 쿼리 사이에 데이터가 바뀌면 결과가 달라질 수 있습니다.
+
+### MySQL과 MariaDB 중복 키 처리
+
+`Users.onDuplicateUpdate(.mariadb, .name)`은 선언 순서대로 삽입 값을 받고 마지막에 충돌 시 사용할 이름을 받습니다. 기본 키나 고유 키 중 하나라도 충돌하면 지정한 필드를 갱신합니다. 위의 세 명령으로 [예제](examples/prepared.zig)를 빌드하고 격리된 Docker 컨테이너에서 각 서버의 준비된 문장을 검증할 수 있습니다.

@@ -47,6 +47,15 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             }
             return Plan("INSERT INTO " ++ d.quote(table) ++ " (" ++ names ++ ") VALUES (" ++ values ++ ")", @Tuple(&types), void, d);
         }
+        /// Any unique-key collision updates the chosen field with the final argument.
+        pub fn onDuplicateUpdate(comptime d: Dialect, comptime col: Field) type {
+            if (d != .mysql and d != .mariadb) @compileError("onDuplicateUpdate requires MySQL or MariaDB");
+            const fields = std.meta.fieldNames(T);
+            var types: [fields.len + 1]type = undefined;
+            for (fields, 0..) |name, i| types[i] = @FieldType(T, name);
+            types[fields.len] = @FieldType(T, @tagName(col));
+            return Plan(insert(d).sql ++ " ON DUPLICATE KEY UPDATE " ++ d.quote(@tagName(col)) ++ " = ?", @Tuple(&types), void, d);
+        }
         pub fn select(comptime d: Dialect, comptime cols: []const Field, comptime key: Field) type {
             _ = Key(key);
             return find(d, cols, .{ .filters = &.{.{ .field = key }} });

@@ -87,3 +87,11 @@ test "count preserves OR and null filters, ignores pagination and returns zero" 
     defer rows.close();
     try t.expectEqual(2, (try rows.next()).?.total);
 }
+
+test "duplicate update takes a separate typed value after insert fields" {
+    inline for (.{ orm.Dialect.mysql, orm.Dialect.mariadb }) |d| {
+        const P = U.onDuplicateUpdate(d, .age);
+        try t.expectEqualStrings("INSERT INTO `users` (`id`, `name`, `age`) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE `age` = ?", P.sql);
+        try t.expect(P.Args == @Tuple(&.{ i64, []const u8, ?i64, ?i64 }));
+    }
+}

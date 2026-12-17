@@ -12,6 +12,11 @@ pub fn build(b: *std.Build) void {
         pg.root_module.addImport("orm", orm);
         b.installArtifact(pg);
     }
+    inline for (.{ "mysql", "mariadb" }) |engine| {
+        const sql = b.addExecutable(.{ .name = engine ++ "-plans", .root_module = b.createModule(.{ .root_source_file = b.path("examples/" ++ engine ++ ".zig"), .target = target, .optimize = optimize }) });
+        sql.root_module.addImport("orm", orm);
+        b.step(engine ++ "-plans", "Build " ++ engine ++ " integration example").dependOn(&b.addInstallArtifact(sql, .{}).step);
+    }
     const tests = b.addTest(.{ .root_module = orm });
     b.step("test", "Run tests").dependOn(&b.addRunArtifact(tests).step);
     const examples = b.step("example", "Run all examples");
