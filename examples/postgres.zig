@@ -4,7 +4,7 @@ const Users = orm.Model("orm_users", struct { id: i64, name: []const u8, active:
 const Create = struct {
     pub const dialect = orm.Dialect.postgres;
     pub const Args = @Tuple(&.{});
-    pub const sql: [:0]const u8 = "CREATE TEMP TABLE orm_users(id BIGINT PRIMARY KEY,name TEXT NOT NULL,active BOOLEAN,score DOUBLE PRECISION)";
+    pub const sql: [:0]const u8 = "CREATE TEMP TABLE orm_users(id BIGINT PRIMARY KEY,name TEXT NOT NULL UNIQUE DEFERRABLE INITIALLY DEFERRED,active BOOLEAN,score DOUBLE PRECISION)";
 };
 pub fn main() !void {
     const db = try orm.Postgres.open("hostaddr=127.0.0.1 dbname=postgres user=postgres connect_timeout=3");
@@ -36,5 +36,23 @@ pub fn main() !void {
     const only = (try all.next()).?;
     try std.testing.expect(!only.active and only.name.len == 0 and only.score.? == -0.5);
     try std.testing.expect(try all.next() == null);
-    std.debug.print("PostgreSQL CRUD passed\n", .{});
+    try std.testing.expectError(error.Cancelled, db.transaction({}, cancel));
+    try std.testing.expectError(error.TransactionAborted, db.transaction({}, caughtFailure));
+    try std.testing.expectError(error.ExecutionFailed, db.transaction("", add));
+    try db.transaction("committed", add);
+    try std.testing.expectEqual(1, try db.run(Users.delete(.postgres, .id), .{3}));
+    std.debug.print("PostgreSQL CRUD and transactions passed\n", .{});
+}
+
+fn add(db: orm.Postgres, name: []const u8) !void {
+    _ = try db.run(Users.insert(.postgres), .{ 3, name, true, null });
+}
+fn cancel(db: orm.Postgres, _: void) !void {
+    try add(db, "cancelled");
+    return error.Cancelled;
+}
+fn caughtFailure(db: orm.Postgres, _: void) !void {
+    try std.testing.expectError(error.NestedTransaction, db.transaction("nested", add));
+    try add(db, "first");
+    try std.testing.expectError(error.ExecutionFailed, add(db, "duplicate id"));
 }
