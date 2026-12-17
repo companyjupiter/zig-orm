@@ -98,3 +98,7 @@ int orm_cell(MYSQL_BIND *cols, size_t i, const void **data, unsigned long *len) 
     *len = b->length_value;
     return 1;
 }
+
+int orm_in_transaction(const MYSQL *conn) {
+    return (conn->server_status & SERVER_STATUS_IN_TRANS) != 0;
+}

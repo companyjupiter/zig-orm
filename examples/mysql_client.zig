@@ -6,7 +6,7 @@ pub fn main(init: std.process.Init) !void {
     const password = try init.arena.allocator().dupeSentinel(u8, init.environ_map.get("ORM_PASSWORD") orelse return error.MissingPassword, 0);
     const db = try orm.MySql.open(.{ .host = "127.0.0.1", .port = port, .user = "fixture", .database = "fixture", .password = password });
     defer db.close();
-    try db.exec("CREATE TEMPORARY TABLE items(id BIGINT PRIMARY KEY,name VARBINARY(128),active BOOLEAN,score DOUBLE)");
+    try db.exec("CREATE TEMPORARY TABLE items(id BIGINT PRIMARY KEY,name VARBINARY(128),active BOOLEAN,score DOUBLE) ENGINE=InnoDB");
     const name = "별'\x00; DROP TABLE items";
     try std.testing.expectEqual(1, try db.run(Items.insert(.mysql), .{ -7, name, true, null }));
     try std.testing.expectEqual(1, try db.run(Items.update(.mysql, .score, .id), .{ -3.25, -7 }));
@@ -44,5 +44,27 @@ pub fn main(init: std.process.Init) !void {
         defer rows.close();
         try std.testing.expectError(error.UnexpectedNull, rows.next());
     }
-    std.debug.print("Connector/C prepared CRUD passed\n", .{});
+    try std.testing.expectError(error.Cancelled, db.transaction(10, cancel));
+    try std.testing.expectError(error.ExecutionFailed, db.transaction(10, duplicate));
+    try std.testing.expectError(error.TransactionEnded, db.transaction(10, abortEarly));
+    try db.transaction(10, insert);
+    try std.testing.expectEqual(1, try db.run(Items.delete(.mysql, .id), .{10}));
+    std.debug.print("Connector/C prepared CRUD and transactions passed\n", .{});
+}
+
+fn insert(db: orm.MySql, id: i64) !void {
+    _ = try db.run(Items.insert(.mysql), .{ id, "transaction", true, null });
+}
+fn cancel(db: orm.MySql, id: i64) !void {
+    try insert(db, id);
+    try std.testing.expectError(error.NestedTransaction, db.transaction(id + 1, insert));
+    return error.Cancelled;
+}
+fn duplicate(db: orm.MySql, id: i64) !void {
+    try insert(db, id);
+    try insert(db, id);
+}
+fn abortEarly(db: orm.MySql, id: i64) !void {
+    try insert(db, id);
+    try db.exec("ROLLBACK");
 }

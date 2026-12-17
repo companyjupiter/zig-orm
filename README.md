@@ -87,6 +87,8 @@ sh examples/check-client.sh mariadb
 
 Use `db.query(Plan, args)` for typed projections and counts. Connector/C buffers the complete result. Close the cursor before closing its connection. Copy text before the next fetch or cursor close. The adapter reads BIGINT into i64, DOUBLE into f64, TINYINT values 0 and 1 into bool, and string or blob columns into byte slices. Nullable fields use Zig optionals.
 
+Use `try db.transaction(context, callback)` with transactional tables such as InnoDB. Propagate statement errors with `try` to roll back the callback. A handled statement error may still allow a commit. Keep DDL and manual transaction control outside the callback. Nested calls return `NestedTransaction`. If the server already ended the transaction, `TransactionEnded` does not guarantee rollback. Check persisted state before retrying an unknown commit outcome.
+
 ## 한국어
 
 Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 바인딩합니다. 조회할 필드를 선택하면 해당 필드만 담은 결과 타입이 생성됩니다. 초기 개발 단계이며 Zig 0.17.1과 SQLite 3 개발 헤더 및 라이브러리가 필요합니다.
@@ -139,3 +141,5 @@ PostgreSQL에서도 `try db.transaction(context, callback)`을 사용할 수 있
 MariaDB Connector/C 설치 경로를 `PREFIX`로 지정하고 위의 직접 연결 명령을 실행하세요. [클라이언트 예제](examples/mysql_client.zig)는 임시 서버에 연결해 매개변수를 바인딩하고 변경된 행 수를 검증합니다. MySQL 인증 플러그인 경로가 기본값과 다르면 `MARIADB_PLUGIN_DIR`을 설정하세요. `exec`에는 신뢰할 수 있는 스키마 SQL만 전달하세요.
 
 `db.query(Plan, args)`로 선택한 필드와 전체 건수를 조회합니다. Connector/C가 결과 전체를 메모리에 보관합니다. 문자열은 다음 행을 읽거나 커서를 닫기 전에 복사하고, 연결보다 커서를 먼저 닫으세요. BIGINT는 i64, DOUBLE은 f64, TINYINT의 0과 1은 bool, 문자열과 BLOB은 바이트 슬라이스로 읽습니다. NULL을 허용하는 필드는 옵셔널로 선언하세요.
+
+MySQL과 MariaDB에서도 InnoDB 같은 트랜잭션 지원 테이블에 `try db.transaction(context, callback)`을 사용하세요. 콜백에서 SQL 오류를 처리한 뒤 성공을 반환하면 일부 변경이 커밋될 수 있으므로 롤백이 필요하면 `try`로 오류를 전달하세요. 중첩 호출은 거부됩니다. DDL과 직접적인 트랜잭션 제어는 콜백 밖에서 실행하세요. 서버가 먼저 트랜잭션을 끝내면 `TransactionEnded`를 반환하며 롤백 여부는 보장되지 않습니다. 커밋 결과가 불명확하면 재시도 전에 저장 상태를 확인하세요.
