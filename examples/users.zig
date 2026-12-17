@@ -4,6 +4,7 @@ const Users = orm.Model("users", struct { id: i64, name: []const u8, age: ?i64 }
 pub fn main() !void {
     const db = try orm.Db.open(":memory:");
     defer db.close();
+    try @import("joins.zig").verify(db, .sqlite);
     try db.exec("CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INTEGER)");
     _ = try db.run(Users.insert(.sqlite), .{ 1, "Ada", null });
     try @import("totals.zig").verify(db, .sqlite, Users);

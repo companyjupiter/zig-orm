@@ -129,3 +129,18 @@ test "ordered pages use a second field for ties and keep the full count" {
     defer total.close();
     try t.expectEqual(4, (try total.next()).?.total);
 }
+
+test "inner self join uses distinct aliases and preserves right nullability" {
+    const Staff = orm.Model("staff", struct { id: i64, manager: ?i64 });
+    const Query = Staff.join(.sqlite, Staff, .inner, .manager, .id, &.{.id}, &.{ .id, .manager });
+    try t.expect(@FieldType(Query.Row, "right_id") == i64);
+    try t.expect(@FieldType(Query.Row, "right_manager") == ?i64);
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    try db.exec("CREATE TABLE staff(id INTEGER,manager INTEGER); INSERT INTO staff VALUES(1,NULL),(2,1),(3,99)");
+    var rows = try db.query(Query, .{});
+    defer rows.close();
+    const row = (try rows.next()).?;
+    try t.expect(row.left_id == 2 and row.right_id == 1 and row.right_manager == null);
+    try t.expect(try rows.next() == null);
+}

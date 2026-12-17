@@ -89,6 +89,19 @@ Use `db.query(Plan, args)` for typed projections and counts. Connector/C buffers
 
 Use `try db.transaction(context, callback)` with transactional tables such as InnoDB. Propagate statement errors with `try` to roll back the callback. A handled statement error may still allow a commit. Keep DDL and manual transaction control outside the callback. Nested calls return `NestedTransaction`. If the server already ended the transaction, `TransactionEnded` does not guarantee rollback. Check persisted state before retrying an unknown commit outcome.
 
+### Joining two models
+
+The [authors and books example](examples/joins.zig) keeps authors without books.
+
+```zig
+const List = Authors.join(.sqlite, Books, .left, .id, .author_id,
+    &.{.id}, &.{ .id, .title });
+var rows = try db.query(List, .{});
+defer rows.close();
+```
+
+Both sides may select the same column name. The result exposes `left_id`, `right_id` and `right_title`. A left join makes every right field optional. Use `.inner` for matching rows only. Keys must have the same Zig type after removing optionality. This API currently supports one equality condition across two sources, including self joins.
+
 ## 한국어
 
 Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 바인딩합니다. 조회할 필드를 선택하면 해당 필드만 담은 결과 타입이 생성됩니다. 초기 개발 단계이며 Zig 0.17.1과 SQLite 3 개발 헤더 및 라이브러리가 필요합니다.
@@ -143,3 +156,7 @@ MariaDB Connector/C 설치 경로를 `PREFIX`로 지정하고 위의 직접 연�
 `db.query(Plan, args)`로 선택한 필드와 전체 건수를 조회합니다. Connector/C가 결과 전체를 메모리에 보관합니다. 문자열은 다음 행을 읽거나 커서를 닫기 전에 복사하고, 연결보다 커서를 먼저 닫으세요. BIGINT는 i64, DOUBLE은 f64, TINYINT의 0과 1은 bool, 문자열과 BLOB은 바이트 슬라이스로 읽습니다. NULL을 허용하는 필드는 옵셔널로 선언하세요.
 
 MySQL과 MariaDB에서도 InnoDB 같은 트랜잭션 지원 테이블에 `try db.transaction(context, callback)`을 사용하세요. 콜백에서 SQL 오류를 처리한 뒤 성공을 반환하면 일부 변경이 커밋될 수 있으므로 롤백이 필요하면 `try`로 오류를 전달하세요. 중첩 호출은 거부됩니다. DDL과 직접적인 트랜잭션 제어는 콜백 밖에서 실행하세요. 서버가 먼저 트랜잭션을 끝내면 `TransactionEnded`를 반환하며 롤백 여부는 보장되지 않습니다. 커밋 결과가 불명확하면 재시도 전에 저장 상태를 확인하세요.
+
+### 두 모델 조인
+
+[저자와 책 예제](examples/joins.zig)는 `Authors.join(.sqlite, Books, .left, .id, .author_id, &.{.id}, &.{ .id, .title })`로 책이 없는 저자도 조회합니다. 결과의 `left_id`와 `right_id`로 각 테이블의 ID를 구분합니다. LEFT JOIN의 오른쪽 필드는 모두 옵셔널이며, 일치하는 행만 필요하면 `.inner`를 사용하세요. 옵셔널을 제외한 조인 키 타입이 같아야 합니다. 현재 셀프 조인을 포함해 두 대상 사이의 동등 조건 하나를 지원합니다.
