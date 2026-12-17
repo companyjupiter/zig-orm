@@ -95,6 +95,26 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             return Plan(sql ++ ")", @Tuple(&.{}), void, d);
         }
 
+        pub const IndexColumn = struct {
+            field: Field,
+            direction: enum { asc, desc } = .asc,
+        };
+        pub const IndexOptions = struct { unique: bool = false };
+
+        pub fn createIndex(comptime d: Dialect, comptime name: []const u8, comptime cols: []const IndexColumn, comptime options: IndexOptions) type {
+            if (cols.len == 0) @compileError("empty index");
+            var sql: []const u8 = (if (options.unique) "CREATE UNIQUE INDEX " else "CREATE INDEX ") ++ d.quote(name) ++ " ON " ++ d.quote(table) ++ " (";
+            for (cols, 0..) |col, i| {
+                for (cols[0..i]) |prev| if (prev.field == col.field) @compileError("duplicate index field");
+                const field_name = @tagName(col.field);
+                const F = @FieldType(T, field_name);
+                const Base = if (@typeInfo(F) == .optional) @typeInfo(F).optional.child else F;
+                if ((d == .mysql or d == .mariadb) and Base == []const u8) @compileError("TEXT index requires an explicit MySQL prefix length");
+                sql = sql ++ (if (i == 0) "" else ", ") ++ d.quote(field_name) ++ (if (col.direction == .desc) " DESC" else " ASC");
+            }
+            return Plan(sql ++ ")", @Tuple(&.{}), void, d);
+        }
+
         pub fn join(comptime d: Dialect, comptime Right: type, comptime kind: enum { inner, left }, comptime lhs: Field, comptime rhs: Right.Field, comptime left_cols: []const Field, comptime right_cols: []const Right.Field) type {
             const L = @FieldType(T, @tagName(lhs));
             const R = @FieldType(Right.Row, @tagName(rhs));

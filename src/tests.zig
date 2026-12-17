@@ -277,3 +277,15 @@ test "composite writes preserve adjacent records and allow setting NULL" {
     try t.expectEqualStrings("changed", row.label);
     try t.expect(try rows.next() == null);
 }
+
+test "unique index enforces the whole pair and quotes reserved identifiers" {
+    const M = orm.Model("order", struct { tenant: i64, select: i64 });
+    const Unique = M.createIndex(.sqlite, "group", &.{ .{ .field = .tenant }, .{ .field = .select, .direction = .desc } }, .{ .unique = true });
+    try t.expectEqualStrings("CREATE UNIQUE INDEX \"group\" ON \"order\" (\"tenant\" ASC, \"select\" DESC)", Unique.sql);
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    _ = try db.run(M.createTable(.sqlite, .{}), .{});
+    _ = try db.run(Unique, .{});
+    _ = try db.run(M.insertMany(.sqlite, 2), .{ 1, 7, 2, 7 });
+    try t.expectError(error.WriteFailed, db.run(M.insert(.sqlite), .{ 1, 7 }));
+}

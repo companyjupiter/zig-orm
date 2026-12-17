@@ -7,6 +7,8 @@ const Books = orm.Model("books", struct { id: i64, author_id: i64, title: ?[]con
 pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
     _ = try db.run(Original.createTable(d, .{ .temporary = true, .primary_key = &.{.id} }), .{});
     _ = try db.run(Books.createTable(d, .{ .temporary = true, .primary_key = &.{.id} }), .{});
+    const ByAuthor = Books.createIndex(d, "books_by_author", &.{ .{ .field = .author_id }, .{ .field = .id, .direction = .desc } }, .{});
+    _ = try db.run(ByAuthor, .{});
     _ = try db.run(Original.insert(d), .{1});
     try db.checkColumns(Original);
     try std.testing.expectError(error.MissingColumn, db.checkColumns(Authors));
