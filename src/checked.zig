@@ -99,10 +99,10 @@ pub fn select(comptime M: type, comptime d: Dialect, comptime sql: []const u8) t
         if (p.accept("DESC")) options.direction = .desc else _ = p.accept("ASC");
     }
     if (p.accept("LIMIT")) {
-        options.limit = p.pageNumber();
+        if (p.take("?")) options.bind_limit = true else options.limit = p.pageNumber();
         if (p.accept("OFFSET")) {
             if (options.order_by == null) @compileError("OFFSET requires ORDER BY");
-            options.offset = p.pageNumber();
+            if (p.take("?")) options.bind_offset = true else options.offset = p.pageNumber();
         }
     }
     p.space();

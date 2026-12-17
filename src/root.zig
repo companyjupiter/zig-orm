@@ -200,6 +200,8 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             tie_breaker: ?Field = null,
             limit: ?u32 = null,
             offset: u32 = 0,
+            bind_limit: bool = false,
+            bind_offset: bool = false,
         };
         pub fn find(comptime d: Dialect, comptime cols: []const Field, comptime options: Options) type {
             if (cols.len == 0) @compileError("empty projection");
@@ -222,7 +224,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         }
         fn readPlan(comptime d: Dialect, comptime names: []const u8, comptime R: type, comptime options: Options) type {
             var sql: []const u8 = "SELECT " ++ names ++ " FROM " ++ d.quote(table);
-            var args: [options.filters.len]type = undefined;
+            var args: [options.filters.len + 2]type = undefined;
             var depth: usize = 0;
             var bound: usize = 0;
             for (options.filters, 0..) |filter, i| {
@@ -254,7 +256,9 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 for (0..filter.close_groups) |_| sql = sql ++ ")";
             }
             if (depth != 0) @compileError("unclosed filter group");
-            if (options.offset != 0 and (options.limit == null or options.order_by == null)) @compileError("offset requires limit and order_by");
+            if (options.bind_limit and options.limit != null) @compileError("limit cannot be both bound and constant");
+            if (options.bind_offset and options.offset != 0) @compileError("offset cannot be both bound and constant");
+            if ((options.offset != 0 or options.bind_offset) and ((options.limit == null and !options.bind_limit) or options.order_by == null)) @compileError("offset requires limit and order_by");
             const direction = if (options.direction == .asc) " ASC" else " DESC";
             if (options.order_by) |col| sql = sql ++ " ORDER BY " ++ d.quote(@tagName(col)) ++ direction;
             if (options.tie_breaker) |key| {
@@ -262,6 +266,16 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 sql = sql ++ ", " ++ d.quote(@tagName(key)) ++ direction;
             }
             if (options.limit) |limit| sql = sql ++ std.fmt.comptimePrint(" LIMIT {d}", .{limit});
+            if (options.bind_limit) {
+                args[bound] = u32;
+                bound += 1;
+                sql = sql ++ " LIMIT " ++ d.param(bound);
+            }
+            if (options.bind_offset) {
+                args[bound] = u32;
+                bound += 1;
+                sql = sql ++ " OFFSET " ++ d.param(bound);
+            }
             if (options.offset != 0) sql = sql ++ std.fmt.comptimePrint(" OFFSET {d}", .{options.offset});
             return Plan(sql ++ "", @Tuple(args[0..bound]), R, d);
         }

@@ -226,3 +226,21 @@ test "checked pagination validates order fields without changing the projection 
     const Empty = U.checkedSelect(.sqlite, "SELECT name FROM users ORDER BY name ASC LIMIT 0");
     try t.expectEqualStrings("SELECT \"name\" FROM \"users\" ORDER BY \"name\" ASC LIMIT 0", Empty.sql);
 }
+
+test "page parameters follow filter values and do not enter counts" {
+    const options = U.Options{ .filters = &.{ .{ .field = .age, .op = .is_null }, .{ .field = .id } }, .order_by = .id, .bind_limit = true, .bind_offset = true };
+    const Page = U.find(.postgres, &.{.name}, options);
+    try t.expectEqualStrings("SELECT \"name\" FROM \"users\" WHERE \"age\" IS NULL AND \"id\" = $1 ORDER BY \"id\" ASC LIMIT $2 OFFSET $3", Page.sql);
+    try t.expect(Page.Args == @Tuple(&.{ i64, u32, u32 }));
+    try t.expect(U.count(.postgres, options).Args == @Tuple(&.{i64}));
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    try db.exec("CREATE TABLE users(id INTEGER); INSERT INTO users VALUES(1),(2)");
+    const Q = U.checkedSelect(.sqlite, "SELECT id FROM users ORDER BY id LIMIT 1 OFFSET ?");
+    for ([_]u32{ 0, 1, 4294967295 }) |offset| {
+        var rows = try db.query(Q, .{offset});
+        defer rows.close();
+        if (offset < 2) try t.expectEqual(@as(i64, offset) + 1, (try rows.next()).?.id);
+        try t.expect(try rows.next() == null);
+    }
+}

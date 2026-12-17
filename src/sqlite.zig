@@ -44,7 +44,7 @@ fn bind(stmt: *c.sqlite3_stmt, i: c_int, value: anytype) !void {
     const T = @TypeOf(value);
     const rc = if (@typeInfo(T) == .optional)
         if (value) |v| return bind(stmt, i, v) else c.sqlite3_bind_null(stmt, i)
-    else if (T == i64)
+    else if (T == i64 or T == u32)
         c.sqlite3_bind_int64(stmt, i, value)
     else if (T == f64)
         c.sqlite3_bind_double(stmt, i, value)

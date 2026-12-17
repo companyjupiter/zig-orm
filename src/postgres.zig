@@ -51,7 +51,7 @@ fn execute(self: Db, comptime P: type, args: P.Args, expected: c_int) !*Result {
     const formats: [n]c_int = @splat(1);
     inline for (fields, 0..) |name, i| {
         const T = Base(@FieldType(P.Args, name));
-        types[i] = oid(T);
+        types[i] = oid(if (T == u32) i64 else T);
         const v: ?T = @field(args, name);
         if (v) |value| {
             if (T == []const u8) {
@@ -59,7 +59,12 @@ fn execute(self: Db, comptime P: type, args: P.Args, expected: c_int) !*Result {
                 lengths[i] = std.math.cast(c_int, value.len) orelse return error.TextTooLong;
                 values[i] = if (value.len == 0) "" else value.ptr;
             } else {
-                if (T == bool) storage[i][0] = @intFromBool(value) else std.mem.writeInt(u64, &storage[i], @bitCast(value), .big);
+                if (T == bool) {
+                    storage[i][0] = @intFromBool(value);
+                } else {
+                    const bits: u64 = if (T == u32) value else @bitCast(value);
+                    std.mem.writeInt(u64, &storage[i], bits, .big);
+                }
                 lengths[i] = if (T == bool) 1 else 8;
                 values[i] = &storage[i];
             }

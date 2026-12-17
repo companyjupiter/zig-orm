@@ -11,7 +11,7 @@ struct param {
 int orm_execute(MYSQL_STMT *stmt, const struct param *params, size_t n) {
     static const enum enum_field_types types[] = {
         MYSQL_TYPE_NULL, MYSQL_TYPE_LONGLONG, MYSQL_TYPE_DOUBLE,
-        MYSQL_TYPE_TINY, MYSQL_TYPE_STRING
+        MYSQL_TYPE_TINY, MYSQL_TYPE_STRING, MYSQL_TYPE_LONG
     };
     if (mysql_stmt_param_count(stmt) != n) return 1;
     if (!n) return mysql_stmt_execute(stmt);
@@ -19,6 +19,7 @@ int orm_execute(MYSQL_STMT *stmt, const struct param *params, size_t n) {
     if (!binds) return 1;
     for (size_t i = 0; i < n; i++) {
         binds[i].buffer_type = types[params[i].kind];
+        binds[i].is_unsigned = types[params[i].kind] == MYSQL_TYPE_LONG;
         binds[i].buffer = (void *)params[i].ptr;
         binds[i].buffer_length = params[i].len;
         binds[i].length = &binds[i].buffer_length;
