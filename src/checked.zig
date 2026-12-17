@@ -46,21 +46,39 @@ pub fn select(comptime M: type, comptime d: Dialect, comptime sql: []const u8) t
     }
     p.keyword("FROM");
     if (!std.mem.eql(u8, p.word(), M.table_name)) @compileError("SQL table does not match model");
-    var filters: [std.mem.count(u8, sql, "?")]M.Filter = undefined;
-    var bound: usize = 0;
+    // Each predicate consumes at least three bytes (x=?).
+    var filters: [sql.len / 3]M.Filter = undefined;
+    var used: usize = 0;
+    var options = M.Options{};
     p.space();
     if (p.rest.len != 0) {
         p.keyword("WHERE");
         while (true) {
             const col = p.field(M.Field);
-            const op: @FieldType(M.Filter, "op") = if (p.take(">=")) .gte else if (p.take("<=")) .lte else if (p.take("<>")) .ne else if (p.take("=")) .eq else if (p.take(">")) .gt else if (p.take("<")) .lt else @compileError("unsupported SQL comparison");
-            if (!p.take("?")) @compileError("expected SQL parameter ?");
-            filters[bound] = .{ .field = col, .op = op };
-            bound += 1;
+            p.space();
+            const Op = @FieldType(M.Filter, "op");
+            const op: Op = if (p.rest.len > 0 and std.ascii.isAlphabetic(p.rest[0])) blk: {
+                p.keyword("IS");
+                const token = p.word();
+                if (std.ascii.eqlIgnoreCase(token, "NULL")) break :blk .is_null;
+                if (!std.ascii.eqlIgnoreCase(token, "NOT")) @compileError("expected NULL or NOT NULL");
+                p.keyword("NULL");
+                break :blk .is_not_null;
+            } else blk: {
+                const cmp: Op = if (p.take(">=")) .gte else if (p.take("<=")) .lte else if (p.take("<>")) .ne else if (p.take("=")) .eq else if (p.take(">")) .gt else if (p.take("<")) .lt else @compileError("unsupported SQL comparison");
+                if (!p.take("?")) @compileError("expected SQL parameter ?");
+                break :blk cmp;
+            };
+            filters[used] = .{ .field = col, .op = op };
+            used += 1;
             p.space();
             if (p.rest.len == 0) break;
-            p.keyword("AND");
+            const token = p.word();
+            const mode: @FieldType(M.Options, "combine") = if (std.ascii.eqlIgnoreCase(token, "AND")) .all else if (std.ascii.eqlIgnoreCase(token, "OR")) .any else @compileError("expected AND or OR");
+            if (used > 1 and mode != options.combine) @compileError("mixed AND and OR are unsupported");
+            options.combine = mode;
         }
     }
-    return M.find(d, cols[0..n], .{ .filters = filters[0..bound] });
+    options.filters = filters[0..used];
+    return M.find(d, cols[0..n], options);
 }
