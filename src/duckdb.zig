@@ -213,3 +213,14 @@ pub fn transaction(self: Db, context: anytype, comptime callback: anytype) !void
         return error.CommitFailed;
     };
 }
+
+const owned = @import("owned.zig");
+/// Copy at most the first row. The caller must deinit the result even when empty.
+pub fn fetchOne(self: Db, allocator: std.mem.Allocator, comptime P: type, args: P.Args) !owned.Result(P.Row) {
+    return owned.fetch(self, allocator, P, args, true);
+}
+
+/// Copy all rows and their text into caller-owned storage.
+pub fn fetchAll(self: Db, allocator: std.mem.Allocator, comptime P: type, args: P.Args) !owned.Result(P.Row) {
+    return owned.fetch(self, allocator, P, args, false);
+}

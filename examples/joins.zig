@@ -5,6 +5,17 @@ const Authors = orm.Model("authors", struct { id: i64, bio: ?[]const u8 });
 const Books = orm.Model("books", struct { id: i64, author_id: i64, title: ?[]const u8 });
 
 pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
+    const Auto = orm.Model("auto_people", struct { id: i64, name: []const u8 });
+    if (d != .duckdb) {
+        _ = try db.run(Auto.createTable(d, .{ .temporary = true, .identity = .id }), .{});
+        try db.checkColumns(Auto);
+        const Add = Auto.insertGenerated(d, .id);
+        if (d == .sqlite or d == .postgres) {
+            var first = try db.fetchOne(std.heap.page_allocator, Auto.returning(Add, &.{.id}), .{"Ada"});
+            defer first.deinit();
+            try std.testing.expectEqual(1, first.rows[0].id);
+        } else _ = try db.run(Add, .{"Ada"});
+    }
     _ = try db.run(Original.createTable(d, .{ .temporary = true, .primary_key = &.{.id} }), .{});
     _ = try db.run(Books.createTable(d, .{ .temporary = true, .primary_key = &.{.id} }), .{});
     try @import("upsert.zig").verify(db, d);
@@ -17,6 +28,9 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
     try db.checkColumns(Authors);
     try std.testing.expectError(error.UnexpectedColumn, db.checkColumns(Original));
     _ = try db.run(Authors.insert(d), .{ 2, "new" });
+    var authors = try db.fetchAll(std.heap.page_allocator, Authors.find(d, &.{.bio}, .{}), .{});
+    defer authors.deinit();
+    try std.testing.expectEqual(2, authors.rows.len);
     const books = [_]Books.Row{
         .{ .id = 10, .author_id = 1, .title = "Zig" },
         .{ .id = 11, .author_id = 2, .title = null },

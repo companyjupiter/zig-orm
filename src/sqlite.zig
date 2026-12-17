@@ -1,3 +1,4 @@
+const types = @import("types.zig");
 const std = @import("std");
 const c = @import("c.zig");
 const Db = @This();
@@ -78,7 +79,7 @@ fn bind(stmt: *c.sqlite3_stmt, i: c_int, value: anytype) !void {
     const T = @TypeOf(value);
     const rc = if (@typeInfo(T) == .optional)
         if (value) |v| return bind(stmt, i, v) else c.sqlite3_bind_null(stmt, i)
-    else if (T == i64 or T == u32)
+    else if (T == types.Date) c.sqlite3_bind_int64(stmt, i, value.days_since_epoch) else if (T == types.Timestamp) c.sqlite3_bind_int64(stmt, i, value.unix_micros) else if (T == types.Uuid) return bind(stmt, i, types.Blob{ .bytes = &value }) else if (T == types.Blob) c.sqlite3_bind_blob(stmt, i, if (value.bytes.len == 0) "" else value.bytes.ptr, std.math.cast(c_int, value.bytes.len) orelse return error.BlobTooLong, @ptrFromInt(std.math.maxInt(usize))) else if (T == i64 or T == u32)
         c.sqlite3_bind_int64(stmt, i, value)
     else if (T == f64)
         c.sqlite3_bind_double(stmt, i, value)
@@ -118,7 +119,16 @@ pub fn fetchInto(self: Db, comptime Plan: type, args: Plan.Args, rows: []Plan.Ro
         var row = value;
         inline for (comptime std.meta.fieldNames(Plan.Row)) |field| {
             const T = @FieldType(Plan.Row, field);
-            if (T == []const u8 or T == ?[]const u8) {
+            if (T == types.Blob or T == ?types.Blob) {
+                const maybe: ?types.Blob = @field(row, field);
+                if (maybe) |v| {
+                    if (v.bytes.len > text.len - used) return error.TextBufferTooSmall;
+                    const dest = text[used..][0..v.bytes.len];
+                    @memcpy(dest, v.bytes);
+                    @field(row, field) = types.Blob{ .bytes = dest };
+                    used += dest.len;
+                }
+            } else if (T == []const u8 or T == ?[]const u8) {
                 const maybe: ?[]const u8 = @field(row, field);
                 if (maybe) |bytes| {
                     if (bytes.len > text.len - used) return error.TextBufferTooSmall;
@@ -171,6 +181,16 @@ fn read(comptime T: type, stmt: *c.sqlite3_stmt, i: c_int) !T {
         return try read(@typeInfo(T).optional.child, stmt, i);
     }
     if (kind == c.SQLITE_NULL) return error.UnexpectedNull;
+    if (T == types.Date) return .{ .days_since_epoch = std.math.cast(i32, try read(i64, stmt, i)) orelse return error.InvalidDate };
+    if (T == types.Timestamp) return .{ .unix_micros = try read(i64, stmt, i) };
+    if (T == types.Blob or T == types.Uuid) {
+        if (kind != c.SQLITE_BLOB) return error.ColumnType;
+        const ptr = c.sqlite3_column_blob(stmt, i);
+        const len: usize = @intCast(c.sqlite3_column_bytes(stmt, i));
+        const bytes: []const u8 = if (ptr) |v| v[0..len] else if (len == 0) "" else return error.OutOfMemory;
+        if (T == types.Uuid) return if (len == 16) bytes[0..16].* else error.InvalidUuid;
+        return .{ .bytes = bytes };
+    }
     if (T == i64 or T == bool) {
         if (kind != c.SQLITE_INTEGER) return error.ColumnType;
         const n = c.sqlite3_column_int64(stmt, i);
@@ -271,9 +291,20 @@ pub fn checkColumns(self: Db, comptime Model: type) !void {
     const Info = struct {
         pub const Args = @Tuple(&.{[]const u8});
         pub const Row = struct { name: []const u8, decl: []const u8, required: i64 };
-        pub const sql = "SELECT name, type, [notnull] FROM pragma_table_xinfo(?) WHERE hidden = 0";
+        pub const sql = "SELECT name, CASE WHEN pk=1 AND upper(type)='INTEGER' THEN 'BIGINT' ELSE type END, [notnull] FROM pragma_table_xinfo(?) WHERE hidden = 0";
     };
     var rows = try self.query(Info, .{Model.table_name});
     defer rows.close();
     try @import("columns.zig").compare(Model, .sqlite, &rows);
+}
+
+const owned = @import("owned.zig");
+/// Copy at most the first row. The caller must deinit the result even when empty.
+pub fn fetchOne(self: Db, allocator: std.mem.Allocator, comptime P: type, args: P.Args) !owned.Result(P.Row) {
+    return owned.fetch(self, allocator, P, args, true);
+}
+
+/// Copy all rows and their text into caller-owned storage.
+pub fn fetchAll(self: Db, allocator: std.mem.Allocator, comptime P: type, args: P.Args) !owned.Result(P.Row) {
+    return owned.fetch(self, allocator, P, args, false);
 }

@@ -33,3 +33,6 @@ pub const SQLITE_DBCONFIG_DQS_DDL = 1014;
 pub extern fn sqlite3_db_config(DB, c_int, ...) c_int;
 pub extern fn sqlite3_extended_errcode(DB) c_int;
 pub extern fn sqlite3_errmsg(DB) [*:0]const u8;
+pub const SQLITE_BLOB = 4;
+pub extern fn sqlite3_bind_blob(Stmt, c_int, [*]const u8, c_int, ?*anyopaque) c_int;
+pub extern fn sqlite3_column_blob(Stmt, c_int) ?[*]const u8;

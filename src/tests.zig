@@ -361,3 +361,43 @@ test "SQLite diagnostics preserve extended codes after statement cleanup" {
     defer rows.close();
     try t.expectEqualStrings("Ada", (try rows.next()).?.name);
 }
+
+test "owned fetch copies nullable text across steps and connection close" {
+    const M = orm.Model("people", struct { id: i64, label: ?[]const u8 });
+    const List = M.find(.sqlite, &.{ .id, .label }, .{ .order_by = .id });
+    var all = blk: {
+        const db = try orm.Db.open(":memory:");
+        defer db.close();
+        try db.exec("CREATE TABLE people(id INTEGER,label TEXT); INSERT INTO people VALUES(1,'one'),(2,NULL),(3,'three')");
+        var first = try db.fetchOne(t.allocator, List, .{});
+        defer first.deinit();
+        try t.expectEqual(1, first.rows.len);
+        try t.expectEqualStrings("one", first.rows[0].label.?);
+        var missing = try db.fetchOne(t.allocator, M.select(.sqlite, &.{.label}, .id), .{4});
+        defer missing.deinit();
+        try t.expectEqual(0, missing.rows.len);
+        break :blk try db.fetchAll(t.allocator, List, .{});
+    };
+    defer all.deinit();
+    try t.expectEqual(3, all.rows.len);
+    try t.expectEqualStrings("one", all.rows[0].label.?);
+    try t.expect(all.rows[1].label == null);
+    try t.expectEqualStrings("three", all.rows[2].label.?);
+}
+
+test "SQLite identity returning and binary and temporal round trip" {
+    const M = orm.Model("files", struct { id: i64, uuid: orm.Uuid, data: ?orm.Blob, date: orm.Date, time: orm.Timestamp });
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    _ = try db.run(M.createTable(.sqlite, .{ .identity = .id }), .{});
+    try db.checkColumns(M);
+    const Add = M.returning(M.insertGenerated(.sqlite, .id), &.{ .id, .uuid, .data, .date, .time });
+    const uuid: orm.Uuid = @splat(127);
+    var result = try db.fetchAll(t.allocator, Add, .{ uuid, .{ .bytes = "a\x00b" }, .{ .days_since_epoch = -1 }, .{ .unix_micros = 42 } });
+    defer result.deinit();
+    const r = result.rows[0];
+    try t.expectEqual(1, r.id);
+    try t.expectEqualSlices(u8, &uuid, &r.uuid);
+    try t.expectEqualStrings("a\x00b", r.data.?.bytes);
+    try t.expect(r.date.days_since_epoch == -1 and r.time.unix_micros == 42);
+}

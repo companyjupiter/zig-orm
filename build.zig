@@ -3,8 +3,9 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const orm = b.addModule("orm", .{ .root_source_file = b.path("src/root.zig"), .target = target, .optimize = optimize });
-    orm.linkSystemLibrary("sqlite3", .{});
-    orm.link_libc = true;
+    const sqlite = b.option(bool, "sqlite", "Link SQLite and enable SQLite examples") orelse true;
+    if (sqlite) orm.linkSystemLibrary("sqlite3", .{});
+    orm.link_libc = sqlite;
     if (b.option(bool, "postgres", "Enable system libpq") orelse false) {
         if (b.option([]const u8, "pq-lib", "Absolute libpq directory")) |dir| orm.addLibraryPath(.{ .cwd_relative = dir });
         orm.linkSystemLibrary("pq", .{});
@@ -37,6 +38,7 @@ pub fn build(b: *std.Build) void {
         duck.root_module.addImport("orm", orm);
         b.step("duckdb", "Run in-memory DuckDB checks").dependOn(&b.addRunArtifact(duck).step);
     }
+    if (!sqlite) return;
     const tests = b.addTest(.{ .root_module = orm });
     b.step("test", "Run tests").dependOn(&b.addRunArtifact(tests).step);
     const examples = b.step("example", "Run all examples");
