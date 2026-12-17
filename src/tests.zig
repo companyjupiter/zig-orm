@@ -289,3 +289,11 @@ test "unique index enforces the whole pair and quotes reserved identifiers" {
     _ = try db.run(M.insertMany(.sqlite, 2), .{ 1, 7, 2, 7 });
     try t.expectError(error.WriteFailed, db.run(M.insert(.sqlite), .{ 1, 7 }));
 }
+
+test "text prefix belongs to the specified index column before its direction" {
+    const Tags = orm.Model("tags", struct { id: i64, label: ?[]const u8 });
+    inline for (.{ orm.Dialect.mysql, orm.Dialect.mariadb }) |d| {
+        const Index = Tags.createIndex(d, "by_label", &.{ .{ .field = .id }, .{ .field = .label, .prefix = 64, .direction = .desc } }, .{});
+        try t.expectEqualStrings("CREATE INDEX `by_label` ON `tags` (`id` ASC, `label`(64) DESC)", Index.sql);
+    }
+}

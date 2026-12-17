@@ -162,7 +162,7 @@ const ByAuthor = Books.createIndex(d, "books_by_author", &.{
 _ = try db.run(ByAuthor, .{});
 ```
 
-The [shared example](examples/joins.zig) creates a composite index. Use `.{ .unique = true }` for a unique index. Existing duplicate values may prevent creation. MySQL and MariaDB TEXT indexes require custom prefix-length DDL. Index creation can implicitly commit a transaction on those engines. Run it outside transaction callbacks. `checkColumns` does not inspect indexes.
+The [shared example](examples/joins.zig) creates a composite index. Use `.{ .unique = true }` for a unique index. Existing duplicate values may prevent creation. For MySQL and MariaDB TEXT columns, specify a positive character count such as `.{ .field = .label, .prefix = 3 }`. A unique prefix rejects both `abc-one` and `abc-two` coexisting, as the [client example](examples/mysql_client.zig) demonstrates. The server enforces byte limits for the selected character set. Index creation can implicitly commit a transaction on those engines. Run it outside transaction callbacks. `checkColumns` does not inspect indexes.
 
 ## 한국어
 
@@ -251,4 +251,4 @@ MySQL과 MariaDB는 같은 연결에서 SHOW COLUMNS로 임시 테이블까지 �
 
 ### 인덱스 생성
 
-[공통 예제](examples/joins.zig)는 `Books.createIndex`로 저자 ID는 오름차순, 책 ID는 내림차순인 복합 인덱스를 생성합니다. 마지막 인자에 `.{ .unique = true }`를 지정하면 고유 인덱스를 만들며 기존 데이터에 중복이 있으면 실패할 수 있습니다. MySQL과 MariaDB에서 TEXT 인덱스는 접두사 길이를 지정하는 별도 DDL이 필요합니다. 인덱스 생성이 암묵적 커밋을 일으킬 수 있으므로 트랜잭션 콜백 밖에서 실행하세요. `checkColumns`는 인덱스를 검사하지 않습니다.
+[공통 예제](examples/joins.zig)는 `Books.createIndex`로 저자 ID는 오름차순, 책 ID는 내림차순인 복합 인덱스를 생성합니다. 마지막 인자에 `.{ .unique = true }`를 지정하면 고유 인덱스를 만들며 기존 데이터에 중복이 있으면 실패할 수 있습니다. MySQL과 MariaDB의 TEXT 인덱스에는 `.{ .field = .label, .prefix = 3 }`처럼 양의 정수로 문자 수를 지정하세요. [클라이언트 예제](examples/mysql_client.zig)에서 고유 인덱스는 앞 세 글자가 같은 `abc-one`과 `abc-two`의 중복 저장을 거부합니다. 문자셋에 따른 바이트 한도는 서버가 검사합니다. 인덱스 생성이 암묵적 커밋을 일으킬 수 있으므로 트랜잭션 콜백 밖에서 실행하세요. `checkColumns`는 인덱스를 검사하지 않습니다.

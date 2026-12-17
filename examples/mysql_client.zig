@@ -14,6 +14,13 @@ pub fn main(init: std.process.Init) !void {
     try db.checkColumns(Metrics);
     try std.testing.expectError(error.NullabilityMismatch, db.checkColumns(orm.Model("order", struct { id: i64, active: bool, score: f64 })));
     try std.testing.expectError(error.DeclaredTypeMismatch, db.checkColumns(Items));
+    const Tags = orm.Model("tags", struct { id: i64, label: ?[]const u8 });
+    _ = try db.run(Tags.createTable(.mysql, .{ .temporary = true }), .{});
+    const Prefix = Tags.createIndex(.mysql, "tag_prefix", &.{.{ .field = .label, .prefix = 3 }}, .{ .unique = true });
+    _ = try db.run(Prefix, .{});
+    _ = try db.run(Tags.insert(.mysql), .{ 1, "abc-one" });
+    try std.testing.expectError(error.ExecutionFailed, db.run(Tags.insert(.mysql), .{ 2, "abc-two" }));
+    try std.testing.expectEqual(1, try db.run(Tags.insert(.mysql), .{ 3, "abd-two" }));
     const name = "별'\x00; DROP TABLE items";
     try std.testing.expectEqual(1, try db.run(Items.insert(.mysql), .{ -7, name, true, null }));
     try std.testing.expectEqual(1, try db.run(Items.update(.mysql, .score, .id), .{ -3.25, -7 }));
