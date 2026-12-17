@@ -8,15 +8,11 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
     _ = try db.run(Original.createTable(d, .{ .temporary = true, .primary_key = &.{.id} }), .{});
     _ = try db.run(Books.createTable(d, .{ .temporary = true, .primary_key = &.{.id} }), .{});
     _ = try db.run(Original.insert(d), .{1});
-    if (d == .sqlite or d == .postgres) {
-        try db.checkColumns(Original);
-        try std.testing.expectError(error.MissingColumn, db.checkColumns(Authors));
-    }
+    try db.checkColumns(Original);
+    try std.testing.expectError(error.MissingColumn, db.checkColumns(Authors));
     _ = try db.run(Authors.addColumnFrom(d, Original), .{});
-    if (d == .sqlite or d == .postgres) {
-        try db.checkColumns(Authors);
-        try std.testing.expectError(error.UnexpectedColumn, db.checkColumns(Original));
-    }
+    try db.checkColumns(Authors);
+    try std.testing.expectError(error.UnexpectedColumn, db.checkColumns(Original));
     _ = try db.run(Authors.insert(d), .{ 2, "new" });
     _ = try db.run(Books.insert(d), .{ 10, 1, "Zig" });
     const List = Authors.join(d, Books, .left, .id, .author_id, &.{ .id, .bio }, &.{ .id, .title });

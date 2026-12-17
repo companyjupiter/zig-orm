@@ -8,6 +8,12 @@ pub fn main(init: std.process.Init) !void {
     defer db.close();
     try @import("joins.zig").verify(db, .mysql);
     try db.exec("CREATE TEMPORARY TABLE items(id BIGINT PRIMARY KEY,name VARBINARY(128),active BOOLEAN,score DOUBLE) ENGINE=InnoDB");
+    const Metrics = orm.Model("order", struct { id: i64, active: bool, score: ?f64 });
+    try std.testing.expectError(error.NoVisibleColumns, db.checkColumns(Metrics));
+    _ = try db.run(Metrics.createTable(.mysql, .{ .temporary = true, .primary_key = &.{.id} }), .{});
+    try db.checkColumns(Metrics);
+    try std.testing.expectError(error.NullabilityMismatch, db.checkColumns(orm.Model("order", struct { id: i64, active: bool, score: f64 })));
+    try std.testing.expectError(error.DeclaredTypeMismatch, db.checkColumns(Items));
     const name = "별'\x00; DROP TABLE items";
     try std.testing.expectEqual(1, try db.run(Items.insert(.mysql), .{ -7, name, true, null }));
     try std.testing.expectEqual(1, try db.run(Items.update(.mysql, .score, .id), .{ -3.25, -7 }));
