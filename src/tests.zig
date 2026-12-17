@@ -67,3 +67,23 @@ test "fetchInto owns text after close and rejects partial results" {
     try t.expectEqualStrings("별", result[1].alias.?);
     try t.expect(result[1].alias.?.ptr == text[3..].ptr);
 }
+
+test "count preserves OR and null filters, ignores pagination and returns zero" {
+    const options = U.Options{ .filters = &.{ .{ .field = .age, .op = .is_null }, .{ .field = .id, .op = .gt } }, .combine = .any, .order_by = .name, .limit = 1 };
+    try t.expectEqualStrings("SELECT COUNT(*) AS \"total\" FROM \"users\" WHERE \"age\" IS NULL OR \"id\" > $1", U.count(.postgres, options).sql);
+    inline for (.{ orm.Dialect.mysql, orm.Dialect.mariadb }) |d| try t.expectEqualStrings("SELECT COUNT(*) AS `total` FROM `users`", U.count(d, .{}).sql);
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    try db.exec("CREATE TABLE users(id INTEGER,name TEXT,age INTEGER)");
+    const Count = U.count(.sqlite, options);
+    {
+        var rows = try db.query(Count, .{2});
+        defer rows.close();
+        try t.expectEqual(0, (try rows.next()).?.total);
+        try t.expect(try rows.next() == null);
+    }
+    try db.exec("INSERT INTO users VALUES(1,'a',NULL),(2,'b',20),(3,'c',30)");
+    var rows = try db.query(Count, .{2});
+    defer rows.close();
+    try t.expectEqual(2, (try rows.next()).?.total);
+}

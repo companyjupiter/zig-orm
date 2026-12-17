@@ -6,6 +6,7 @@ pub fn main() !void {
     defer db.close();
     try db.exec("CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INTEGER)");
     _ = try db.run(Users.insert(.sqlite), .{ 1, "Ada", null });
+    try @import("totals.zig").verify(db, .sqlite, Users);
     _ = try db.run(Users.update(.sqlite, .age, .id), .{ 36, 1 });
     {
         const Find = Users.select(.sqlite, &.{ .name, .age }, .id);

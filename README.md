@@ -55,6 +55,10 @@ Use `orm.Postgres.open(conninfo)` and `.postgres` plans with `run` and `query`. 
 
 PostgreSQL supports `try db.transaction(context, callback)`. Nested calls fail with `NestedTransaction`. If a callback catches a server error but leaves the transaction failed, the helper rolls back and returns `TransactionAborted`. A lost connection during commit can return `CommitOutcomeUnknown`. Check persisted state before retrying. The example also exercises deferred constraints.
 
+### Count matches before pagination
+
+Pass the same options to `Users.find` and `Users.count`. The [shared example](examples/totals.zig) reads one row with `total: i64`, including zero for no matches. Filters and binding order stay the same. Sorting and limits apply only to the page. These are separate queries and concurrent writes can change the total.
+
 ## 한국어
 
 Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 바인딩합니다. 조회할 필드를 선택하면 해당 필드만 담은 결과 타입이 생성됩니다. 초기 개발 단계이며 Zig 0.17.1과 SQLite 3 개발 헤더 및 라이브러리가 필요합니다.
@@ -85,3 +89,7 @@ SQLite와 PostgreSQL에서 CRUD를 실행할 수 있습니다. MySQL과 MariaDB�
 `orm.Postgres.open(conninfo)`로 연결하고 `.postgres` 쿼리를 `run` 또는 `query`에 전달하세요. BIGINT, DOUBLE PRECISION, BOOLEAN, TEXT와 각 타입의 NULL을 지원하며 VARCHAR도 읽습니다. 문자열 안의 0 바이트는 거부합니다. libpq가 결과 전체를 메모리에 보관하므로 커서를 닫기 전에 필요한 문자열을 복사하세요. fetchInto는 현재 SQLite 전용입니다.
 
 PostgreSQL에서도 `try db.transaction(context, callback)`을 사용할 수 있습니다. 중첩 호출은 `NestedTransaction`으로 거부합니다. 콜백에서 SQL 오류를 잡아도 서버의 트랜잭션이 실패 상태라면 롤백하고 `TransactionAborted`를 반환합니다. 커밋 중 연결이 끊겨 `CommitOutcomeUnknown`이 발생하면 재시도 전에 저장 여부를 확인하세요. 예제에서 커밋 시점의 제약 조건 위반도 검증합니다.
+
+### 페이지 제한 전 전체 개수
+
+`Users.find`와 `Users.count`에 같은 옵션을 전달할 수 있습니다. [공통 예제](examples/totals.zig)에서 조건과 값의 순서는 유지하고 정렬과 개수 제한을 제외한 전체 건수를 조회합니다. 일치하는 행이 없어도 `total`이 0인 행 하나를 반환합니다. 두 쿼리 사이에 데이터가 바뀌면 결과가 달라질 수 있습니다.

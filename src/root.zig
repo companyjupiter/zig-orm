@@ -75,9 +75,16 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 names = names ++ (if (i == 0) "" else ", ") ++ d.quote(name);
             }
             const R = @Struct(.auto, null, &field_names, &types, &@splat(.{}));
+            return readPlan(d, names, R, options);
+        }
+        /// Count all matching rows without applying the page's ordering or limit.
+        pub fn count(comptime d: Dialect, comptime options: Options) type {
+            return readPlan(d, "COUNT(*) AS " ++ d.quote("total"), struct { total: i64 }, .{ .filters = options.filters, .combine = options.combine });
+        }
+        fn readPlan(comptime d: Dialect, comptime names: []const u8, comptime R: type, comptime options: Options) type {
             var sql: []const u8 = "SELECT " ++ names ++ " FROM " ++ d.quote(table);
             var args: [options.filters.len]type = undefined;
-            var count: usize = 0;
+            var bound: usize = 0;
             for (options.filters, 0..) |filter, i| {
                 const field = @tagName(filter.field);
                 const F = @FieldType(T, field);
@@ -94,13 +101,13 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 };
                 sql = sql ++ join ++ d.quote(field) ++ operator;
                 if (filter.op == .is_null or filter.op == .is_not_null) continue;
-                args[count] = if (@typeInfo(F) == .optional) @typeInfo(F).optional.child else F;
-                count += 1;
-                sql = sql ++ d.param(count);
+                args[bound] = if (@typeInfo(F) == .optional) @typeInfo(F).optional.child else F;
+                bound += 1;
+                sql = sql ++ d.param(bound);
             }
             if (options.order_by) |col| sql = sql ++ " ORDER BY " ++ d.quote(@tagName(col)) ++ (if (options.direction == .asc) " ASC" else " DESC");
             if (options.limit) |limit| sql = sql ++ std.fmt.comptimePrint(" LIMIT {d}", .{limit});
-            return Plan(sql ++ "", @Tuple(args[0..count]), R, d);
+            return Plan(sql ++ "", @Tuple(args[0..bound]), R, d);
         }
         pub fn update(comptime d: Dialect, comptime col: Field, comptime key: Field) type {
             return Plan("UPDATE " ++ d.quote(table) ++ " SET " ++ d.quote(@tagName(col)) ++ " = " ++ d.param(1) ++ predicate(d, key, 2), @Tuple(&.{ @FieldType(T, @tagName(col)), Key(key) }), void, d);
