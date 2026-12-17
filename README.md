@@ -7,6 +7,7 @@ Build SQL from Zig structs at compile time. Bind values separately and stream on
 | Engine | Execution | SQL generation |
 | --- | --- | --- |
 | SQLite | In-memory CRUD tested | Yes |
+| DuckDB | Experimental embedded CRUD (1.4.3) | Positional parameters |
 | PostgreSQL | Optional libpq CRUD (17.5) | Numbered parameters |
 | CockroachDB | Experimental single-node CRUD (23.1.30) | PostgreSQL plans via libpq |
 | MySQL / MariaDB | Prepared CRUD via Connector/C | CRUD and duplicate-key update |
@@ -177,6 +178,10 @@ Use `try db.transactionRetry(3, context, callback)` for up to three attempts inc
 
 Propagate database errors and reserve `SerializationFailure` for the driver. Keep external effects such as sending email outside the callback. Database rollback does not undo changes to Zig state. The [retry example](examples/retry.zig) tests exhaustion, eventual success and a non-retryable duplicate key using server-generated failures.
 
+### Embedded DuckDB
+
+Point `zig build duckdb -Dduckdb-lib=/absolute/library/directory` at the directory containing the DuckDB 1.4.3 shared library. The [in-memory example](examples/duckdb.zig) opens `orm.DuckDb.open(":memory:")` and uses `.duckdb` plans. Prepared inserts, checked pagination, updates, deletes and a 5,000-row scan are covered. Query results are materialized. Copy text before advancing the cursor and close cursors before the database. Transaction helpers, schema checks and conflict updates are not yet supported on this adapter.
+
 ## 한국어
 
 Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 바인딩합니다. 조회할 필드를 선택하면 해당 필드만 담은 결과 타입이 생성됩니다. 초기 개발 단계이며 Zig 0.17.1과 SQLite 3 개발 헤더 및 라이브러리가 필요합니다.
@@ -277,3 +282,7 @@ PostgreSQL 옵션으로 빌드한 뒤 CockroachDB 23.1.30 실행 파일을 PATH�
 `try db.transactionRetry(3, context, callback)`은 첫 실행을 포함해 최대 세 번 시도합니다. SQLSTATE 40001에 해당하는 `error.SerializationFailure`가 전달되고 연결이 유휴 상태일 때만 콜백 전체를 즉시 다시 실행합니다. 0회는 허용하지 않으며 커밋 결과가 불확실하거나 다른 오류가 발생하면 재시도하지 않습니다. 기존 `transaction`은 한 번만 실행합니다.
 
 콜백에서는 DB 오류를 그대로 전달하고 직접 `SerializationFailure`를 반환하지 마세요. 롤백해도 Zig 변수의 변경이나 메일 발송은 취소되지 않으므로 외부 작업은 성공 후에 실행하세요. [재시도 예제](examples/retry.zig)에서 횟수 소진, 재시도 성공, 중복 키 오류를 검증합니다.
+
+### 내장 DuckDB
+
+DuckDB 1.4.3 공유 라이브러리가 있는 디렉터리를 지정해 `zig build duckdb -Dduckdb-lib=/절대경로`를 실행하세요. [메모리 DB 예제](examples/duckdb.zig)는 `orm.DuckDb.open(":memory:")`와 `.duckdb` 쿼리로 일괄 삽입, 페이지 조회, 수정, 삭제, 5천 행 읽기를 검증합니다. 결과는 메모리에 보관합니다. 문자열을 유지하려면 다음 행을 읽기 전에 복사하고 DB보다 커서를 먼저 닫으세요. 트랜잭션 헬퍼, 스키마 검사, 충돌 시 갱신은 아직 지원하지 않습니다.

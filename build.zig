@@ -29,6 +29,14 @@ pub fn build(b: *std.Build) void {
         client.root_module.addImport("orm", orm);
         b.installArtifact(client);
     }
+    if (b.option([]const u8, "duckdb-lib", "DuckDB shared library directory")) |dir| {
+        orm.addLibraryPath(.{ .cwd_relative = dir });
+        orm.addRPath(.{ .cwd_relative = dir });
+        orm.linkSystemLibrary("duckdb", .{ .use_pkg_config = .no });
+        const duck = b.addExecutable(.{ .name = "duckdb-example", .root_module = b.createModule(.{ .root_source_file = b.path("examples/duckdb.zig"), .target = target, .optimize = optimize }) });
+        duck.root_module.addImport("orm", orm);
+        b.step("duckdb", "Run in-memory DuckDB checks").dependOn(&b.addRunArtifact(duck).step);
+    }
     const tests = b.addTest(.{ .root_module = orm });
     b.step("test", "Run tests").dependOn(&b.addRunArtifact(tests).step);
     const examples = b.step("example", "Run all examples");
