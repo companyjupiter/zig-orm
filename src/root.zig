@@ -34,18 +34,22 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             primary_key: []const Field = &.{},
         };
 
-        fn definition(comptime d: Dialect, comptime name: []const u8) []const u8 {
+        pub fn columnType(comptime d: Dialect, comptime name: []const u8) []const u8 {
             const F = @FieldType(T, name);
             const optional = @typeInfo(F) == .optional;
             const Base = if (optional) @typeInfo(F).optional.child else F;
-            const column = switch (Base) {
+            return switch (Base) {
                 i64 => "BIGINT",
                 f64 => if (d == .postgres) "DOUBLE PRECISION" else "DOUBLE",
                 bool => "BOOLEAN",
                 []const u8 => "TEXT",
                 else => @compileError("unsupported table column type: " ++ name),
             };
-            return d.quote(name) ++ " " ++ column ++ (if (optional) " NULL" else " NOT NULL");
+        }
+
+        fn definition(comptime d: Dialect, comptime name: []const u8) []const u8 {
+            const optional = @typeInfo(@FieldType(T, name)) == .optional;
+            return d.quote(name) ++ " " ++ columnType(d, name) ++ (if (optional) " NULL" else " NOT NULL");
         }
 
         /// Compare model declarations only. The caller must verify the live schema.

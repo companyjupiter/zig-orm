@@ -175,3 +175,15 @@ test "nullable migration quotes reserved words and preserves existing rows" {
     defer rows.close();
     try t.expect((try rows.next()).?.select == null);
 }
+
+test "SQLite inspects stored columns independent of order and detects drift" {
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    try t.expectError(error.NoVisibleColumns, db.checkColumns(U));
+    try db.exec("CREATE TABLE users(age BIGINT, name TEXT NOT NULL, id BIGINT NOT NULL, extra TEXT GENERATED ALWAYS AS (name))");
+    try db.checkColumns(U);
+    try t.expectError(error.MissingColumn, db.checkColumns(orm.Model("users", struct { id: i64, name: []const u8, age: ?i64, bio: ?[]const u8 })));
+    try t.expectError(error.UnexpectedColumn, db.checkColumns(orm.Model("users", struct { id: i64, name: []const u8 })));
+    try t.expectError(error.DeclaredTypeMismatch, db.checkColumns(orm.Model("users", struct { id: i64, name: []const u8, age: ?f64 })));
+    try t.expectError(error.NullabilityMismatch, db.checkColumns(orm.Model("users", struct { id: i64, name: []const u8, age: i64 })));
+}

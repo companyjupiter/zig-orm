@@ -230,3 +230,30 @@ test "transaction rolls back callback and deferred commit errors and remains reu
     defer rows.close();
     try std.testing.expectEqual(@as(i64, 1), (try rows.next()).?.count);
 }
+
+/// Compare the visible stored columns of the resolved SQLite table or view.
+pub fn checkColumns(self: Db, comptime Model: type) !void {
+    const Info = struct {
+        pub const Args = @Tuple(&.{[]const u8});
+        pub const Row = struct { name: []const u8, decl: []const u8, required: i64 };
+        pub const sql = "SELECT name, type, [notnull] FROM pragma_table_xinfo(?) WHERE hidden = 0";
+    };
+    const names = comptime std.meta.fieldNames(Model.Row);
+    var seen: [names.len]bool = @splat(false);
+    var rows = try self.query(Info, .{Model.table_name});
+    defer rows.close();
+    var any = false;
+    while (try rows.next()) |col| {
+        any = true;
+        inline for (names, 0..) |name, i| {
+            if (std.mem.eql(u8, name, col.name)) {
+                if (!std.ascii.eqlIgnoreCase(Model.columnType(.sqlite, name), col.decl)) return error.DeclaredTypeMismatch;
+                if ((col.required != 0) != (@typeInfo(@FieldType(Model.Row, name)) != .optional)) return error.NullabilityMismatch;
+                seen[i] = true;
+                break;
+            }
+        } else return error.UnexpectedColumn;
+    }
+    if (!any) return error.NoVisibleColumns;
+    for (seen) |present| if (!present) return error.MissingColumn;
+}
