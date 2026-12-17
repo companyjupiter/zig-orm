@@ -177,6 +177,9 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             types[fields.len] = @FieldType(T, @tagName(col));
             return Plan(insert(d).sql ++ " ON DUPLICATE KEY UPDATE " ++ d.quote(@tagName(col)) ++ " = ?", @Tuple(&types), void, d);
         }
+        pub fn checkedSelect(comptime d: Dialect, comptime sql: []const u8) type {
+            return @import("checked.zig").select(@This(), d, sql);
+        }
         pub fn select(comptime d: Dialect, comptime cols: []const Field, comptime key: Field) type {
             _ = Key(key);
             return find(d, cols, .{ .filters = &.{.{ .field = key }} });
