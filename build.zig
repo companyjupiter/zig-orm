@@ -11,6 +11,9 @@ pub fn build(b: *std.Build) void {
         const pg = b.addExecutable(.{ .name = "pg-example", .root_module = b.createModule(.{ .root_source_file = b.path("examples/postgres.zig"), .target = target, .optimize = optimize }) });
         pg.root_module.addImport("orm", orm);
         b.installArtifact(pg);
+        const crdb = b.addExecutable(.{ .name = "cockroach-example", .root_module = b.createModule(.{ .root_source_file = b.path("examples/cockroach.zig"), .target = target, .optimize = optimize }) });
+        crdb.root_module.addImport("orm", orm);
+        b.installArtifact(crdb);
     }
     inline for (.{ "mysql", "mariadb" }) |engine| {
         const sql = b.addExecutable(.{ .name = engine ++ "-plans", .root_module = b.createModule(.{ .root_source_file = b.path("examples/" ++ engine ++ ".zig"), .target = target, .optimize = optimize }) });
