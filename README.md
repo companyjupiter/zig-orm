@@ -51,7 +51,9 @@ zig build -Dpostgres=true
 sh examples/check-postgres.sh
 ```
 
-Use `orm.Postgres.open(conninfo)` and `.postgres` plans with `run` and `query`. Binary bindings support BIGINT (i64), DOUBLE PRECISION (f64), BOOLEAN, TEXT and nullable values. VARCHAR results are accepted. Embedded zero bytes in text are rejected. libpq buffers the full result. Close the cursor to free it and invalidate text slices. Transactions and fetchInto below apply to SQLite only.
+Use `orm.Postgres.open(conninfo)` and `.postgres` plans with `run` and `query`. Binary bindings support BIGINT (i64), DOUBLE PRECISION (f64), BOOLEAN, TEXT and nullable values. VARCHAR results are accepted. Embedded zero bytes in text are rejected. libpq buffers the full result. Close the cursor to free it and invalidate text slices. Only SQLite provides fetchInto.
+
+PostgreSQL supports `try db.transaction(context, callback)`. Nested calls fail with `NestedTransaction`. If a callback catches a server error but leaves the transaction failed, the helper rolls back and returns `TransactionAborted`. A lost connection during commit can return `CommitOutcomeUnknown`. Check persisted state before retrying. The example also exercises deferred constraints.
 
 ## 한국어
 
@@ -80,4 +82,6 @@ SQLite와 PostgreSQL에서 CRUD를 실행할 수 있습니다. MySQL과 MariaDB�
 
 시스템 libpq가 있으면 `zig build -Dpostgres=true`로 빌드하세요. 필요한 경우 `-Dpq-lib=/절대경로/lib`를 추가하세요. `sh examples/check-postgres.sh`는 임시 Docker 컨테이너에서 [예제](examples/postgres.zig)를 검증한 뒤 컨테이너를 삭제합니다.
 
-`orm.Postgres.open(conninfo)`로 연결하고 `.postgres` 쿼리를 `run` 또는 `query`에 전달하세요. BIGINT, DOUBLE PRECISION, BOOLEAN, TEXT와 각 타입의 NULL을 지원하며 VARCHAR도 읽습니다. 문자열 안의 0 바이트는 거부합니다. libpq가 결과 전체를 메모리에 보관하므로 커서를 닫기 전에 필요한 문자열을 복사하세요. 트랜잭션 헬퍼와 fetchInto는 현재 SQLite 전용입니다.
+`orm.Postgres.open(conninfo)`로 연결하고 `.postgres` 쿼리를 `run` 또는 `query`에 전달하세요. BIGINT, DOUBLE PRECISION, BOOLEAN, TEXT와 각 타입의 NULL을 지원하며 VARCHAR도 읽습니다. 문자열 안의 0 바이트는 거부합니다. libpq가 결과 전체를 메모리에 보관하므로 커서를 닫기 전에 필요한 문자열을 복사하세요. fetchInto는 현재 SQLite 전용입니다.
+
+PostgreSQL에서도 `try db.transaction(context, callback)`을 사용할 수 있습니다. 중첩 호출은 `NestedTransaction`으로 거부합니다. 콜백에서 SQL 오류를 잡아도 서버의 트랜잭션이 실패 상태라면 롤백하고 `TransactionAborted`를 반환합니다. 커밋 중 연결이 끊겨 `CommitOutcomeUnknown`이 발생하면 재시도 전에 저장 여부를 확인하세요. 예제에서 커밋 시점의 제약 조건 위반도 검증합니다.

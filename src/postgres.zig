@@ -118,3 +118,47 @@ pub fn Cursor(comptime Row: type) type {
         }
     };
 }
+
+const TxStatus = enum(c_int) { idle, active, in_transaction, failed, unknown };
+extern fn PQtransactionStatus(*Conn) TxStatus;
+
+fn control(self: Db, comptime command: [:0]const u8) !void {
+    const Statement = struct {
+        pub const dialect = @import("root.zig").Dialect.postgres;
+        pub const Args = @Tuple(&.{});
+        pub const sql = command;
+    };
+    _ = try self.run(Statement, .{});
+}
+
+fn rollback(self: Db) !void {
+    switch (PQtransactionStatus(self.handle)) {
+        .idle => return,
+        .in_transaction, .failed => self.control("ROLLBACK") catch return error.RollbackFailed,
+        else => return error.RollbackFailed,
+    }
+}
+
+/// Reserve the connection for the callback. Do not manually end the transaction.
+pub fn transaction(self: Db, context: anytype, comptime callback: anytype) !void {
+    switch (PQtransactionStatus(self.handle)) {
+        .idle => {},
+        .in_transaction, .failed => return error.NestedTransaction,
+        else => return error.ConnectionUnavailable,
+    }
+    try self.control("BEGIN");
+    callback(self, context) catch |err| {
+        try self.rollback();
+        return err;
+    };
+    // PostgreSQL may acknowledge COMMIT as ROLLBACK after a caught SQL error.
+    if (PQtransactionStatus(self.handle) != .in_transaction) {
+        try self.rollback();
+        return error.TransactionAborted;
+    }
+    self.control("COMMIT") catch |err| {
+        if (PQtransactionStatus(self.handle) == .unknown) return error.CommitOutcomeUnknown;
+        try self.rollback();
+        return err;
+    };
+}
