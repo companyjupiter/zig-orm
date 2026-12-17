@@ -159,3 +159,4 @@ test {
     _ = @import("tests.zig");
 }
 pub const Postgres = @import("postgres.zig");
+pub const MySql = @import("mysql.zig");

@@ -8,7 +8,7 @@ Build SQL from Zig structs at compile time. Bind values separately and stream on
 | --- | --- | --- |
 | SQLite | In-memory CRUD tested | Yes |
 | PostgreSQL | Optional libpq CRUD (17.5) | Numbered parameters |
-| MySQL / MariaDB | Server CLI tests, Zig drivers pending | CRUD and duplicate-key update |
+| MySQL / MariaDB | Prepared writes via Connector/C | CRUD and duplicate-key update |
 
 Run from the repository root.
 
@@ -63,7 +63,7 @@ For the second page of 20 rows, use `.{ .order_by = .name, .tie_breaker = .id, .
 
 ### MySQL and MariaDB prepared SQL
 
-`Users.onDuplicateUpdate(.mysql, .name)` takes the insert fields in declaration order followed by the name to use on conflict. Any primary or unique key can trigger the update. The [fixture](examples/prepared.zig) runs generated SQL via the server CLI inside isolated Docker containers. Native Zig connectors are pending.
+`Users.onDuplicateUpdate(.mysql, .name)` takes the insert fields in declaration order followed by the name to use on conflict. Any primary or unique key can trigger the update. The [fixture](examples/prepared.zig) runs generated SQL via the server CLI inside isolated Docker containers. Direct writes use the optional MariaDB Connector/C adapter. Typed reads are pending.
 
 ```sh
 zig build mysql-plans mariadb-plans
@@ -75,11 +75,21 @@ sh examples/check-mysql.sh mariadb
 
 `Users.onConflict(.sqlite, &.{.id}, &.{.age})` takes the same arguments as insert. If the ID already exists, only the age changes. Use an empty update list to skip a conflicting insert. The target must match a database primary key or unique constraint. Composite targets are supported. See the [SQLite](examples/users.zig) and [PostgreSQL](examples/postgres.zig) examples.
 
+### Direct MySQL and MariaDB writes
+
+With MariaDB Connector/C installed, set `PREFIX` to its installation directory containing `include/mariadb/mysql.h` and `lib/libmariadb`. The [client example](examples/mysql_client.zig) opens a UTF-8 connection, binds values with prepared statements and checks affected rows. Use `exec` for trusted schema SQL only. The scripts create temporary servers on random loopback ports. For nonstandard installs, set `MARIADB_PLUGIN_DIR` to the directory containing the MySQL authentication plugin.
+
+```sh
+zig build -Dmariadb-prefix="$PREFIX"
+sh examples/check-client.sh mysql
+sh examples/check-client.sh mariadb
+```
+
 ## 한국어
 
 Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 바인딩합니다. 조회할 필드를 선택하면 해당 필드만 담은 결과 타입이 생성됩니다. 초기 개발 단계이며 Zig 0.17.1과 SQLite 3 개발 헤더 및 라이브러리가 필요합니다.
 
-SQLite와 PostgreSQL에서 CRUD를 실행할 수 있습니다. MySQL과 MariaDB는 생성한 SQL을 서버 CLI에서 검증하며 Zig 연결 드라이버는 아직 개발 전입니다. [로드맵](docs/roadmap.md)에 관계형 DB 드라이버를 먼저 추가하고 이후 MongoDB와 Redis를 별도 API로 실험하는 계획을 정리했습니다.
+SQLite와 PostgreSQL에서 CRUD를 실행할 수 있습니다. MySQL과 MariaDB에서는 MariaDB Connector/C를 통해 Zig에서 직접 삽입, 수정, 삭제할 수 있습니다. 타입 지정 조회는 아직 지원하지 않습니다. [로드맵](docs/roadmap.md)에 관계형 DB 드라이버를 먼저 추가하고 이후 MongoDB와 Redis를 별도 API로 실험하는 계획을 정리했습니다.
 
 저장소 루트에서 `zig build test`로 테스트하고 `zig build example`로 [예제](examples/users.zig)를 실행하세요. 메모리 DB에 Ada를 등록하고 나이를 수정한 뒤 이름과 나이만 조회합니다. 데이터를 삭제한 다음 PostgreSQL용 SQL을 출력합니다.
 
@@ -121,3 +131,7 @@ PostgreSQL에서도 `try db.transaction(context, callback)`을 사용할 수 있
 ### 페이지 이동과 정렬
 
 20개씩 조회할 때 두 번째 페이지에는 `.{ .order_by = .name, .tie_breaker = .id, .limit = 20, .offset = 20 }`을 사용합니다. 이름이 같은 행의 순서가 일정하도록 고유한 ID를 보조 정렬 키로 지정하세요. 두 필드의 정렬 방향은 같습니다. 0이 아닌 offset에는 order_by와 limit이 필요합니다. 옵션은 컴파일 시 결정하며 count는 offset을 무시합니다.
+
+### MySQL과 MariaDB 직접 연결
+
+MariaDB Connector/C 설치 경로를 `PREFIX`로 지정하고 위의 직접 연결 명령을 실행하세요. [클라이언트 예제](examples/mysql_client.zig)는 임시 서버에 연결해 매개변수를 바인딩하고 변경된 행 수를 검증합니다. MySQL 인증 플러그인 경로가 기본값과 다르면 `MARIADB_PLUGIN_DIR`을 설정하세요. `exec`에는 신뢰할 수 있는 스키마 SQL만 전달하세요.
