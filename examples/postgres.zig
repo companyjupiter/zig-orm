@@ -9,6 +9,7 @@ const Create = struct {
 pub fn main() !void {
     const db = try orm.Postgres.open("hostaddr=127.0.0.1 dbname=postgres user=postgres connect_timeout=3");
     defer db.close();
+    try @import("joins.zig").verify(db, .postgres);
     _ = try db.run(Create, .{});
     const name = "별'); DROP TABLE orm_users;--";
     try std.testing.expectEqual(1, try db.run(Users.insert(.postgres), .{ -1, "original", false, null }));

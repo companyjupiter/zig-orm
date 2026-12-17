@@ -6,6 +6,7 @@ pub fn main(init: std.process.Init) !void {
     const password = try init.arena.allocator().dupeSentinel(u8, init.environ_map.get("ORM_PASSWORD") orelse return error.MissingPassword, 0);
     const db = try orm.MySql.open(.{ .host = "127.0.0.1", .port = port, .user = "fixture", .database = "fixture", .password = password });
     defer db.close();
+    try @import("joins.zig").verify(db, .mysql);
     try db.exec("CREATE TEMPORARY TABLE items(id BIGINT PRIMARY KEY,name VARBINARY(128),active BOOLEAN,score DOUBLE) ENGINE=InnoDB");
     const name = "별'\x00; DROP TABLE items";
     try std.testing.expectEqual(1, try db.run(Items.insert(.mysql), .{ -7, name, true, null }));

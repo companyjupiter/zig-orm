@@ -25,7 +25,42 @@ fn Plan(comptime statement: [:0]const u8, comptime A: type, comptime R: type, co
 }
 pub fn Model(comptime table: []const u8, comptime T: type) type {
     return struct {
-        const Field = std.meta.FieldEnum(T);
+        pub const Field = std.meta.FieldEnum(T);
+        pub const Row = T;
+        pub const table_name = table;
+
+        pub fn join(comptime d: Dialect, comptime Right: type, comptime kind: enum { inner, left }, comptime lhs: Field, comptime rhs: Right.Field, comptime left_cols: []const Field, comptime right_cols: []const Right.Field) type {
+            const L = @FieldType(T, @tagName(lhs));
+            const R = @FieldType(Right.Row, @tagName(rhs));
+            const left_type = if (@typeInfo(L) == .optional) @typeInfo(L).optional.child else L;
+            const right_type = if (@typeInfo(R) == .optional) @typeInfo(R).optional.child else R;
+            if (left_type != right_type) @compileError("incompatible join key types");
+            const n = left_cols.len + right_cols.len;
+            if (n == 0) @compileError("empty join projection");
+            @setEvalBranchQuota(4000 + 1000 * n);
+            var names: [n][:0]const u8 = undefined;
+            var types: [n]type = undefined;
+            var sql: []const u8 = "SELECT ";
+            var i: usize = 0;
+            for (.{ left_cols, right_cols }, 0..) |cols, side| {
+                const prefix = if (side == 0) "left_" else "right_";
+                const alias = if (side == 0) "l." else "r.";
+                const Source = if (side == 0) T else Right.Row;
+                for (cols, 0..) |col, j| {
+                    for (cols[0..j]) |previous| if (previous == col) @compileError("duplicate join projection");
+                    const name = @tagName(col);
+                    const F = @FieldType(Source, name);
+                    names[i] = prefix ++ name;
+                    types[i] = if (side == 1 and kind == .left and @typeInfo(F) != .optional) ?F else F;
+                    sql = sql ++ (if (i == 0) "" else ", ") ++ alias ++ d.quote(name) ++ " AS " ++ d.quote(names[i]);
+                    i += 1;
+                }
+            }
+            const Result = @Struct(.auto, null, &names, &types, &@splat(.{}));
+            const op = if (kind == .left) " LEFT JOIN " else " INNER JOIN ";
+            return Plan(sql ++ " FROM " ++ d.quote(table) ++ " AS l" ++ op ++ d.quote(Right.table_name) ++ " AS r ON l." ++ d.quote(@tagName(lhs)) ++ " = r." ++ d.quote(@tagName(rhs)), @Tuple(&.{}), Result, d);
+        }
+
         fn Key(comptime key: Field) type {
             const K = @FieldType(T, @tagName(key));
             if (@typeInfo(K) == .optional) @compileError("equality requires a non-nullable field");
@@ -119,7 +154,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             for (options.filters, 0..) |filter, i| {
                 const field = @tagName(filter.field);
                 const F = @FieldType(T, field);
-                const join = if (i == 0) " WHERE " else if (options.combine == .all) " AND " else " OR ";
+                const separator = if (i == 0) " WHERE " else if (options.combine == .all) " AND " else " OR ";
                 const operator = switch (filter.op) {
                     .eq => " = ",
                     .ne => " <> ",
@@ -130,7 +165,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                     .is_null => " IS NULL",
                     .is_not_null => " IS NOT NULL",
                 };
-                sql = sql ++ join ++ d.quote(field) ++ operator;
+                sql = sql ++ separator ++ d.quote(field) ++ operator;
                 if (filter.op == .is_null or filter.op == .is_not_null) continue;
                 args[bound] = if (@typeInfo(F) == .optional) @typeInfo(F).optional.child else F;
                 bound += 1;
