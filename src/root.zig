@@ -28,6 +28,9 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         pub const Field = std.meta.FieldEnum(T);
         pub const Row = T;
         pub const table_name = table;
+        pub fn quotedTable(comptime d: Dialect) []const u8 {
+            return d.quote(table);
+        }
 
         pub const TableOptions = struct {
             temporary: bool = false,

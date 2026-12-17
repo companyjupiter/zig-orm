@@ -167,3 +167,42 @@ pub fn transaction(self: Db, context: anytype, comptime callback: anytype) !void
         return error.CommitFailed;
     };
 }
+
+extern fn mysql_fetch_row(*anyopaque) ?[*]?[*:0]const u8;
+extern fn mysql_errno(*Connection) c_uint;
+
+const ColumnInfo = struct {
+    result: *anyopaque,
+    conn: *Connection,
+    const Column = struct { name: []const u8, decl: []const u8, required: i64 };
+
+    fn normalize(raw: []const u8) []const u8 {
+        if (std.ascii.eqlIgnoreCase(raw, "bigint(20)")) return "BIGINT";
+        if (std.ascii.eqlIgnoreCase(raw, "tinyint(1)")) return "BOOLEAN";
+        return raw;
+    }
+    pub fn next(self: ColumnInfo) !?Column {
+        while (mysql_fetch_row(self.result)) |row| {
+            const extra = std.mem.span(row[5] orelse return error.InvalidMetadata);
+            if (std.mem.find(u8, extra, "VIRTUAL GENERATED") != null or std.mem.find(u8, extra, "STORED GENERATED") != null or std.mem.find(u8, extra, "PERSISTENT GENERATED") != null) continue;
+            const nullable = std.mem.span(row[2] orelse return error.InvalidMetadata);
+            return .{ .name = std.mem.span(row[0] orelse return error.InvalidMetadata), .decl = normalize(std.mem.span(row[1] orelse return error.InvalidMetadata)), .required = if (std.mem.eql(u8, nullable, "NO")) 1 else if (std.mem.eql(u8, nullable, "YES")) 0 else return error.InvalidMetadata };
+        }
+        if (mysql_errno(self.conn) != 0) return error.FetchFailed;
+        return null;
+    }
+};
+
+/// SHOW COLUMNS resolves temporary tables on this connection as well.
+pub fn checkColumns(self: Db, comptime Model: type) !void {
+    const sql = comptime "SHOW COLUMNS FROM " ++ Model.quotedTable(.mysql);
+    if (mysql_real_query(self.handle, sql.ptr, sql.len) != 0) {
+        if (mysql_errno(self.handle) == 1146) return error.NoVisibleColumns;
+        return error.ExecutionFailed;
+    }
+    const result = mysql_store_result(self.handle) orelse return error.ResultFailed;
+    defer mysql_free_result(result);
+    if (mysql_field_count(self.handle) < 6) return error.InvalidMetadata;
+    const info = ColumnInfo{ .result = result, .conn = self.handle };
+    try @import("columns.zig").compare(Model, .mysql, info);
+}
