@@ -22,6 +22,19 @@ const Parser = struct {
         p.rest = p.rest[n..];
         return value;
     }
+    fn accept(p: *Parser, comptime expected: []const u8) bool {
+        p.space();
+        if (p.rest.len < expected.len or !std.ascii.eqlIgnoreCase(p.rest[0..expected.len], expected)) return false;
+        const tail = p.rest[expected.len..];
+        if (tail.len != 0 and (std.ascii.isAlphanumeric(tail[0]) or tail[0] == '_')) return false;
+        p.rest = tail;
+        return true;
+    }
+    fn pageNumber(p: *Parser) u32 {
+        const digits = p.word();
+        for (digits) |c| if (!std.ascii.isDigit(c)) @compileError("expected unsigned decimal page value");
+        return std.fmt.parseInt(u32, digits, 10) catch @compileError("page value exceeds u32");
+    }
     fn keyword(p: *Parser, comptime expected: []const u8) void {
         if (!std.ascii.eqlIgnoreCase(p.word(), expected)) @compileError("expected SQL keyword " ++ expected);
     }
@@ -51,8 +64,7 @@ pub fn select(comptime M: type, comptime d: Dialect, comptime sql: []const u8) t
     var used: usize = 0;
     var connector: ?M.Combine = null;
     p.space();
-    if (p.rest.len != 0) {
-        p.keyword("WHERE");
+    if (p.accept("WHERE")) {
         while (true) {
             var opens: usize = 0;
             while (p.take("(")) opens += 1;
@@ -77,9 +89,23 @@ pub fn select(comptime M: type, comptime d: Dialect, comptime sql: []const u8) t
             used += 1;
             p.space();
             if (p.rest.len == 0) break;
-            const token = p.word();
-            connector = if (std.ascii.eqlIgnoreCase(token, "AND")) .all else if (std.ascii.eqlIgnoreCase(token, "OR")) .any else @compileError("expected AND or OR");
+            connector = if (p.accept("AND")) .all else if (p.accept("OR")) .any else break;
         }
     }
-    return M.find(d, cols[0..n], .{ .filters = filters[0..used] });
+    var options = M.Options{ .filters = filters[0..used] };
+    if (p.accept("ORDER")) {
+        p.keyword("BY");
+        options.order_by = p.field(M.Field);
+        if (p.accept("DESC")) options.direction = .desc else _ = p.accept("ASC");
+    }
+    if (p.accept("LIMIT")) {
+        options.limit = p.pageNumber();
+        if (p.accept("OFFSET")) {
+            if (options.order_by == null) @compileError("OFFSET requires ORDER BY");
+            options.offset = p.pageNumber();
+        }
+    }
+    p.space();
+    if (p.rest.len != 0) @compileError("unexpected trailing SELECT input");
+    return M.find(d, cols[0..n], options);
 }
