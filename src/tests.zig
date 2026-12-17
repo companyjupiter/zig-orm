@@ -303,3 +303,9 @@ test "DuckDB schema generation uses canonical VARCHAR for nullable text" {
     try t.expectEqualStrings("CREATE TABLE \"notes\" (\"id\" BIGINT NOT NULL, \"body\" VARCHAR NULL)", Notes.createTable(.duckdb, .{}).sql);
     try t.expectEqualStrings("TEXT", Notes.columnType(.sqlite, "body"));
 }
+
+test "batch conflicts keep continuous parameter numbers and reuse insert arguments" {
+    const Save = U.onConflictMany(.postgres, 2, &.{.id}, &.{.age});
+    try t.expect(Save.Args == U.insertMany(.postgres, 2).Args);
+    try t.expectEqualStrings("INSERT INTO \"users\" (\"id\", \"name\", \"age\") VALUES ($1, $2, $3), ($4, $5, $6) ON CONFLICT (\"id\") DO UPDATE SET \"age\" = excluded.\"age\"", Save.sql);
+}

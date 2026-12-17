@@ -23,7 +23,7 @@ check '_ = U.onDuplicateUpdate(.postgres, .name);' 'onDuplicateUpdate requires M
 check 'const args: U.onDuplicateUpdate(.mysql, .name).Args = .{1,"Ada",42}; _ = args;' "expected type '[]const u8'"
 check '_ = U.onConflict(.sqlite, &.{}, &.{});' 'missing conflict target'
 check '_ = U.onConflict(.postgres, &.{.id}, &.{.id});' 'cannot update a conflict key'
-check '_ = U.onConflict(.mysql, &.{.id}, &.{});' 'onConflict requires SQLite or PostgreSQL'
+check '_ = U.onConflict(.mysql, &.{.id}, &.{});' 'onConflict requires SQLite, PostgreSQL or DuckDB'
 check '_ = U.find(.sqlite, &.{.id}, .{.limit=3,.offset=3});' 'offset requires limit and order_by'
 check '_ = U.find(.mysql, &.{.id}, .{.order_by=.id,.offset=3});' 'offset requires limit and order_by'
 check '_ = U.find(.postgres, &.{.id}, .{.order_by=.id,.tie_breaker=.id});' 'tie_breaker requires a different order_by field'
@@ -69,3 +69,5 @@ check '_ = U.createIndex(.mysql,"idx",&.{.{.field=.name,.prefix=0}},.{});' 'inde
 check '_ = U.createIndex(.mariadb,"idx",&.{.{.field=.id,.prefix=3}},.{});' 'index prefixes require a TEXT field'
 check '_ = U.createIndex(.postgres,"idx",&.{.{.field=.name,.prefix=3}},.{});' 'index prefixes require MySQL or MariaDB'
 check 'const db: orm.DuckDb = undefined; _ = try db.run(U.delete(.sqlite, .id), .{1});' 'expected DuckDB plan'
+check '_ = U.onConflictMany(.duckdb,2,&.{.id},&.{.name,.name});' 'duplicate conflict update'
+check '_ = U.onConflictMany(.postgres,0,&.{.id},&.{});' 'empty insert batch'
