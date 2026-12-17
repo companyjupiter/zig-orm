@@ -73,7 +73,7 @@ sh examples/check-mysql.sh mysql
 sh examples/check-mysql.sh mariadb
 ```
 
-### SQLite and PostgreSQL upserts
+### SQLite, PostgreSQL and DuckDB upserts
 
 `Users.onConflict(.sqlite, &.{.id}, &.{.age})` takes the same arguments as insert. If the ID already exists, only the age changes. Use an empty update list to skip a conflicting insert. The target must match a database primary key or unique constraint. Composite targets are supported. See the [SQLite](examples/users.zig) and [PostgreSQL](examples/postgres.zig) examples.
 
@@ -180,7 +180,16 @@ Propagate database errors and reserve `SerializationFailure` for the driver. Kee
 
 ### Embedded DuckDB
 
-Point `zig build duckdb -Dduckdb-lib=/absolute/library/directory` at the directory containing the DuckDB 1.4.3 shared library. The [in-memory example](examples/duckdb.zig) opens `orm.DuckDb.open(":memory:")` and uses `.duckdb` plans. Prepared inserts, checked pagination, updates, deletes and a 5,000-row scan are covered. Query results are materialized. Copy text before advancing the cursor and close cursors before the database. Use `db.checkColumns(Items)` to compare names, types and nullability via DuckDB's table metadata. Text maps to VARCHAR. The example checks both sides of a nullable-column migration and runs a left join. Missing tables may surface as driver errors. Use `try db.transaction(context, callback)` for atomic writes. Inside the callback use only its connection argument, propagate errors and close cursors before returning. Nested calls on the callback handle return `NestedTransaction`. A failed callback triggers rollback. If a caught constraint error leaves DuckDB in an aborted state, a pre-commit probe detects it and returns `TransactionAborted` after rollback. Conflict updates remain unsupported.
+Point `zig build duckdb -Dduckdb-lib=/absolute/library/directory` at the directory containing the DuckDB 1.4.3 shared library. The [in-memory example](examples/duckdb.zig) opens `orm.DuckDb.open(":memory:")` and uses `.duckdb` plans. Prepared inserts, checked pagination, updates, deletes and a 5,000-row scan are covered. Query results are materialized. Copy text before advancing the cursor and close cursors before the database. Use `db.checkColumns(Items)` to compare names, types and nullability via DuckDB's table metadata. Text maps to VARCHAR. The example checks both sides of a nullable-column migration and runs a left join. Missing tables may surface as driver errors. Use `try db.transaction(context, callback)` for atomic writes. Inside the callback use only its connection argument, propagate errors and close cursors before returning. Nested calls on the callback handle return `NestedTransaction`. A failed callback triggers rollback. If a caught constraint error leaves DuckDB in an aborted state, a pre-commit probe detects it and returns `TransactionAborted` after rollback. The [batch upsert example](examples/upsert.zig) covers both selective updates and skipped duplicates.
+
+### Batch upserts
+
+```zig
+const Save = Stock.onConflictMany(d, batch.len, &.{ .shop, .item }, &.{.qty});
+_ = try db.run(Save, Stock.batchArgs(batch.len, &batch));
+```
+
+On SQLite, PostgreSQL and DuckDB, the [stock example](examples/upsert.zig) inserts new rows and updates only the quantity for an existing shop and item. An empty update list skips conflicts. Supply each key at most once per batch because engines handle repeated keys within one statement differently.
 
 ## 한국어
 
@@ -221,7 +230,7 @@ PostgreSQL에서도 `try db.transaction(context, callback)`을 사용할 수 있
 
 `Users.onDuplicateUpdate(.mariadb, .name)`은 선언 순서대로 삽입 값을 받고 마지막에 충돌 시 사용할 이름을 받습니다. 기본 키나 고유 키 중 하나라도 충돌하면 지정한 필드를 갱신합니다. 위의 세 명령으로 [예제](examples/prepared.zig)를 빌드하고 격리된 Docker 컨테이너에서 각 서버의 준비된 문장을 검증할 수 있습니다.
 
-### SQLite와 PostgreSQL의 충돌 처리
+### SQLite, PostgreSQL, DuckDB의 충돌 처리
 
 `Users.onConflict(.postgres, &.{.id}, &.{.name, .active})`는 insert와 같은 인자를 받습니다. ID가 이미 있으면 이름과 활성 상태만 갱신합니다. 갱신 목록이 비면 해당 충돌을 건너뜁니다. 충돌 대상은 DB의 기본 키 또는 고유 제약 조건과 일치해야 하며 복합 키도 지원합니다.
 
@@ -285,4 +294,8 @@ PostgreSQL 옵션으로 빌드한 뒤 CockroachDB 23.1.30 실행 파일을 PATH�
 
 ### 내장 DuckDB
 
-DuckDB 1.4.3 공유 라이브러리가 있는 디렉터리를 지정해 `zig build duckdb -Dduckdb-lib=/절대경로`를 실행하세요. [메모리 DB 예제](examples/duckdb.zig)는 `orm.DuckDb.open(":memory:")`와 `.duckdb` 쿼리로 일괄 삽입, 페이지 조회, 수정, 삭제, 5천 행 읽기를 검증합니다. 결과는 메모리에 보관합니다. 문자열을 유지하려면 다음 행을 읽기 전에 복사하고 DB보다 커서를 먼저 닫으세요. `db.checkColumns(Items)`로 이름, 타입, NULL 허용 여부를 비교합니다. 문자열은 VARCHAR에 대응합니다. 예제는 옵셔널 컬럼 추가 전후를 검사하고 LEFT JOIN을 실행합니다. 테이블이 없으면 드라이버 오류가 발생할 수 있습니다. 여러 변경을 함께 처리하려면 `try db.transaction(context, callback)`을 사용하세요. 콜백에 전달된 연결만 사용하고 오류를 전파하며 반환 전에 커서를 닫으세요. 전달된 연결로 중첩 호출하면 `NestedTransaction`이 발생합니다. 콜백 실패 시 롤백합니다. 제약 조건 오류를 잡은 뒤에도 DuckDB가 중단 상태라면 커밋 전 검사에서 이를 감지해 롤백하고 `TransactionAborted`를 반환합니다. 충돌 시 갱신은 아직 지원하지 않습니다.
+DuckDB 1.4.3 공유 라이브러리가 있는 디렉터리를 지정해 `zig build duckdb -Dduckdb-lib=/절대경로`를 실행하세요. [메모리 DB 예제](examples/duckdb.zig)는 `orm.DuckDb.open(":memory:")`와 `.duckdb` 쿼리로 일괄 삽입, 페이지 조회, 수정, 삭제, 5천 행 읽기를 검증합니다. 결과는 메모리에 보관합니다. 문자열을 유지하려면 다음 행을 읽기 전에 복사하고 DB보다 커서를 먼저 닫으세요. `db.checkColumns(Items)`로 이름, 타입, NULL 허용 여부를 비교합니다. 문자열은 VARCHAR에 대응합니다. 예제는 옵셔널 컬럼 추가 전후를 검사하고 LEFT JOIN을 실행합니다. 테이블이 없으면 드라이버 오류가 발생할 수 있습니다. 여러 변경을 함께 처리하려면 `try db.transaction(context, callback)`을 사용하세요. 콜백에 전달된 연결만 사용하고 오류를 전파하며 반환 전에 커서를 닫으세요. 전달된 연결로 중첩 호출하면 `NestedTransaction`이 발생합니다. 콜백 실패 시 롤백합니다. 제약 조건 오류를 잡은 뒤에도 DuckDB가 중단 상태라면 커밋 전 검사에서 이를 감지해 롤백하고 `TransactionAborted`를 반환합니다. [일괄 저장 예제](examples/upsert.zig)에서 충돌 시 일부 필드만 갱신하거나 해당 행을 건너뛰는 방법을 확인할 수 있습니다.
+
+### 여러 행의 충돌 처리
+
+SQLite, PostgreSQL, DuckDB에서 `Stock.onConflictMany(d, batch.len, &.{ .shop, .item }, &.{.qty})`를 사용할 수 있습니다. [재고 예제](examples/upsert.zig)는 새 행을 추가하고 매장과 상품이 일치하면 수량만 갱신합니다. 갱신 필드 목록을 비우면 충돌한 행을 건너뜁니다. 한 문장 안의 중복 키는 DB마다 처리 방식이 다르므로 배치 안에서 같은 키는 한 번만 전달하세요.

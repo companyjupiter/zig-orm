@@ -203,9 +203,12 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         }
         /// Empty updates mean DO NOTHING for the specified unique constraint.
         pub fn onConflict(comptime d: Dialect, comptime keys: []const Field, comptime updates: []const Field) type {
-            if (d != .sqlite and d != .postgres) @compileError("onConflict requires SQLite or PostgreSQL");
+            return onConflictMany(d, 1, keys, updates);
+        }
+        pub fn onConflictMany(comptime d: Dialect, comptime size: usize, comptime keys: []const Field, comptime updates: []const Field) type {
+            if (d != .sqlite and d != .postgres and d != .duckdb) @compileError("onConflict requires SQLite, PostgreSQL or DuckDB");
             if (keys.len == 0) @compileError("missing conflict target");
-            const base = insert(d);
+            const base = insertMany(d, size);
             var sql: []const u8 = base.sql ++ " ON CONFLICT (";
             for (keys, 0..) |key, i| {
                 for (keys[0..i]) |prev| if (prev == key) @compileError("duplicate conflict target");
