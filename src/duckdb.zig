@@ -15,6 +15,7 @@ const Chunk = opaque {};
 const Vector = opaque {};
 database: *Database,
 connection: *Connection,
+in_transaction: bool = false,
 extern fn duckdb_open([*:0]const u8, *?*Database) c_int;
 extern fn duckdb_close(*?*Database) void;
 extern fn duckdb_connect(*Database, *?*Connection) c_int;
@@ -164,4 +165,32 @@ pub fn checkColumns(self: Db, comptime Model: type) !void {
     var rows = try self.query(Info, .{comptime Model.quotedTable(.duckdb)});
     defer rows.close();
     try @import("columns.zig").compare(Model, .duckdb, &rows);
+}
+
+extern fn duckdb_query(*Connection, [*:0]const u8, *Result) c_int;
+fn control(self: Db, comptime sql: [:0]const u8) !void {
+    var result = std.mem.zeroes(Result);
+    defer duckdb_destroy_result(&result);
+    if (duckdb_query(self.connection, sql.ptr, &result) != 0) return error.ExecutionFailed;
+}
+
+/// Use only the supplied connection inside the callback and propagate errors.
+pub fn transaction(self: Db, context: anytype, comptime callback: anytype) !void {
+    if (self.in_transaction) return error.NestedTransaction;
+    try self.control("BEGIN TRANSACTION");
+    var tx = self;
+    tx.in_transaction = true;
+    callback(tx, context) catch |err| {
+        self.control("ROLLBACK") catch return error.RollbackFailed;
+        return err;
+    };
+    // DuckDB may turn COMMIT on an aborted transaction into a rollback.
+    self.control("SELECT 1") catch {
+        self.control("ROLLBACK") catch return error.RollbackFailed;
+        return error.TransactionAborted;
+    };
+    self.control("COMMIT") catch {
+        self.control("ROLLBACK") catch return error.CommitOutcomeUnknown;
+        return error.CommitFailed;
+    };
 }
