@@ -32,6 +32,12 @@ while (try rows.next()) |user| {
 
 Insert arguments follow struct declaration order. Updates take the new value then the filter value. Equality filters require a non-optional field and may match multiple rows. Supported types are i64, f64, bool, []const u8 and their optionals. SQLite copies bound text. Copy returned text before advancing or closing the cursor if you need it later. Use exec only for trusted SQL. Schema matching is checked at execution time.
 
+### Filters and transactions
+
+[Filtered reads](examples/filters.zig) use `find` with a projection and options. Filters combine with AND by default or OR with `.combine = .any`. Bind in filter order, skipping `.is_null` and `.is_not_null`. An empty filter list reads all rows. Use `.order_by`, `.direction` and `.limit` for a bounded result.
+
+[Transfers](examples/transfer.zig) use `try db.transaction(context, callback)`. The callback receives the connection and context. Close cursors before returning. A callback or commit error triggers rollback. Reserve the connection for the callback and avoid nested transactions.
+
 ## 한국어
 
 Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 바인딩합니다. 조회할 필드를 선택하면 해당 필드만 담은 결과 타입이 생성됩니다. 초기 개발 단계이며 Zig 0.17.1과 SQLite 3 개발 헤더 및 라이브러리가 필요합니다.
@@ -44,3 +50,9 @@ Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 �
 - 조건은 필수 필드 하나에 대한 동등 비교입니다. 조건과 일치하는 모든 행이 수정되거나 삭제될 수 있습니다.
 - i64, f64, bool, []const u8 및 각 타입의 옵셔널을 지원합니다. 실제 DB 스키마와 일치하는지는 실행 시 확인합니다.
 - SQLite가 입력 문자열을 복사합니다. 조회한 문자열을 계속 사용하려면 다음 행으로 이동하거나 커서를 닫기 전에 복사하세요. exec에는 신뢰할 수 있는 SQL만 전달하세요.
+
+### 복합 조건과 트랜잭션
+
+[조건 조회 예제](examples/filters.zig)는 나이와 ID로 필터링한 뒤 나이가 가장 많은 한 명을 조회합니다. `find`는 기본적으로 AND를 사용하며 `.combine = .any`로 OR를 선택할 수 있습니다. 조건이 없으면 전체를 조회합니다. 값은 필터 순서대로 넣되 `.is_null`과 `.is_not_null`은 건너뜁니다.
+
+[송금 예제](examples/transfer.zig)는 수취인이 없으면 출금을 취소합니다. `db.transaction(context, callback)`은 콜백이나 커밋이 실패하면 롤백합니다. 콜백에서 연결을 독점하고 반환 전에 커서를 닫으세요. 중첩 트랜잭션은 지원하지 않습니다.

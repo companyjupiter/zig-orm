@@ -155,3 +155,49 @@ test "SQLite copies text parameters, handles nullable values and rejects invalid
     defer bad.close();
     try std.testing.expectError(error.InvalidBoolean, bad.next());
 }
+
+extern fn sqlite3_get_autocommit(db: *c.sqlite3) c_int;
+
+/// The callback owns exclusive use of this connection until it returns.
+/// Close cursors inside the callback. Do not issue transaction control SQL.
+pub fn transaction(self: Db, context: anytype, comptime callback: anytype) !void {
+    try self.exec("BEGIN");
+    callback(self, context) catch |err| {
+        try self.rollback();
+        return err;
+    };
+    self.exec("COMMIT") catch |err| {
+        try self.rollback();
+        return err;
+    };
+}
+
+fn rollback(self: Db) !void {
+    // A constraint with ON CONFLICT ROLLBACK may already have ended the transaction.
+    if (sqlite3_get_autocommit(self.handle) == 0)
+        self.exec("ROLLBACK") catch return error.RollbackFailed;
+}
+
+test "transaction rolls back callback and deferred commit errors and remains reusable" {
+    const db = try open(":memory:");
+    defer db.close();
+    try db.exec("PRAGMA foreign_keys=ON; CREATE TABLE parent(id INTEGER PRIMARY KEY); CREATE TABLE child(id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);");
+    const Work = struct {
+        fn insert(conn: Db, fail: bool) !void {
+            try conn.exec("INSERT INTO child VALUES(1)");
+            if (fail) return error.Cancelled;
+        }
+    };
+    try std.testing.expectError(error.Cancelled, db.transaction(true, Work.insert));
+    try std.testing.expectError(error.ExecFailed, db.transaction(false, Work.insert));
+    try db.exec("INSERT INTO parent VALUES(1)");
+    try db.transaction(false, Work.insert);
+    const Count = struct {
+        pub const Args = struct {};
+        pub const Row = struct { count: i64 };
+        pub const sql = "SELECT COUNT(*) FROM child";
+    };
+    var rows = try db.query(Count, .{});
+    defer rows.close();
+    try std.testing.expectEqual(@as(i64, 1), (try rows.next()).?.count);
+}

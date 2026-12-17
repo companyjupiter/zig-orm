@@ -31,3 +31,15 @@ test "bound text, null projection, update and delete" {
     try t.expectEqual(@as(usize, 1), try db.run(U.delete(.sqlite, .id), .{1}));
     try t.expectEqual(@as(usize, 0), try db.run(U.delete(.sqlite, .id), .{1}));
 }
+
+test "null predicates skip slots and OR returns the highest matching id" {
+    const options = U.Options{ .filters = &.{ .{ .field = .id, .op = .lt }, .{ .field = .age, .op = .is_null }, .{ .field = .age, .op = .gte } }, .combine = .any, .order_by = .id, .direction = .desc, .limit = 1 };
+    try t.expectEqualStrings("SELECT \"id\" FROM \"users\" WHERE \"id\" < $1 OR \"age\" IS NULL OR \"age\" >= $2 ORDER BY \"id\" DESC LIMIT 1", U.find(.postgres, &.{.id}, options).sql);
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    try db.exec("CREATE TABLE users(id INTEGER,name TEXT,age INTEGER); INSERT INTO users VALUES(1,'a',45),(2,'b',NULL),(3,'c',12)");
+    var rows = try db.query(U.find(.sqlite, &.{.id}, options), .{ 2, 40 });
+    defer rows.close();
+    try t.expectEqual(@as(i64, 2), (try rows.next()).?.id);
+    try t.expect(try rows.next() == null);
+}

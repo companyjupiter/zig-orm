@@ -48,6 +48,21 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             return Plan("INSERT INTO " ++ d.quote(table) ++ " (" ++ names ++ ") VALUES (" ++ values ++ ")", @Tuple(&types), void, d);
         }
         pub fn select(comptime d: Dialect, comptime cols: []const Field, comptime key: Field) type {
+            _ = Key(key);
+            return find(d, cols, .{ .filters = &.{.{ .field = key }} });
+        }
+        pub const Filter = struct {
+            field: Field,
+            op: enum { eq, ne, lt, lte, gt, gte, is_null, is_not_null } = .eq,
+        };
+        pub const Options = struct {
+            filters: []const Filter = &.{},
+            combine: enum { all, any } = .all,
+            order_by: ?Field = null,
+            direction: enum { asc, desc } = .asc,
+            limit: ?u32 = null,
+        };
+        pub fn find(comptime d: Dialect, comptime cols: []const Field, comptime options: Options) type {
             if (cols.len == 0) @compileError("empty projection");
             var field_names: [cols.len][:0]const u8 = undefined;
             var types: [cols.len]type = undefined;
@@ -60,7 +75,32 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 names = names ++ (if (i == 0) "" else ", ") ++ d.quote(name);
             }
             const R = @Struct(.auto, null, &field_names, &types, &@splat(.{}));
-            return Plan("SELECT " ++ names ++ " FROM " ++ d.quote(table) ++ predicate(d, key, 1), @Tuple(&.{Key(key)}), R, d);
+            var sql: []const u8 = "SELECT " ++ names ++ " FROM " ++ d.quote(table);
+            var args: [options.filters.len]type = undefined;
+            var count: usize = 0;
+            for (options.filters, 0..) |filter, i| {
+                const field = @tagName(filter.field);
+                const F = @FieldType(T, field);
+                const join = if (i == 0) " WHERE " else if (options.combine == .all) " AND " else " OR ";
+                const operator = switch (filter.op) {
+                    .eq => " = ",
+                    .ne => " <> ",
+                    .lt => " < ",
+                    .lte => " <= ",
+                    .gt => " > ",
+                    .gte => " >= ",
+                    .is_null => " IS NULL",
+                    .is_not_null => " IS NOT NULL",
+                };
+                sql = sql ++ join ++ d.quote(field) ++ operator;
+                if (filter.op == .is_null or filter.op == .is_not_null) continue;
+                args[count] = if (@typeInfo(F) == .optional) @typeInfo(F).optional.child else F;
+                count += 1;
+                sql = sql ++ d.param(count);
+            }
+            if (options.order_by) |col| sql = sql ++ " ORDER BY " ++ d.quote(@tagName(col)) ++ (if (options.direction == .asc) " ASC" else " DESC");
+            if (options.limit) |limit| sql = sql ++ std.fmt.comptimePrint(" LIMIT {d}", .{limit});
+            return Plan(sql ++ "", @Tuple(args[0..count]), R, d);
         }
         pub fn update(comptime d: Dialect, comptime col: Field, comptime key: Field) type {
             return Plan("UPDATE " ++ d.quote(table) ++ " SET " ++ d.quote(@tagName(col)) ++ " = " ++ d.param(1) ++ predicate(d, key, 2), @Tuple(&.{ @FieldType(T, @tagName(col)), Key(key) }), void, d);
