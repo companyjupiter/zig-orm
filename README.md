@@ -119,7 +119,7 @@ Compare two declarations of the same table with `const Add = Authors.addColumnFr
 
 ### Check live columns before migration
 
-Use `try db.checkColumns(Original)` before applying the change and `try db.checkColumns(Authors)` afterward. MySQL and MariaDB use SHOW COLUMNS on the same connection, including temporary tables. TINYINT(1) matches BOOLEAN and BIGINT(20) matches BIGINT. PostgreSQL resolves the quoted table name through the current search path, including temporary tables. The [example](examples/joins.zig) checks live column names, declared SQL types and NOT NULL flags against the model. Column order is ignored. This strict check expects the declarations produced by createTable, so SQLite INTEGER and BIGINT are distinct. It excludes SQLite hidden columns and generated columns and does not validate keys, indexes, defaults or constraints beyond nullability. It does not lock the schema across calls.
+Use `try db.checkColumns(Original)` before applying the change and `try db.checkColumns(Authors)` afterward. MySQL and MariaDB use SHOW COLUMNS on the same connection, including temporary tables. TINYINT(1) matches BOOLEAN and BIGINT(20) matches BIGINT. PostgreSQL resolves the quoted table name through the current search path, including temporary tables. The [example](examples/joins.zig) checks live column names, declared SQL types and NOT NULL flags against the model. Column order is ignored. This strict check expects the declarations produced by createTable, so SQLite INTEGER and BIGINT are distinct. It excludes SQLite hidden columns and, outside DuckDB, generated columns and does not validate keys, indexes, defaults or constraints beyond nullability. It does not lock the schema across calls.
 
 ### Compile-time SELECT checks
 
@@ -180,7 +180,7 @@ Propagate database errors and reserve `SerializationFailure` for the driver. Kee
 
 ### Embedded DuckDB
 
-Point `zig build duckdb -Dduckdb-lib=/absolute/library/directory` at the directory containing the DuckDB 1.4.3 shared library. The [in-memory example](examples/duckdb.zig) opens `orm.DuckDb.open(":memory:")` and uses `.duckdb` plans. Prepared inserts, checked pagination, updates, deletes and a 5,000-row scan are covered. Query results are materialized. Copy text before advancing the cursor and close cursors before the database. Transaction helpers, schema checks and conflict updates are not yet supported on this adapter.
+Point `zig build duckdb -Dduckdb-lib=/absolute/library/directory` at the directory containing the DuckDB 1.4.3 shared library. The [in-memory example](examples/duckdb.zig) opens `orm.DuckDb.open(":memory:")` and uses `.duckdb` plans. Prepared inserts, checked pagination, updates, deletes and a 5,000-row scan are covered. Query results are materialized. Copy text before advancing the cursor and close cursors before the database. Use `db.checkColumns(Items)` to compare names, types and nullability via DuckDB's table metadata. Text maps to VARCHAR. The example checks both sides of a nullable-column migration and runs a left join. Missing tables may surface as driver errors. Transaction helpers and conflict updates are not yet supported on this adapter.
 
 ## 한국어
 
@@ -253,7 +253,7 @@ MySQL과 MariaDB에서도 InnoDB 같은 트랜잭션 지원 테이블에 `try db
 
 MySQL과 MariaDB는 같은 연결에서 SHOW COLUMNS로 임시 테이블까지 검사합니다. TINYINT(1)은 BOOLEAN으로, BIGINT(20)은 BIGINT로 인식합니다. PostgreSQL은 현재 연결의 검색 경로에서 임시 테이블을 포함해 모델 이름에 해당하는 테이블을 찾습니다.
 
-[예제](examples/joins.zig)처럼 변경 전에 `try db.checkColumns(Original)`, 변경 후에 `try db.checkColumns(Authors)`를 호출합니다. 컬럼 순서와 무관하게 이름, 선언 타입, NOT NULL 여부를 비교합니다. createTable이 만든 선언을 기준으로 하므로 INTEGER와 BIGINT를 구별합니다. SQLite의 숨김 컬럼, 각 DB의 생성 컬럼과 키, 인덱스, 기본값은 검사하지 않습니다. 두 호출 사이의 스키마 변경을 막지는 않습니다.
+[예제](examples/joins.zig)처럼 변경 전에 `try db.checkColumns(Original)`, 변경 후에 `try db.checkColumns(Authors)`를 호출합니다. 컬럼 순서와 무관하게 이름, 선언 타입, NOT NULL 여부를 비교합니다. createTable이 만든 선언을 기준으로 하므로 INTEGER와 BIGINT를 구별합니다. SQLite의 숨김 컬럼, DuckDB 외 DB의 생성 컬럼과 키, 인덱스, 기본값은 검사하지 않습니다. 두 호출 사이의 스키마 변경을 막지는 않습니다.
 
 ### SELECT 컴파일 시점 검사
 
@@ -285,4 +285,4 @@ PostgreSQL 옵션으로 빌드한 뒤 CockroachDB 23.1.30 실행 파일을 PATH�
 
 ### 내장 DuckDB
 
-DuckDB 1.4.3 공유 라이브러리가 있는 디렉터리를 지정해 `zig build duckdb -Dduckdb-lib=/절대경로`를 실행하세요. [메모리 DB 예제](examples/duckdb.zig)는 `orm.DuckDb.open(":memory:")`와 `.duckdb` 쿼리로 일괄 삽입, 페이지 조회, 수정, 삭제, 5천 행 읽기를 검증합니다. 결과는 메모리에 보관합니다. 문자열을 유지하려면 다음 행을 읽기 전에 복사하고 DB보다 커서를 먼저 닫으세요. 트랜잭션 헬퍼, 스키마 검사, 충돌 시 갱신은 아직 지원하지 않습니다.
+DuckDB 1.4.3 공유 라이브러리가 있는 디렉터리를 지정해 `zig build duckdb -Dduckdb-lib=/절대경로`를 실행하세요. [메모리 DB 예제](examples/duckdb.zig)는 `orm.DuckDb.open(":memory:")`와 `.duckdb` 쿼리로 일괄 삽입, 페이지 조회, 수정, 삭제, 5천 행 읽기를 검증합니다. 결과는 메모리에 보관합니다. 문자열을 유지하려면 다음 행을 읽기 전에 복사하고 DB보다 커서를 먼저 닫으세요. `db.checkColumns(Items)`로 이름, 타입, NULL 허용 여부를 비교합니다. 문자열은 VARCHAR에 대응합니다. 예제는 옵셔널 컬럼 추가 전후를 검사하고 LEFT JOIN을 실행합니다. 테이블이 없으면 드라이버 오류가 발생할 수 있습니다. 트랜잭션 헬퍼와 충돌 시 갱신은 아직 지원하지 않습니다.

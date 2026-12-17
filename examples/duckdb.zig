@@ -5,6 +5,12 @@ pub fn main() !void {
     const db = try orm.DuckDb.open(":memory:");
     defer db.close();
     _ = try db.run(Items.createTable(.duckdb, .{ .primary_key = &.{.id} }), .{});
+    try db.checkColumns(Items);
+    const Wrong = orm.Model("items", struct { id: i64, label: []const u8, score: ?i64, active: bool });
+    try std.testing.expectError(error.DeclaredTypeMismatch, db.checkColumns(Wrong));
+    const Required = orm.Model("items", struct { id: i64, label: []const u8, score: f64, active: bool });
+    try std.testing.expectError(error.NullabilityMismatch, db.checkColumns(Required));
+    try @import("joins.zig").verify(db, .duckdb);
     const text = "별'\x00text";
     try std.testing.expectEqual(2, try db.run(Items.insertMany(.duckdb, 2), .{ 1, text, null, true, 2, "", 3.5, false }));
     const List = Items.checkedSelect(.duckdb, "SELECT id,label,score,active FROM items ORDER BY id LIMIT ? OFFSET ?");
