@@ -150,3 +150,20 @@ pub fn Cursor(comptime Row: type) type {
         }
     };
 }
+
+extern fn orm_in_transaction(*Connection) c_int;
+
+/// Use transactional tables and propagate statement errors. DDL can implicitly commit.
+pub fn transaction(self: Db, context: anytype, comptime callback: anytype) !void {
+    if (orm_in_transaction(self.handle) != 0) return error.NestedTransaction;
+    try self.exec("START TRANSACTION");
+    callback(self, context) catch |err| {
+        self.exec("ROLLBACK") catch return error.RollbackFailed;
+        return err;
+    };
+    if (orm_in_transaction(self.handle) == 0) return error.TransactionEnded;
+    self.exec("COMMIT") catch {
+        self.exec("ROLLBACK") catch return error.CommitOutcomeUnknown;
+        return error.CommitFailed;
+    };
+}
