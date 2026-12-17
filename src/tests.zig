@@ -244,3 +244,19 @@ test "page parameters follow filter values and do not enter counts" {
         try t.expect(try rows.next() == null);
     }
 }
+
+test "multi-row insert numbers parameters across rows and rolls back a duplicate" {
+    const Batch = U.insertMany(.postgres, 2);
+    try t.expectEqualStrings("INSERT INTO \"users\" (\"id\", \"name\", \"age\") VALUES ($1, $2, $3), ($4, $5, $6)", Batch.sql);
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    _ = try db.run(U.createTable(.sqlite, .{ .primary_key = &.{.id} }), .{});
+    const Add = U.insertMany(.sqlite, 2);
+    try t.expectError(error.WriteFailed, db.run(Add, .{ 1, "Ada", null, 1, "Grace", 42 }));
+    try t.expectEqual(2, try db.run(Add, .{ 1, "Ada", null, 2, "Grace", 42 }));
+    var rows = try db.query(U.select(.sqlite, &.{ .age, .name }, .id), .{2});
+    defer rows.close();
+    const row = (try rows.next()).?;
+    try t.expectEqualStrings("Grace", row.name);
+    try t.expectEqual(@as(?i64, 42), row.age);
+}

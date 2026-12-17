@@ -130,6 +130,19 @@ defer matches.close();
 
 The [shared example](examples/joins.zig) uses a literal SELECT on one model. List fields explicitly. Optional WHERE comparisons support `=`, `<>`, `<`, `<=`, `>` and `>=` plus `IS NULL` and `IS NOT NULL`. Combine AND and OR with parentheses. AND binds more tightly than OR by default. For example, `(bio IS NULL OR id = ?) AND id <> ?` applies the exclusion to both alternatives. NULL checks consume no arguments. Bind each value with `?` even on PostgreSQL. The compiler checks model names, infers the result and argument types, and generates quoted SQL with driver-specific placeholders. Keywords ignore case. Identifiers match the model exactly. Add `ORDER BY id DESC LIMIT 20 OFFSET 20` for an ordered page. One sort field is supported. LIMIT and OFFSET accept unsigned decimal constants or bound u32 values. For `WHERE id >= ? ORDER BY id LIMIT ? OFFSET ?`, pass `.{ min_id, page_size, offset }`. With find, set `.bind_limit = true` or `.bind_offset = true` to bind the corresponding value. OFFSET requires ORDER BY and LIMIT. Wildcards, inline filter values, comments, semicolons and joins are outside this subset. Use checkColumns separately to check the live schema.
 
+### Insert several rows in one statement
+
+```zig
+const books = [_]Books.Row{
+    .{ .id = 10, .author_id = 1, .title = "Zig" },
+    .{ .id = 11, .author_id = 2, .title = null },
+};
+const Add = Books.insertMany(.sqlite, books.len);
+_ = try db.run(Add, Books.batchArgs(books.len, &books));
+```
+
+The [shared example](examples/joins.zig) binds each row in field declaration order. The size is fixed at compile time. Use small batches to limit compiler and stack usage. The plan rejects empty batches and more than 65,535 parameters. Your database may impose a lower limit.
+
 ## 한국어
 
 Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 바인딩합니다. 조회할 필드를 선택하면 해당 필드만 담은 결과 타입이 생성됩니다. 초기 개발 단계이며 Zig 0.17.1과 SQLite 3 개발 헤더 및 라이브러리가 필요합니다.
@@ -206,3 +219,7 @@ MySQL과 MariaDB는 같은 연결에서 SHOW COLUMNS로 임시 테이블까지 �
 ### SELECT 컴파일 시점 검사
 
 [공통 예제](examples/joins.zig)의 `Books.checkedSelect`는 하나의 모델에서 명시한 필드만 조회합니다. WHERE에서 `=`, `<>`, `<`, `<=`, `>`, `>=` 비교와 `IS NULL`, `IS NOT NULL`을 지원합니다. AND와 OR를 함께 쓰면 AND가 우선합니다. `(bio IS NULL OR id = ?) AND id <> ?`처럼 괄호로 묶으면 두 조건 모두에 ID 제외 조건이 적용됩니다. NULL 검사에는 인자를 전달하지 않습니다. PostgreSQL에서도 값은 `?`로 표시합니다. 컴파일러가 모델과 대조해 결과와 인자 타입을 추론하고 DB에 맞는 SQL을 생성합니다. 키워드는 대소문자를 구분하지 않지만 테이블과 필드 이름은 모델과 일치해야 합니다. `ORDER BY id DESC LIMIT 20 OFFSET 20`처럼 한 필드로 정렬하고 페이지를 지정할 수 있습니다. LIMIT과 OFFSET에는 음수가 아닌 10진 정수 상수 또는 u32 인자 `?`를 사용할 수 있습니다. `WHERE id >= ? ORDER BY id LIMIT ? OFFSET ?`에는 `.{ min_id, page_size, offset }`을 전달하세요. find에서는 `.bind_limit`과 `.bind_offset`으로 지정합니다. OFFSET에는 ORDER BY와 LIMIT이 필요합니다. 별표, WHERE의 리터럴 값, 주석, 세미콜론, JOIN은 지원하지 않습니다. 실제 DB 스키마 검사는 `checkColumns`로 별도 실행합니다.
+
+### 여러 행을 한 문장으로 삽입
+
+[공통 예제](examples/joins.zig)에서 `Books.insertMany(d, books.len)`은 INSERT 한 문장을 만들고 `Books.batchArgs(books.len, &books)`는 각 행의 값을 필드 선언 순서대로 묶습니다. 행 수는 컴파일 시점에 정합니다. 컴파일 비용과 스택 사용량을 줄이려면 작은 배치로 나누세요. 빈 배치와 매개변수 65,535개 초과는 거부하며 DB에 따라 더 낮은 한도가 적용됩니다.
