@@ -46,7 +46,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 i64 => "BIGINT",
                 f64 => if (d == .postgres) "DOUBLE PRECISION" else "DOUBLE",
                 bool => "BOOLEAN",
-                []const u8 => "TEXT",
+                []const u8 => if (d == .duckdb) "VARCHAR" else "TEXT",
                 else => @compileError("unsupported table column type: " ++ name),
             };
         }

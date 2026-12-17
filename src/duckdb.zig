@@ -151,3 +151,17 @@ pub fn Cursor(comptime Row: type) type {
         }
     };
 }
+
+/// DuckDB resolves temporary tables before persistent tables for unqualified names.
+pub fn checkColumns(self: Db, comptime Model: type) !void {
+    const Info = struct {
+        pub const dialect = @import("root.zig").Dialect.duckdb;
+        pub const Args = @Tuple(&.{[]const u8});
+        pub const Row = struct { name: []const u8, decl: []const u8, required: i64 };
+        pub const sql: [:0]const u8 =
+            "SELECT name, type, CAST(\"notnull\" AS BIGINT) FROM pragma_table_info(?)";
+    };
+    var rows = try self.query(Info, .{comptime Model.quotedTable(.duckdb)});
+    defer rows.close();
+    try @import("columns.zig").compare(Model, .duckdb, &rows);
+}

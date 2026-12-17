@@ -297,3 +297,9 @@ test "text prefix belongs to the specified index column before its direction" {
         try t.expectEqualStrings("CREATE INDEX `by_label` ON `tags` (`id` ASC, `label`(64) DESC)", Index.sql);
     }
 }
+
+test "DuckDB schema generation uses canonical VARCHAR for nullable text" {
+    const Notes = orm.Model("notes", struct { id: i64, body: ?[]const u8 });
+    try t.expectEqualStrings("CREATE TABLE \"notes\" (\"id\" BIGINT NOT NULL, \"body\" VARCHAR NULL)", Notes.createTable(.duckdb, .{}).sql);
+    try t.expectEqualStrings("TEXT", Notes.columnType(.sqlite, "body"));
+}
