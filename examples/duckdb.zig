@@ -11,6 +11,11 @@ pub fn main() !void {
     const Required = orm.Model("items", struct { id: i64, label: []const u8, score: f64, active: bool });
     try std.testing.expectError(error.NullabilityMismatch, db.checkColumns(Required));
     try @import("joins.zig").verify(db, .duckdb);
+    try std.testing.expectError(error.Cancelled, db.transaction(7, cancel));
+    try std.testing.expectError(error.ExecutionFailed, db.transaction(7, duplicate));
+    try std.testing.expectError(error.TransactionAborted, db.transaction(7, caught));
+    try db.transaction(7, insert);
+    try std.testing.expectEqual(1, try db.run(Items.delete(.duckdb, .id), .{7}));
     const text = "별'\x00text";
     try std.testing.expectEqual(2, try db.run(Items.insertMany(.duckdb, 2), .{ 1, text, null, true, 2, "", 3.5, false }));
     const List = Items.checkedSelect(.duckdb, "SELECT id,label,score,active FROM items ORDER BY id LIMIT ? OFFSET ?");
@@ -46,4 +51,20 @@ pub fn main() !void {
     try std.testing.expectEqual(5000, seen);
     try std.testing.expect(try series.next() == null);
     std.debug.print("DuckDB CRUD passed\n", .{});
+}
+
+fn insert(db: orm.DuckDb, id: i64) !void {
+    _ = try db.run(Items.insert(.duckdb), .{ id, "transaction", null, true });
+}
+fn cancel(db: orm.DuckDb, id: i64) !void {
+    try insert(db, id);
+    try std.testing.expectError(error.NestedTransaction, db.transaction(id + 1, insert));
+    return error.Cancelled;
+}
+fn duplicate(db: orm.DuckDb, id: i64) !void {
+    try insert(db, id);
+    try insert(db, id);
+}
+fn caught(db: orm.DuckDb, id: i64) !void {
+    try std.testing.expectError(error.ExecutionFailed, duplicate(db, id));
 }
