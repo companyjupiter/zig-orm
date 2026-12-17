@@ -136,18 +136,44 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             return " WHERE " ++ d.quote(@tagName(key)) ++ " = " ++ d.param(n);
         }
         pub fn insert(comptime d: Dialect) type {
-            @setEvalBranchQuota(4000 + 1500 * std.meta.fieldNames(T).len);
-            var names: []const u8 = "";
-            var values: []const u8 = "";
+            return insertMany(d, 1);
+        }
+        fn BatchArgs(comptime size: usize) type {
+            if (size == 0) @compileError("empty insert batch");
             const fields = std.meta.fieldNames(T);
-            var types: [fields.len]type = undefined;
-            for (fields, 0..) |f, i| {
-                const sep = if (i == 0) "" else ", ";
-                names = names ++ sep ++ d.quote(f);
-                values = values ++ sep ++ d.param(i + 1);
-                types[i] = @FieldType(T, f);
+            if (fields.len == 0) @compileError("empty insert model");
+            if (size > 65535 / fields.len) @compileError("too many insert parameters");
+            const total = size * fields.len;
+            @setEvalBranchQuota(4000 + 1500 * total);
+            var types: [total]type = undefined;
+            for (0..total) |i| types[i] = @FieldType(T, fields[i % fields.len]);
+            return @Tuple(&types);
+        }
+        /// Bind rows in declaration order, one complete row before the next.
+        pub fn insertMany(comptime d: Dialect, comptime size: usize) type {
+            const Args = BatchArgs(size);
+            const fields = std.meta.fieldNames(T);
+            @setEvalBranchQuota(4000 + 1500 * size * fields.len);
+            var sql: []const u8 = "INSERT INTO " ++ d.quote(table) ++ " (";
+            for (fields, 0..) |name, i| sql = sql ++ (if (i == 0) "" else ", ") ++ d.quote(name);
+            sql = sql ++ ") VALUES ";
+            for (0..size) |r| {
+                sql = sql ++ (if (r == 0) "(" else ", (");
+                for (0..fields.len) |i| {
+                    const index = r * fields.len + i;
+                    sql = sql ++ (if (i == 0) "" else ", ") ++ d.param(index + 1);
+                }
+                sql = sql ++ ")";
             }
-            return Plan("INSERT INTO " ++ d.quote(table) ++ " (" ++ names ++ ") VALUES (" ++ values ++ ")", @Tuple(&types), void, d);
+            return Plan(sql ++ "", Args, void, d);
+        }
+        pub fn batchArgs(comptime size: usize, rows: *const [size]T) BatchArgs(size) {
+            var args: BatchArgs(size) = undefined;
+            const names = comptime std.meta.fieldNames(T);
+            inline for (0..size) |r| {
+                inline for (names, 0..) |name, i| args[r * names.len + i] = @field(rows[r], name);
+            }
+            return args;
         }
         /// Empty updates mean DO NOTHING for the specified unique constraint.
         pub fn onConflict(comptime d: Dialect, comptime keys: []const Field, comptime updates: []const Field) type {

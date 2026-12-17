@@ -14,7 +14,12 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
     try db.checkColumns(Authors);
     try std.testing.expectError(error.UnexpectedColumn, db.checkColumns(Original));
     _ = try db.run(Authors.insert(d), .{ 2, "new" });
-    _ = try db.run(Books.insert(d), .{ 10, 1, "Zig" });
+    const books = [_]Books.Row{
+        .{ .id = 10, .author_id = 1, .title = "Zig" },
+        .{ .id = 11, .author_id = 2, .title = null },
+    };
+    try std.testing.expectEqual(2, try db.run(Books.insertMany(d, books.len), Books.batchArgs(books.len, &books)));
+    try std.testing.expectEqual(1, try db.run(Books.delete(d, .id), .{11}));
     {
         const Find = Books.checkedSelect(d, "SELECT title, id FROM books WHERE author_id = ? AND id >= ?");
         var matches = try db.query(Find, .{ 1, 10 });

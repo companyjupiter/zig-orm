@@ -55,3 +55,5 @@ check '_ = U.checkedSelect(.mysql,"SELECT id FROM users ORDER BY id DESCENDING")
 check '_ = U.find(.sqlite,&.{.id},.{.limit=1,.bind_limit=true});' 'limit cannot be both bound and constant'
 check '_ = U.checkedSelect(.postgres,"SELECT id FROM users LIMIT ? OFFSET ?");' 'OFFSET requires ORDER BY'
 check 'const args: U.checkedSelect(.mysql,"SELECT id FROM users LIMIT ?").Args = .{-1}; _ = args;' "type 'u32' cannot represent"
+check '_ = U.insertMany(.postgres,0);' 'empty insert batch'
+check '_ = U.insertMany(.mysql,32768);' 'too many insert parameters'
