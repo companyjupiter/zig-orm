@@ -113,3 +113,19 @@ test "composite conflict target preserves other rows and unrelated unique constr
     try t.expectEqual(@as(?i64, 30), (try rows.next()).?.age);
     try t.expect(try rows.next() == null);
 }
+
+test "ordered pages use a second field for ties and keep the full count" {
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    try db.exec("CREATE TABLE users(id INTEGER,name TEXT,age INTEGER); INSERT INTO users VALUES(1,'a',10),(3,'a',10),(2,'a',10),(4,'b',10)");
+    const options = U.Options{ .order_by = .name, .tie_breaker = .id, .direction = .desc, .limit = 2, .offset = 2 };
+    inline for (.{ orm.Dialect.mysql, orm.Dialect.mariadb }) |d| try t.expectEqualStrings("SELECT `id` FROM `users` ORDER BY `name` DESC, `id` DESC LIMIT 2 OFFSET 2", U.find(d, &.{.id}, options).sql);
+    var rows = try db.query(U.find(.sqlite, &.{.id}, options), .{});
+    defer rows.close();
+    try t.expectEqual(2, (try rows.next()).?.id);
+    try t.expectEqual(1, (try rows.next()).?.id);
+    try t.expect(try rows.next() == null);
+    var total = try db.query(U.count(.sqlite, options), .{});
+    defer total.close();
+    try t.expectEqual(4, (try total.next()).?.total);
+}

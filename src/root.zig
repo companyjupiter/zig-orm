@@ -89,7 +89,9 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             combine: enum { all, any } = .all,
             order_by: ?Field = null,
             direction: enum { asc, desc } = .asc,
+            tie_breaker: ?Field = null,
             limit: ?u32 = null,
+            offset: u32 = 0,
         };
         pub fn find(comptime d: Dialect, comptime cols: []const Field, comptime options: Options) type {
             if (cols.len == 0) @compileError("empty projection");
@@ -134,8 +136,15 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 bound += 1;
                 sql = sql ++ d.param(bound);
             }
-            if (options.order_by) |col| sql = sql ++ " ORDER BY " ++ d.quote(@tagName(col)) ++ (if (options.direction == .asc) " ASC" else " DESC");
+            if (options.offset != 0 and (options.limit == null or options.order_by == null)) @compileError("offset requires limit and order_by");
+            const direction = if (options.direction == .asc) " ASC" else " DESC";
+            if (options.order_by) |col| sql = sql ++ " ORDER BY " ++ d.quote(@tagName(col)) ++ direction;
+            if (options.tie_breaker) |key| {
+                if (options.order_by == null or options.order_by.? == key) @compileError("tie_breaker requires a different order_by field");
+                sql = sql ++ ", " ++ d.quote(@tagName(key)) ++ direction;
+            }
             if (options.limit) |limit| sql = sql ++ std.fmt.comptimePrint(" LIMIT {d}", .{limit});
+            if (options.offset != 0) sql = sql ++ std.fmt.comptimePrint(" OFFSET {d}", .{options.offset});
             return Plan(sql ++ "", @Tuple(args[0..bound]), R, d);
         }
         pub fn update(comptime d: Dialect, comptime col: Field, comptime key: Field) type {

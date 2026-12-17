@@ -59,6 +59,8 @@ PostgreSQL supports `try db.transaction(context, callback)`. Nested calls fail w
 
 Pass the same options to `Users.find` and `Users.count`. The [shared example](examples/totals.zig) reads one row with `total: i64`, including zero for no matches. Filters and binding order stay the same. Sorting and limits apply only to the page. These are separate queries and concurrent writes can change the total.
 
+For the second page of 20 rows, use `.{ .order_by = .name, .tie_breaker = .id, .limit = 20, .offset = 20 }`. Choose a unique tie-breaker for equal names. Both fields use the same direction. A nonzero offset requires an order and a limit. These are compile-time options. Count ignores the offset.
+
 ### MySQL and MariaDB prepared SQL
 
 `Users.onDuplicateUpdate(.mysql, .name)` takes the insert fields in declaration order followed by the name to use on conflict. Any primary or unique key can trigger the update. The [fixture](examples/prepared.zig) runs generated SQL via the server CLI inside isolated Docker containers. Native Zig connectors are pending.
@@ -115,3 +117,7 @@ PostgreSQL에서도 `try db.transaction(context, callback)`을 사용할 수 있
 ### SQLite와 PostgreSQL의 충돌 처리
 
 `Users.onConflict(.postgres, &.{.id}, &.{.name, .active})`는 insert와 같은 인자를 받습니다. ID가 이미 있으면 이름과 활성 상태만 갱신합니다. 갱신 목록이 비면 해당 충돌을 건너뜁니다. 충돌 대상은 DB의 기본 키 또는 고유 제약 조건과 일치해야 하며 복합 키도 지원합니다.
+
+### 페이지 이동과 정렬
+
+20개씩 조회할 때 두 번째 페이지에는 `.{ .order_by = .name, .tie_breaker = .id, .limit = 20, .offset = 20 }`을 사용합니다. 이름이 같은 행의 순서가 일정하도록 고유한 ID를 보조 정렬 키로 지정하세요. 두 필드의 정렬 방향은 같습니다. 0이 아닌 offset에는 order_by와 limit이 필요합니다. 옵션은 컴파일 시 결정하며 count는 offset을 무시합니다.
