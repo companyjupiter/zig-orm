@@ -196,3 +196,11 @@ test "checked SELECT infers fields, parameter ordering and dialect markers" {
     const All = U.checkedSelect(.mysql, "SELECT id FROM users");
     try t.expectEqualStrings("SELECT `id` FROM `users`", All.sql);
 }
+
+test "checked null predicates preserve placeholder order" {
+    const Q = U.checkedSelect(.postgres, "SELECT id FROM users WHERE age is not null AND name=? AND age>=?");
+    try t.expectEqualStrings("SELECT \"id\" FROM \"users\" WHERE \"age\" IS NOT NULL AND \"name\" = $1 AND \"age\" >= $2", Q.sql);
+    try t.expect(Q.Args == @Tuple(&.{ []const u8, i64 }));
+    const NoArgs = U.checkedSelect(.sqlite, "SELECT id FROM users WHERE age is null");
+    try t.expect(NoArgs.Args == @Tuple(&.{}));
+}

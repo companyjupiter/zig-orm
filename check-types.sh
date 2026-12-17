@@ -42,3 +42,6 @@ check '_ = U.checkedSelect(.sqlite,"SELECT id FROM other");' 'SQL table does not
 check '_ = U.checkedSelect(.sqlite,"SELECT id FROM users WHERE id=1");' 'expected SQL parameter ?'
 check '_ = U.checkedSelect(.sqlite,"SELECT id FROM users WHERE id=?; DELETE FROM users");' 'expected SQL identifier'
 check '_ = U.checkedSelect(.mysql,"SELECT id,id FROM users");' 'duplicate SQL field'
+check '_ = U.checkedSelect(.sqlite,"SELECT id FROM users WHERE id=? OR name=? AND id=?");' 'mixed AND and OR are unsupported'
+check '_ = U.checkedSelect(.mysql,"SELECT name FROM users WHERE name IS NOT TRUE");' 'expected SQL keyword NULL'
+check '_ = U.checkedSelect(.postgres,"SELECT id FROM users WHERE name IS NULL OR");' 'expected SQL identifier'
