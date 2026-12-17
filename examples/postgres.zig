@@ -1,0 +1,40 @@
+const std = @import("std");
+const orm = @import("orm");
+const Users = orm.Model("orm_users", struct { id: i64, name: []const u8, active: bool, score: ?f64 });
+const Create = struct {
+    pub const dialect = orm.Dialect.postgres;
+    pub const Args = @Tuple(&.{});
+    pub const sql: [:0]const u8 = "CREATE TEMP TABLE orm_users(id BIGINT PRIMARY KEY,name TEXT NOT NULL,active BOOLEAN,score DOUBLE PRECISION)";
+};
+pub fn main() !void {
+    const db = try orm.Postgres.open("hostaddr=127.0.0.1 dbname=postgres user=postgres connect_timeout=3");
+    defer db.close();
+    _ = try db.run(Create, .{});
+    const name = "별'); DROP TABLE orm_users;--";
+    try std.testing.expectEqual(1, try db.run(Users.insert(.postgres), .{ -1, name, true, null }));
+    const Find = Users.select(.postgres, &.{ .id, .name, .active, .score }, .id);
+    {
+        var rows = try db.query(Find, .{-1});
+        defer rows.close();
+        const row = (try rows.next()).?;
+        try std.testing.expectEqualStrings(name, row.name);
+        try std.testing.expect(row.active and row.id == -1 and row.score == null);
+        try std.testing.expect(try rows.next() == null);
+    }
+    try std.testing.expectEqual(1, try db.run(Users.update(.postgres, .score, .id), .{ 3.25, -1 }));
+    {
+        var rows = try db.query(Find, .{-1});
+        defer rows.close();
+        try std.testing.expectEqual(@as(?f64, 3.25), (try rows.next()).?.score);
+    }
+    try std.testing.expectEqual(1, try db.run(Users.delete(.postgres, .id), .{-1}));
+    try std.testing.expectEqual(0, try db.run(Users.delete(.postgres, .id), .{-1}));
+    try std.testing.expectError(error.InvalidText, db.run(Users.insert(.postgres), .{ 2, "bad\x00text", false, null }));
+    _ = try db.run(Users.insert(.postgres), .{ 2, "", false, -0.5 });
+    var all = try db.query(Users.find(.postgres, &.{ .active, .name, .score }, .{}), .{});
+    defer all.close();
+    const only = (try all.next()).?;
+    try std.testing.expect(!only.active and only.name.len == 0 and only.score.? == -0.5);
+    try std.testing.expect(try all.next() == null);
+    std.debug.print("PostgreSQL CRUD passed\n", .{});
+}

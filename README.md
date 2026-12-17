@@ -7,7 +7,7 @@ Build SQL from Zig structs at compile time. Bind values separately and stream on
 | Engine | Execution | SQL generation |
 | --- | --- | --- |
 | SQLite | In-memory CRUD tested | Yes |
-| PostgreSQL | Pending | Numbered parameters |
+| PostgreSQL | Optional libpq CRUD (17.5) | Numbered parameters |
 | MySQL / MariaDB | Pending | Backticks and positional parameters |
 
 Run from the repository root.
@@ -42,11 +42,22 @@ Insert arguments follow struct declaration order. Updates take the new value the
 
 [Batch example](examples/batch.zig) uses `try db.fetchInto(Plan, args, &rows, &text)` to read the entire result. Text (including optional fields) is copied into the byte buffer before each cursor step. Keep both buffers alive and unchanged while reading. Insufficient capacity returns `RowBufferTooSmall` or `TextBufferTooSmall`. Discard partial contents on error. Use a cursor for unbounded results.
 
+### PostgreSQL
+
+Enable system libpq with `-Dpostgres=true`. Pass `-Dpq-lib=/absolute/path/to/lib` if it is outside the linker search path. The [integration example](examples/postgres.zig) runs against a disposable Docker container using a temporary table.
+
+```sh
+zig build -Dpostgres=true
+sh examples/check-postgres.sh
+```
+
+Use `orm.Postgres.open(conninfo)` and `.postgres` plans with `run` and `query`. Binary bindings support BIGINT (i64), DOUBLE PRECISION (f64), BOOLEAN, TEXT and nullable values. VARCHAR results are accepted. Embedded zero bytes in text are rejected. libpq buffers the full result. Close the cursor to free it and invalidate text slices. Transactions and fetchInto below apply to SQLite only.
+
 ## 한국어
 
 Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 바인딩합니다. 조회할 필드를 선택하면 해당 필드만 담은 결과 타입이 생성됩니다. 초기 개발 단계이며 Zig 0.17.1과 SQLite 3 개발 헤더 및 라이브러리가 필요합니다.
 
-현재 SQLite에서 CRUD를 실행할 수 있습니다. PostgreSQL, MySQL, MariaDB는 SQL 생성까지만 지원합니다. [로드맵](docs/roadmap.md)에 관계형 DB 드라이버를 먼저 추가하고 이후 MongoDB와 Redis를 별도 API로 실험하는 계획을 정리했습니다.
+SQLite와 PostgreSQL에서 CRUD를 실행할 수 있습니다. MySQL과 MariaDB는 SQL 생성까지만 지원합니다. [로드맵](docs/roadmap.md)에 관계형 DB 드라이버를 먼저 추가하고 이후 MongoDB와 Redis를 별도 API로 실험하는 계획을 정리했습니다.
 
 저장소 루트에서 `zig build test`로 테스트하고 `zig build example`로 [예제](examples/users.zig)를 실행하세요. 메모리 DB에 Ada를 등록하고 나이를 수정한 뒤 이름과 나이만 조회합니다. 데이터를 삭제한 다음 PostgreSQL용 SQL을 출력합니다.
 
@@ -64,3 +75,9 @@ Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 �
 ### 호출자가 제공하는 버퍼로 조회
 
 [일괄 조회 예제](examples/batch.zig)는 `try db.fetchInto(Plan, args, &rows, &text)`로 결과 전체를 읽습니다. 문자열은 다음 행으로 이동하기 전에 바이트 버퍼에 복사하므로 DB를 닫은 뒤에도 읽을 수 있습니다. 결과를 사용하는 동안 두 버퍼를 유지하고 덮어쓰지 마세요. 공간이 부족하면 `RowBufferTooSmall` 또는 `TextBufferTooSmall`이 발생합니다. 오류 시 부분 결과는 버리고, 크기를 예측하기 어려운 조회에는 커서를 사용하세요.
+
+### PostgreSQL
+
+시스템 libpq가 있으면 `zig build -Dpostgres=true`로 빌드하세요. 필요한 경우 `-Dpq-lib=/절대경로/lib`를 추가하세요. `sh examples/check-postgres.sh`는 임시 Docker 컨테이너에서 [예제](examples/postgres.zig)를 검증한 뒤 컨테이너를 삭제합니다.
+
+`orm.Postgres.open(conninfo)`로 연결하고 `.postgres` 쿼리를 `run` 또는 `query`에 전달하세요. BIGINT, DOUBLE PRECISION, BOOLEAN, TEXT와 각 타입의 NULL을 지원하며 VARCHAR도 읽습니다. 문자열 안의 0 바이트는 거부합니다. libpq가 결과 전체를 메모리에 보관하므로 커서를 닫기 전에 필요한 문자열을 복사하세요. 트랜잭션 헬퍼와 fetchInto는 현재 SQLite 전용입니다.
