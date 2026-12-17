@@ -7,7 +7,7 @@ pub fn main() !void {
     try db.exec("CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INTEGER)");
     _ = try db.run(Users.insert(.sqlite), .{ 1, "Ada", null });
     try @import("totals.zig").verify(db, .sqlite, Users);
-    _ = try db.run(Users.update(.sqlite, .age, .id), .{ 36, 1 });
+    _ = try db.run(Users.onConflict(.sqlite, &.{.id}, &.{.age}), .{ 1, "ignored", 36 });
     {
         const Find = Users.select(.sqlite, &.{ .name, .age }, .id);
         var rows = try db.query(Find, .{1});

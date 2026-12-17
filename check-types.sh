@@ -21,3 +21,6 @@ check '_ = U.delete(.sqlite, .missing);' "has no member named 'missing'"
 check 'const args: U.delete(.sqlite, .id).Args = .{"bad"}; _ = args;' "expected type 'i64'"
 check '_ = U.onDuplicateUpdate(.postgres, .name);' 'onDuplicateUpdate requires MySQL or MariaDB'
 check 'const args: U.onDuplicateUpdate(.mysql, .name).Args = .{1,"Ada",42}; _ = args;' "expected type '[]const u8'"
+check '_ = U.onConflict(.sqlite, &.{}, &.{});' 'missing conflict target'
+check '_ = U.onConflict(.postgres, &.{.id}, &.{.id});' 'cannot update a conflict key'
+check '_ = U.onConflict(.mysql, &.{.id}, &.{});' 'onConflict requires SQLite or PostgreSQL'

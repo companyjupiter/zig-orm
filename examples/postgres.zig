@@ -11,7 +11,9 @@ pub fn main() !void {
     defer db.close();
     _ = try db.run(Create, .{});
     const name = "별'); DROP TABLE orm_users;--";
-    try std.testing.expectEqual(1, try db.run(Users.insert(.postgres), .{ -1, name, true, null }));
+    try std.testing.expectEqual(1, try db.run(Users.insert(.postgres), .{ -1, "original", false, null }));
+    try std.testing.expectEqual(0, try db.run(Users.onConflict(.postgres, &.{.id}, &.{}), .{ -1, "skip", false, 0 }));
+    try std.testing.expectEqual(1, try db.run(Users.onConflict(.postgres, &.{.id}, &.{ .name, .active }), .{ -1, name, true, 123 }));
     try @import("totals.zig").verify(db, .postgres, Users);
     const Find = Users.select(.postgres, &.{ .id, .name, .active, .score }, .id);
     {
