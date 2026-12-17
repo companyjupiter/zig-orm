@@ -29,7 +29,7 @@ pub fn verify(db: orm.Postgres, comptime force: [:0]const u8) !void {
     try db.transactionRetry(3, &work, Work.apply);
     try std.testing.expectEqual(2, work.attempts);
     work = .{ .failures = 0 };
-    try std.testing.expectError(error.ExecutionFailed, db.transactionRetry(3, &work, Work.apply));
+    try std.testing.expectError(error.UniqueViolation, db.transactionRetry(3, &work, Work.apply));
     try std.testing.expectEqual(1, work.attempts);
     try std.testing.expectEqual(1, try db.run(Log.delete(.postgres, .id), .{7}));
 }

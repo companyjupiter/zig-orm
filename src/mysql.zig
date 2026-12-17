@@ -1,8 +1,10 @@
 // Shared MySQL and MariaDB adapter using MariaDB Connector/C.
 const std = @import("std");
 const Db = @This();
+const Diagnostic = @import("diagnostic.zig");
 const Connection = opaque {};
 const Statement = opaque {};
+diagnostic: ?*Diagnostic = null,
 handle: *Connection,
 extern fn mysql_init(?*Connection) ?*Connection;
 extern fn mysql_real_connect(*Connection, [*:0]const u8, [*:0]const u8, [*:0]const u8, [*:0]const u8, c_uint, ?[*:0]const u8, c_ulong) ?*Connection;
@@ -20,6 +22,28 @@ extern fn mysql_stmt_affected_rows(*Statement) u64;
 const Param = extern struct { ptr: ?*const anyopaque, len: c_ulong, kind: enum(c_int) { nil, integer, real, boolean, text, unsigned32 } };
 extern fn orm_execute(*Statement, [*]const Param, usize) c_int;
 
+extern fn mysql_stmt_errno(*Statement) c_uint;
+extern fn mysql_stmt_error(*Statement) [*:0]const u8;
+extern fn mysql_error(*Connection) [*:0]const u8;
+
+const Failure = error{ PrepareFailed, ExecutionFailed, ResultFailed, FetchFailed, UniqueViolation, ForeignKeyViolation, NotNullViolation, CheckViolation, SchemaMismatch, DatabaseBusy, ConnectionLost, InvalidSql };
+fn failure(self: Db, stmt: ?*Statement, fallback: Failure) Failure {
+    const code = if (stmt) |st| mysql_stmt_errno(st) else mysql_errno(self.handle);
+    const msg = if (stmt) |st| mysql_stmt_error(st) else mysql_error(self.handle);
+    Diagnostic.record(self.diagnostic, .{ .mysql = code }, std.mem.span(msg));
+    return switch (code) {
+        1062 => error.UniqueViolation,
+        1451, 1452 => error.ForeignKeyViolation,
+        1048 => error.NotNullViolation,
+        3819, 4025 => error.CheckViolation,
+        1054, 1146 => error.SchemaMismatch,
+        1205 => error.DatabaseBusy,
+        2006, 2013 => error.ConnectionLost,
+        1064 => error.InvalidSql,
+        else => fallback,
+    };
+}
+
 pub const Config = struct { host: [:0]const u8, user: [:0]const u8, password: [:0]const u8, database: [:0]const u8, port: u16 = 3306 };
 pub fn open(cfg: Config) !Db {
     for ([_][:0]const u8{ cfg.host, cfg.user, cfg.password, cfg.database }) |v| if (std.mem.findScalar(u8, v, 0) != null) return error.InvalidConfig;
@@ -34,9 +58,9 @@ pub fn close(self: Db) void {
 }
 /// Execute trusted schema SQL only.
 pub fn exec(self: Db, sql: []const u8) !void {
-    if (mysql_real_query(self.handle, sql.ptr, @intCast(sql.len)) != 0) return error.ExecutionFailed;
+    if (mysql_real_query(self.handle, sql.ptr, @intCast(sql.len)) != 0) return self.failure(null, error.ExecutionFailed);
     if (mysql_field_count(self.handle) != 0) {
-        const result = mysql_store_result(self.handle) orelse return error.ExecutionFailed;
+        const result = mysql_store_result(self.handle) orelse return self.failure(null, error.ExecutionFailed);
         mysql_free_result(result);
         return error.ExpectedWrite;
     }
@@ -60,14 +84,14 @@ fn execute(self: Db, comptime P: type, args: P.Args, comptime read: bool) !*Stat
     if (P.dialect != .mysql and P.dialect != .mariadb) @compileError("expected MySQL or MariaDB plan");
     const stmt = mysql_stmt_init(self.handle) orelse return error.OutOfMemory;
     errdefer _ = mysql_stmt_close(stmt);
-    if (mysql_stmt_prepare(stmt, P.sql.ptr, P.sql.len) != 0) return error.PrepareFailed;
+    if (mysql_stmt_prepare(stmt, P.sql.ptr, P.sql.len) != 0) return self.failure(stmt, error.PrepareFailed);
     if (read) {
         if (mysql_stmt_field_count(stmt) != std.meta.fieldNames(P.Row).len) return error.ColumnCount;
     } else if (mysql_stmt_field_count(stmt) != 0) return error.ExpectedWrite;
     const fields = comptime std.meta.fieldNames(P.Args);
     var params: [fields.len]Param = undefined;
     inline for (fields, 0..) |name, i| params[i] = param(&@field(args, name));
-    if (orm_execute(stmt, &params, params.len) != 0) return error.ExecutionFailed;
+    if (orm_execute(stmt, &params, params.len) != 0) return self.failure(stmt, error.ExecutionFailed);
     return stmt;
 }
 pub fn run(self: Db, comptime P: type, args: P.Args) !u64 {
@@ -100,13 +124,14 @@ pub fn query(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
     };
     var cols: *Columns = undefined;
     switch (orm_columns(stmt, &kinds, kinds.len, &cols)) {
-        0 => return .{ .stmt = stmt, .cols = cols },
+        0 => return .{ .db = self, .stmt = stmt, .cols = cols },
         2 => return error.ColumnType,
-        else => return error.ResultFailed,
+        else => return self.failure(stmt, error.ResultFailed),
     }
 }
 pub fn Cursor(comptime Row: type) type {
     return struct {
+        db: Db,
         stmt: *Statement,
         cols: *Columns,
         done: bool = false,
@@ -121,7 +146,7 @@ pub fn Cursor(comptime Row: type) type {
             switch (mysql_stmt_fetch(self.stmt)) {
                 0 => {},
                 100 => return null,
-                else => return error.FetchFailed,
+                else => return self.db.failure(self.stmt, error.FetchFailed),
             }
             var row: Row = undefined;
             inline for (comptime std.meta.fieldNames(Row), 0..) |name, i| {
@@ -199,9 +224,9 @@ pub fn checkColumns(self: Db, comptime Model: type) !void {
     const sql = comptime "SHOW COLUMNS FROM " ++ Model.quotedTable(.mysql);
     if (mysql_real_query(self.handle, sql.ptr, sql.len) != 0) {
         if (mysql_errno(self.handle) == 1146) return error.NoVisibleColumns;
-        return error.ExecutionFailed;
+        return self.failure(null, error.ExecutionFailed);
     }
-    const result = mysql_store_result(self.handle) orelse return error.ResultFailed;
+    const result = mysql_store_result(self.handle) orelse return self.failure(null, error.ResultFailed);
     defer mysql_free_result(result);
     if (mysql_field_count(self.handle) < 6) return error.InvalidMetadata;
     const info = ColumnInfo{ .result = result, .conn = self.handle };

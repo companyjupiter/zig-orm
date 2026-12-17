@@ -389,3 +389,4 @@ test {
 pub const Postgres = @import("postgres.zig");
 pub const MySql = @import("mysql.zig");
 pub const DuckDb = @import("duckdb.zig");
+pub const Diagnostic = @import("diagnostic.zig");

@@ -1,6 +1,7 @@
 // DuckDB 1.4 C ABI. Text borrows the current data chunk.
 const std = @import("std");
 const Db = @This();
+const Diagnostic = @import("diagnostic.zig");
 const Database = opaque {};
 const Connection = opaque {};
 const Statement = opaque {};
@@ -13,6 +14,7 @@ const Result = extern struct {
 const Text = extern struct { length: u32, prefix: [4]u8, tail: [8]u8 align(8) };
 const Chunk = opaque {};
 const Vector = opaque {};
+diagnostic: ?*Diagnostic = null,
 database: *Database,
 connection: *Connection,
 in_transaction: bool = false,
@@ -43,6 +45,19 @@ extern fn duckdb_validity_row_is_valid([*]u64, u64) bool;
 extern fn duckdb_string_t_data(*Text) [*]const u8;
 extern fn duckdb_result_error(*Result) ?[*:0]const u8;
 
+extern fn duckdb_prepare_error(*Statement) ?[*:0]const u8;
+extern fn duckdb_result_error_type(*Result) c_int;
+fn failure(self: Db, result: *Result) error{ ConstraintViolation, InvalidSql, ExecutionFailed } {
+    const code = duckdb_result_error_type(result);
+    Diagnostic.record(self.diagnostic, .{ .duckdb = code }, if (duckdb_result_error(result)) |msg| std.mem.span(msg) else "");
+    // duckdb_error_type in the 1.4 C API.
+    return switch (code) {
+        18 => error.ConstraintViolation,
+        14 => error.InvalidSql,
+        else => error.ExecutionFailed,
+    };
+}
+
 pub fn open(path: [:0]const u8) !Db {
     if (std.mem.findScalar(u8, path, 0) != null) return error.InvalidPath;
     var database: ?*Database = null;
@@ -69,13 +84,17 @@ fn execute(self: Db, comptime P: type, args: P.Args) !Result {
     if (P.dialect != .duckdb) @compileError("expected DuckDB plan");
     var stmt: ?*Statement = null;
     defer duckdb_destroy_prepare(&stmt);
-    if (duckdb_prepare(self.connection, P.sql.ptr, &stmt) != 0) return error.PrepareFailed;
+    if (duckdb_prepare(self.connection, P.sql.ptr, &stmt) != 0) {
+        const msg = if (stmt) |st| duckdb_prepare_error(st) else null;
+        Diagnostic.record(self.diagnostic, null, if (msg) |v| std.mem.span(v) else "");
+        return error.PrepareFailed;
+    }
     const fields = comptime std.meta.fieldNames(P.Args);
     if (duckdb_nparams(stmt.?) != fields.len) return error.ParameterCount;
     inline for (fields, 1..) |name, i| try bind(stmt.?, i, @field(args, name));
     var result = std.mem.zeroes(Result);
     errdefer duckdb_destroy_result(&result);
-    if (duckdb_execute_prepared(stmt.?, &result) != 0) return error.ExecutionFailed;
+    if (duckdb_execute_prepared(stmt.?, &result) != 0) return self.failure(&result);
     return result;
 }
 pub fn run(self: Db, comptime P: type, args: P.Args) !u64 {
@@ -171,7 +190,7 @@ extern fn duckdb_query(*Connection, [*:0]const u8, *Result) c_int;
 fn control(self: Db, comptime sql: [:0]const u8) !void {
     var result = std.mem.zeroes(Result);
     defer duckdb_destroy_result(&result);
-    if (duckdb_query(self.connection, sql.ptr, &result) != 0) return error.ExecutionFailed;
+    if (duckdb_query(self.connection, sql.ptr, &result) != 0) return self.failure(&result);
 }
 
 /// Use only the supplied connection inside the callback and propagate errors.

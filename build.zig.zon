@@ -3,5 +3,5 @@
     .name = .zig_orm,
     .version = "0.1.0-dev",
     .minimum_zig_version = "0.17.1",
-    .paths = .{ "build.zig", "build.zig.zon", "src", "examples", "README.md", "docs", "check-types.sh" },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "examples", "LICENSE", "README.md", "README.ko.md", ".zigversion", ".github/workflows/ci.yml", "docs", "check-types.sh" },
 }

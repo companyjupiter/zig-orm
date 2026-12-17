@@ -28,3 +28,8 @@ pub extern fn sqlite3_column_bytes(Stmt, c_int) c_int;
 pub extern fn sqlite3_column_int64(Stmt, c_int) i64;
 pub extern fn sqlite3_column_double(Stmt, c_int) f64;
 pub extern fn sqlite3_column_text(Stmt, c_int) ?[*]const u8;
+pub const SQLITE_DBCONFIG_DQS_DML = 1013;
+pub const SQLITE_DBCONFIG_DQS_DDL = 1014;
+pub extern fn sqlite3_db_config(DB, c_int, ...) c_int;
+pub extern fn sqlite3_extended_errcode(DB) c_int;
+pub extern fn sqlite3_errmsg(DB) [*:0]const u8;

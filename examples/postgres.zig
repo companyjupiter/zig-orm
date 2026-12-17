@@ -7,8 +7,10 @@ const Create = struct {
     pub const sql: [:0]const u8 = "CREATE TEMP TABLE orm_users(id BIGINT PRIMARY KEY,name TEXT NOT NULL UNIQUE DEFERRABLE INITIALLY DEFERRED,active BOOLEAN NOT NULL,score DOUBLE PRECISION)";
 };
 pub fn main() !void {
-    const db = try orm.Postgres.open("hostaddr=127.0.0.1 dbname=postgres user=postgres connect_timeout=3");
+    var db = try orm.Postgres.open("hostaddr=127.0.0.1 dbname=postgres user=postgres connect_timeout=3");
     defer db.close();
+    var diagnostic: orm.Diagnostic = .{};
+    db.diagnostic = &diagnostic;
     try @import("joins.zig").verify(db, .postgres);
     try std.testing.expectError(error.NoVisibleColumns, db.checkColumns(Users));
     _ = try db.run(Create, .{});
@@ -48,7 +50,9 @@ pub fn main() !void {
     try std.testing.expect(try all.next() == null);
     try std.testing.expectError(error.Cancelled, db.transaction({}, cancel));
     try std.testing.expectError(error.TransactionAborted, db.transaction({}, caughtFailure));
-    try std.testing.expectError(error.ExecutionFailed, db.transaction("", add));
+    try std.testing.expectError(error.UniqueViolation, db.transaction("", add));
+    try std.testing.expect(diagnostic.message().len != 0);
+    try std.testing.expectEqualStrings("23505", &diagnostic.code.?.postgres);
     try db.transaction("committed", add);
     try std.testing.expectEqual(1, try db.run(Users.delete(.postgres, .id), .{3}));
     try @import("retry.zig").verify(db, "DO $$ BEGIN RAISE EXCEPTION 'serialization fixture' USING ERRCODE = '40001'; END $$");
@@ -65,5 +69,5 @@ fn cancel(db: orm.Postgres, _: void) !void {
 fn caughtFailure(db: orm.Postgres, _: void) !void {
     try std.testing.expectError(error.NestedTransaction, db.transaction("nested", add));
     try add(db, "first");
-    try std.testing.expectError(error.ExecutionFailed, add(db, "duplicate id"));
+    try std.testing.expectError(error.UniqueViolation, add(db, "duplicate id"));
 }

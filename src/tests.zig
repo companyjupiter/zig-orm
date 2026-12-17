@@ -105,7 +105,7 @@ test "composite conflict target preserves other rows and unrelated unique constr
     try t.expectEqual(1, try db.run(up, .{ 1, "a", 20 }));
     try t.expectEqual(1, try db.run(up, .{ 1, "b", 30 }));
     try t.expectEqual(0, try db.run(skip, .{ 1, "a", 99 }));
-    try t.expectError(error.WriteFailed, db.run(skip, .{ 2, "c", 20 }));
+    try t.expectError(error.UniqueViolation, db.run(skip, .{ 2, "c", 20 }));
     try t.expectEqual(1, try db.run(up, .{ 1, "a", null }));
     var rows = try db.query(U.find(.sqlite, &.{.age}, .{ .order_by = .name }), .{});
     defer rows.close();
@@ -154,8 +154,8 @@ test "generated table enforces composite uniqueness and required fields" {
     try t.expectError(error.PrepareFailed, db.run(Create, .{}));
     _ = try db.run(M.insert(.sqlite), .{ 1, 1, false, null, null });
     _ = try db.run(M.insert(.sqlite), .{ 1, 2, true, 3.5, "ok" });
-    try t.expectError(error.WriteFailed, db.run(M.insert(.sqlite), .{ 1, 1, true, 0, null }));
-    try t.expectError(error.ExecFailed, db.exec("INSERT INTO \"order\" (id,part) VALUES (2,3)"));
+    try t.expectError(error.UniqueViolation, db.run(M.insert(.sqlite), .{ 1, 1, true, 0, null }));
+    try t.expectError(error.NotNullViolation, db.exec("INSERT INTO \"order\" (id,part) VALUES (2,3)"));
     var rows = try db.query(M.find(.sqlite, &.{ .price, .active }, .{ .order_by = .part }), .{});
     defer rows.close();
     try t.expect((try rows.next()).?.price == null);
@@ -252,7 +252,7 @@ test "multi-row insert numbers parameters across rows and rolls back a duplicate
     defer db.close();
     _ = try db.run(U.createTable(.sqlite, .{ .primary_key = &.{.id} }), .{});
     const Add = U.insertMany(.sqlite, 2);
-    try t.expectError(error.WriteFailed, db.run(Add, .{ 1, "Ada", null, 1, "Grace", 42 }));
+    try t.expectError(error.UniqueViolation, db.run(Add, .{ 1, "Ada", null, 1, "Grace", 42 }));
     try t.expectEqual(2, try db.run(Add, .{ 1, "Ada", null, 2, "Grace", 42 }));
     var rows = try db.query(U.select(.sqlite, &.{ .age, .name }, .id), .{2});
     defer rows.close();
@@ -287,7 +287,7 @@ test "unique index enforces the whole pair and quotes reserved identifiers" {
     _ = try db.run(M.createTable(.sqlite, .{}), .{});
     _ = try db.run(Unique, .{});
     _ = try db.run(M.insertMany(.sqlite, 2), .{ 1, 7, 2, 7 });
-    try t.expectError(error.WriteFailed, db.run(M.insert(.sqlite), .{ 1, 7 }));
+    try t.expectError(error.UniqueViolation, db.run(M.insert(.sqlite), .{ 1, 7 }));
 }
 
 test "text prefix belongs to the specified index column before its direction" {
@@ -316,4 +316,48 @@ test "duplicate batches keep incoming values distinct from a same-named table" {
     try t.expect(Save.Args == M.insertMany(.mysql, 2).Args);
     try t.expect(std.mem.endsWith(u8, Save.sql, "AS `incoming_row` ON DUPLICATE KEY UPDATE `name` = `incoming_row`.`name`, `age` = `incoming_row`.`age`"));
     try t.expect(std.mem.endsWith(u8, M.onDuplicateMany(.mariadb, 2, &.{.age}).sql, "ON DUPLICATE KEY UPDATE `age` = VALUES(`age`)"));
+}
+
+test "SQLite schema drift cannot turn a missing text filter into a mass update or delete" {
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    try db.exec("CREATE TABLE users(id BIGINT NOT NULL, age BIGINT); INSERT INTO users VALUES (1,10),(2,20),(3,30)");
+    // On DQS-enabled builds the missing identifier "name" can become the literal 'name'.
+    try t.expectError(error.SchemaMismatch, db.run(U.delete(.sqlite, .name), .{"name"}));
+    try t.expectError(error.SchemaMismatch, db.run(U.update(.sqlite, .age, .name), .{ 99, "name" }));
+    try t.expectError(error.SchemaMismatch, db.query(U.select(.sqlite, &.{.name}, .id), .{1}));
+    try t.expectError(error.SchemaMismatch, db.exec("CREATE INDEX by_name ON users(\"name\")"));
+    var rows = try db.query(U.find(.sqlite, &.{ .id, .age }, .{ .order_by = .id }), .{});
+    defer rows.close();
+    for (1..4) |i| {
+        const row = (try rows.next()).?;
+        try t.expectEqual(@as(i64, @intCast(i)), row.id);
+        try t.expectEqual(@as(i64, @intCast(i * 10)), row.age.?);
+    }
+    try t.expect(try rows.next() == null);
+}
+
+test "SQLite diagnostics preserve extended codes after statement cleanup" {
+    var diagnostic: orm.Diagnostic = .{};
+    var db = try orm.Db.open(":memory:");
+    defer db.close();
+    db.diagnostic = &diagnostic;
+    try db.exec("CREATE TABLE users(id BIGINT PRIMARY KEY, name TEXT NOT NULL, age BIGINT CHECK(age > 0))");
+    const insert = U.insert(.sqlite);
+    _ = try db.run(insert, .{ 1, "Ada", 1 });
+    try t.expectError(error.UniqueViolation, db.run(insert, .{ 1, "Bob", 2 }));
+    try t.expectEqual(1555, diagnostic.code.?.sqlite);
+    try t.expect(std.mem.find(u8, diagnostic.message(), "users.id") != null);
+    try t.expectError(error.CheckViolation, db.run(insert, .{ 2, "Bob", -1 }));
+    try t.expectEqual(275, diagnostic.code.?.sqlite);
+    try t.expectError(error.SchemaMismatch, db.exec("SELECT * FROM missing"));
+    const Truncated = struct {
+        pub const Args = struct {};
+        pub const sql = "DELETE FROM users\x00 WHERE id=0";
+    };
+    try t.expectError(error.InvalidSql, db.exec(Truncated.sql));
+    try t.expectError(error.InvalidSql, db.run(Truncated, .{}));
+    var rows = try db.query(U.select(.sqlite, &.{.name}, .id), .{1});
+    defer rows.close();
+    try t.expectEqualStrings("Ada", (try rows.next()).?.name);
 }

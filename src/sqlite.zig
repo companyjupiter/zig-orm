@@ -1,13 +1,45 @@
 const std = @import("std");
 const c = @import("c.zig");
 const Db = @This();
+const Diagnostic = @import("diagnostic.zig");
 handle: *c.sqlite3,
+diagnostic: ?*Diagnostic = null,
+
+const Failure = error{ ExecFailed, PrepareFailed, WriteFailed, ReadFailed, SchemaMismatch, UniqueViolation, ForeignKeyViolation, NotNullViolation, CheckViolation, ConstraintViolation, DatabaseBusy, OutOfMemory };
+fn failure(self: Db, fallback: Failure) Failure {
+    const code = c.sqlite3_extended_errcode(self.handle);
+    const msg = std.mem.span(c.sqlite3_errmsg(self.handle));
+    Diagnostic.record(self.diagnostic, .{ .sqlite = code }, msg);
+    // SQLITE_ERROR has no separate extended code for unresolved names.
+    if (code == 1 and (std.mem.startsWith(u8, msg, "no such column:") or std.mem.startsWith(u8, msg, "no such table:") or std.mem.find(u8, msg, " has no column named ") != null)) return error.SchemaMismatch;
+    return switch (code) {
+        1555, 2067, 2579 => error.UniqueViolation,
+        787 => error.ForeignKeyViolation,
+        1299 => error.NotNullViolation,
+        275 => error.CheckViolation,
+        else => switch (code & 0xff) {
+            5, 6 => error.DatabaseBusy,
+            7 => error.OutOfMemory,
+            17 => error.SchemaMismatch,
+            19 => error.ConstraintViolation,
+            else => fallback,
+        },
+    };
+}
 
 pub fn open(path: [:0]const u8) !Db {
+    if (std.mem.findScalar(u8, path, 0) != null) return error.InvalidPath;
     var db: ?*c.sqlite3 = null;
     if (c.sqlite3_open(path.ptr, &db) != c.SQLITE_OK) {
         if (db) |handle| _ = c.sqlite3_close_v2(handle);
         return error.OpenFailed;
+    }
+    errdefer _ = c.sqlite3_close_v2(db.?);
+    // A misspelled quoted column must never become a constant WHERE clause.
+    for ([_]c_int{ c.SQLITE_DBCONFIG_DQS_DML, c.SQLITE_DBCONFIG_DQS_DDL }) |option| {
+        var enabled: c_int = 1;
+        if (c.sqlite3_db_config(db.?, option, @as(c_int, 0), &enabled) != c.SQLITE_OK or enabled != 0)
+            return error.UnsafeSqliteConfiguration;
     }
     return .{ .handle = db.? };
 }
@@ -18,16 +50,18 @@ pub fn close(self: Db) void {
 
 /// Execute trusted SQL, e.g. schema definitions. Use run/query for user data.
 pub fn exec(self: Db, sql: [:0]const u8) !void {
+    if (std.mem.findScalar(u8, sql, 0) != null) return error.InvalidSql;
     if (c.sqlite3_exec(self.handle, sql.ptr, null, null, null) != c.SQLITE_OK)
-        return error.ExecFailed;
+        return self.failure(error.ExecFailed);
 }
 
 fn prepare(self: Db, comptime Plan: type, args: Plan.Args) !*c.sqlite3_stmt {
     if (@hasDecl(Plan, "dialect") and Plan.dialect != .sqlite) @compileError("expected SQLite plan");
     var ptr: ?*c.sqlite3_stmt = null;
     const sql: [:0]const u8 = Plan.sql;
+    if (comptime std.mem.findScalar(u8, sql, 0) != null) return error.InvalidSql;
     if (c.sqlite3_prepare_v2(self.handle, sql.ptr, -1, &ptr, null) != c.SQLITE_OK)
-        return error.PrepareFailed;
+        return self.failure(error.PrepareFailed);
     const stmt = ptr orelse return error.EmptyStatement;
     errdefer _ = c.sqlite3_finalize(stmt);
     const fields = comptime std.meta.fieldNames(Plan.Args);
@@ -61,7 +95,7 @@ pub fn run(self: Db, comptime Plan: type, args: Plan.Args) !usize {
     const stmt = try self.prepare(Plan, args);
     defer _ = c.sqlite3_finalize(stmt);
     if (c.sqlite3_column_count(stmt) != 0) return error.ExpectedWrite;
-    if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.WriteFailed;
+    if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return self.failure(error.WriteFailed);
     return @intCast(c.sqlite3_changes(self.handle));
 }
 
@@ -69,7 +103,7 @@ pub fn query(self: Db, comptime Plan: type, args: Plan.Args) !Cursor(Plan.Row) {
     const stmt = try self.prepare(Plan, args);
     errdefer _ = c.sqlite3_finalize(stmt);
     if (c.sqlite3_column_count(stmt) != std.meta.fieldNames(Plan.Row).len) return error.ColumnCount;
-    return .{ .stmt = stmt };
+    return .{ .stmt = stmt, .db = self };
 }
 
 /// Materialize the complete result into caller-owned storage. On error
@@ -103,6 +137,7 @@ pub fn fetchInto(self: Db, comptime Plan: type, args: Plan.Args, rows: []Plan.Ro
 
 pub fn Cursor(comptime Row: type) type {
     return struct {
+        db: Db,
         stmt: *c.sqlite3_stmt,
         done: bool = false,
 
@@ -117,7 +152,7 @@ pub fn Cursor(comptime Row: type) type {
             switch (c.sqlite3_step(self.stmt)) {
                 c.SQLITE_DONE => return null,
                 c.SQLITE_ROW => {},
-                else => return error.ReadFailed,
+                else => return self.db.failure(error.ReadFailed),
             }
             var row: Row = undefined;
             inline for (comptime std.meta.fieldNames(Row), 0..) |field, i| {
@@ -218,7 +253,7 @@ test "transaction rolls back callback and deferred commit errors and remains reu
         }
     };
     try std.testing.expectError(error.Cancelled, db.transaction(true, Work.insert));
-    try std.testing.expectError(error.ExecFailed, db.transaction(false, Work.insert));
+    try std.testing.expectError(error.ForeignKeyViolation, db.transaction(false, Work.insert));
     try db.exec("INSERT INTO parent VALUES(1)");
     try db.transaction(false, Work.insert);
     const Count = struct {

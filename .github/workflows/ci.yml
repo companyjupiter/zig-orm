@@ -1,0 +1,68 @@
+name: CI
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [sqlite, postgres, mysql, mariadb, duckdb]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Zig and SQLite
+        run: |
+          version=$(cat .zigversion)
+          archive="zig-x86_64-linux-$version.tar.xz"
+          curl -fsSL --retry 3 "https://ziglang.org/download/$version/$archive" -o "$RUNNER_TEMP/zig.tar.xz"
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/zig"
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components=1
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+          sudo apt-get update -qq
+          sudo apt-get install -y libsqlite3-dev
+      - name: Test SQLite and consume the package
+        if: matrix.suite == 'sqlite'
+        run: |
+          zig fmt --check build.zig build.zig.zon src examples
+          zig build test --summary all
+          sh check-types.sh
+          zig build example
+          (cd examples/quickstart && zig build run)
+          git archive --prefix=zig-orm/ --format=tar.gz HEAD > "$RUNNER_TEMP/orm.tar.gz"
+          mkdir "$RUNNER_TEMP/consumer"
+          cd "$RUNNER_TEMP/consumer"
+          zig init
+          zig fetch --save=zig_orm ../orm.tar.gz
+          cp "$GITHUB_WORKSPACE/examples/quickstart/build.zig" .
+          cp "$GITHUB_WORKSPACE/examples/quickstart/src/main.zig" src/
+          zig build run
+      - name: Test PostgreSQL with libpq
+        if: matrix.suite == 'postgres'
+        run: |
+          sudo apt-get install -y libpq-dev
+          zig build -Dpostgres=true
+          sh examples/check-postgres.sh
+      - name: Test generated SQL and Connector/C
+        if: matrix.suite == 'mysql' || matrix.suite == 'mariadb'
+        env:
+          ENGINE: ${{ matrix.suite }}
+        run: |
+          sudo apt-get install -y libmariadb-dev
+          zig build "$ENGINE-plans"
+          sh examples/check-mysql.sh "$ENGINE"
+          zig build -Dmariadb-prefix=/usr
+          sh examples/check-client.sh "$ENGINE"
+      - name: Test embedded DuckDB
+        if: matrix.suite == 'duckdb'
+        run: |
+          curl -fsSL --retry 3 https://github.com/duckdb/duckdb/releases/download/v1.4.3/libduckdb-linux-amd64.zip -o "$RUNNER_TEMP/duck.zip"
+          echo "3c7bb8d586d39ccce56442c3f6bafa97f53d7b6bb5405dac827442fcb31494aa  $RUNNER_TEMP/duck.zip" | sha256sum -c -
+          unzip "$RUNNER_TEMP/duck.zip" libduckdb.so -d "$RUNNER_TEMP"
+          zig build duckdb -Dduckdb-lib="$RUNNER_TEMP"

@@ -1,14 +1,18 @@
 // Optional synchronous libpq adapter. Results own the returned text slices.
 const std = @import("std");
 const Db = @This();
+const Diagnostic = @import("diagnostic.zig");
 const Conn = opaque {};
 const Result = opaque {};
+diagnostic: ?*Diagnostic = null,
 handle: *Conn,
 extern fn PQconnectdb([*:0]const u8) ?*Conn;
 extern fn PQfinish(*Conn) void;
 extern fn PQstatus(*Conn) c_int;
 extern fn PQexecParams(*Conn, [*:0]const u8, c_int, [*]const c_uint, [*]const ?[*]const u8, [*]const c_int, [*]const c_int, c_int) ?*Result;
 extern fn PQresultErrorField(*Result, c_int) ?[*:0]const u8;
+extern fn PQerrorMessage(*Conn) [*:0]const u8;
+extern fn PQresultErrorMessage(*Result) [*:0]const u8;
 extern fn PQclear(*Result) void;
 extern fn PQresultStatus(*Result) c_int;
 extern fn PQcmdTuples(*Result) [*:0]const u8;
@@ -71,13 +75,25 @@ fn execute(self: Db, comptime P: type, args: P.Args, expected: c_int) !*Result {
             }
         }
     }
-    const result = PQexecParams(self.handle, P.sql.ptr, n, &types, &values, &lengths, &formats, 1) orelse return error.ExecutionFailed;
+    const result = PQexecParams(self.handle, P.sql.ptr, n, &types, &values, &lengths, &formats, 1) orelse {
+        Diagnostic.record(self.diagnostic, null, std.mem.span(PQerrorMessage(self.handle)));
+        return if (PQstatus(self.handle) != 0) error.ConnectionLost else error.ExecutionFailed;
+    };
     errdefer PQclear(result);
     if (PQresultStatus(result) != expected) {
-        // PG_DIAG_SQLSTATE remains valid only until PQclear.
-        if (PQresultErrorField(result, 'C')) |state| {
-            if (std.mem.eql(u8, std.mem.span(state), "40001")) return error.SerializationFailure;
-        }
+        // Copy before PQclear. SQLSTATE is exactly five ASCII bytes.
+        const state = if (PQresultErrorField(result, 'C')) |v| std.mem.span(v) else "";
+        Diagnostic.record(self.diagnostic, if (state.len == 5) .{ .postgres = state[0..5].* } else null, std.mem.span(PQresultErrorMessage(result)));
+        const eql = std.mem.eql;
+        if (eql(u8, state, "40001")) return error.SerializationFailure;
+        if (eql(u8, state, "23505")) return error.UniqueViolation;
+        if (eql(u8, state, "23503")) return error.ForeignKeyViolation;
+        if (eql(u8, state, "23502")) return error.NotNullViolation;
+        if (eql(u8, state, "23514")) return error.CheckViolation;
+        if (eql(u8, state, "42P01") or eql(u8, state, "42703")) return error.SchemaMismatch;
+        if (eql(u8, state, "55P03")) return error.DatabaseBusy;
+        if (eql(u8, state, "42601")) return error.InvalidSql;
+        if (PQstatus(self.handle) != 0 or std.mem.startsWith(u8, state, "08")) return error.ConnectionLost;
         return error.ExecutionFailed;
     }
     return result;

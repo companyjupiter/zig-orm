@@ -2,8 +2,10 @@ const std = @import("std");
 const orm = @import("orm");
 const Items = orm.Model("items", struct { id: i64, label: []const u8, score: ?f64, active: bool });
 pub fn main() !void {
-    const db = try orm.DuckDb.open(":memory:");
+    var db = try orm.DuckDb.open(":memory:");
     defer db.close();
+    var diagnostic: orm.Diagnostic = .{};
+    db.diagnostic = &diagnostic;
     _ = try db.run(Items.createTable(.duckdb, .{ .primary_key = &.{.id} }), .{});
     try db.checkColumns(Items);
     const Wrong = orm.Model("items", struct { id: i64, label: []const u8, score: ?i64, active: bool });
@@ -12,7 +14,9 @@ pub fn main() !void {
     try std.testing.expectError(error.NullabilityMismatch, db.checkColumns(Required));
     try @import("joins.zig").verify(db, .duckdb);
     try std.testing.expectError(error.Cancelled, db.transaction(7, cancel));
-    try std.testing.expectError(error.ExecutionFailed, db.transaction(7, duplicate));
+    try std.testing.expectError(error.ConstraintViolation, db.transaction(7, duplicate));
+    try std.testing.expect(diagnostic.message().len != 0);
+    try std.testing.expectEqual(18, diagnostic.code.?.duckdb);
     try std.testing.expectError(error.TransactionAborted, db.transaction(7, caught));
     try db.transaction(7, insert);
     try std.testing.expectEqual(1, try db.run(Items.delete(.duckdb, .id), .{7}));
@@ -66,5 +70,5 @@ fn duplicate(db: orm.DuckDb, id: i64) !void {
     try insert(db, id);
 }
 fn caught(db: orm.DuckDb, id: i64) !void {
-    try std.testing.expectError(error.ExecutionFailed, duplicate(db, id));
+    try std.testing.expectError(error.ConstraintViolation, duplicate(db, id));
 }

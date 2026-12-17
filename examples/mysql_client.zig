@@ -4,8 +4,10 @@ const Items = orm.Model("items", struct { id: i64, name: []const u8, active: boo
 pub fn main(init: std.process.Init) !void {
     const port = try std.fmt.parseInt(u16, init.environ_map.get("ORM_PORT") orelse return error.MissingPort, 10);
     const password = try init.arena.allocator().dupeSentinel(u8, init.environ_map.get("ORM_PASSWORD") orelse return error.MissingPassword, 0);
-    const db = try orm.MySql.open(.{ .host = "127.0.0.1", .port = port, .user = "fixture", .database = "fixture", .password = password });
+    var db = try orm.MySql.open(.{ .host = "127.0.0.1", .port = port, .user = "fixture", .database = "fixture", .password = password });
     defer db.close();
+    var diagnostic: orm.Diagnostic = .{};
+    db.diagnostic = &diagnostic;
     const engine = init.environ_map.get("ORM_ENGINE") orelse return error.MissingEngine;
     if (std.mem.eql(u8, engine, "mariadb")) {
         try @import("joins.zig").verify(db, .mariadb);
@@ -24,7 +26,9 @@ pub fn main(init: std.process.Init) !void {
     const Prefix = Tags.createIndex(.mysql, "tag_prefix", &.{.{ .field = .label, .prefix = 3 }}, .{ .unique = true });
     _ = try db.run(Prefix, .{});
     _ = try db.run(Tags.insert(.mysql), .{ 1, "abc-one" });
-    try std.testing.expectError(error.ExecutionFailed, db.run(Tags.insert(.mysql), .{ 2, "abc-two" }));
+    try std.testing.expectError(error.UniqueViolation, db.run(Tags.insert(.mysql), .{ 2, "abc-two" }));
+    try std.testing.expect(diagnostic.message().len != 0);
+    try std.testing.expectEqual(1062, diagnostic.code.?.mysql);
     try std.testing.expectEqual(1, try db.run(Tags.insert(.mysql), .{ 3, "abd-two" }));
     const name = "별'\x00; DROP TABLE items";
     try std.testing.expectEqual(1, try db.run(Items.insert(.mysql), .{ -7, name, true, null }));
@@ -64,7 +68,7 @@ pub fn main(init: std.process.Init) !void {
         try std.testing.expectError(error.UnexpectedNull, rows.next());
     }
     try std.testing.expectError(error.Cancelled, db.transaction(10, cancel));
-    try std.testing.expectError(error.ExecutionFailed, db.transaction(10, duplicate));
+    try std.testing.expectError(error.UniqueViolation, db.transaction(10, duplicate));
     try std.testing.expectError(error.TransactionEnded, db.transaction(10, abortEarly));
     try db.transaction(10, insert);
     try std.testing.expectEqual(1, try db.run(Items.delete(.mysql, .id), .{10}));
