@@ -95,3 +95,21 @@ test "duplicate update takes a separate typed value after insert fields" {
         try t.expect(P.Args == @Tuple(&.{ i64, []const u8, ?i64, ?i64 }));
     }
 }
+
+test "composite conflict target preserves other rows and unrelated unique constraints" {
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    try db.exec("CREATE TABLE users(id INTEGER,name TEXT,age INTEGER UNIQUE,PRIMARY KEY(id,name))");
+    const up = U.onConflict(.sqlite, &.{ .id, .name }, &.{.age});
+    const skip = U.onConflict(.sqlite, &.{ .id, .name }, &.{});
+    try t.expectEqual(1, try db.run(up, .{ 1, "a", 20 }));
+    try t.expectEqual(1, try db.run(up, .{ 1, "b", 30 }));
+    try t.expectEqual(0, try db.run(skip, .{ 1, "a", 99 }));
+    try t.expectError(error.WriteFailed, db.run(skip, .{ 2, "c", 20 }));
+    try t.expectEqual(1, try db.run(up, .{ 1, "a", null }));
+    var rows = try db.query(U.find(.sqlite, &.{.age}, .{ .order_by = .name }), .{});
+    defer rows.close();
+    try t.expect((try rows.next()).?.age == null);
+    try t.expectEqual(@as(?i64, 30), (try rows.next()).?.age);
+    try t.expect(try rows.next() == null);
+}

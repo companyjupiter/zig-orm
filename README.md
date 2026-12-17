@@ -69,6 +69,10 @@ sh examples/check-mysql.sh mysql
 sh examples/check-mysql.sh mariadb
 ```
 
+### SQLite and PostgreSQL upserts
+
+`Users.onConflict(.sqlite, &.{.id}, &.{.age})` takes the same arguments as insert. If the ID already exists, only the age changes. Use an empty update list to skip a conflicting insert. The target must match a database primary key or unique constraint. Composite targets are supported. See the [SQLite](examples/users.zig) and [PostgreSQL](examples/postgres.zig) examples.
+
 ## 한국어
 
 Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 바인딩합니다. 조회할 필드를 선택하면 해당 필드만 담은 결과 타입이 생성됩니다. 초기 개발 단계이며 Zig 0.17.1과 SQLite 3 개발 헤더 및 라이브러리가 필요합니다.
@@ -107,3 +111,7 @@ PostgreSQL에서도 `try db.transaction(context, callback)`을 사용할 수 있
 ### MySQL과 MariaDB 중복 키 처리
 
 `Users.onDuplicateUpdate(.mariadb, .name)`은 선언 순서대로 삽입 값을 받고 마지막에 충돌 시 사용할 이름을 받습니다. 기본 키나 고유 키 중 하나라도 충돌하면 지정한 필드를 갱신합니다. 위의 세 명령으로 [예제](examples/prepared.zig)를 빌드하고 격리된 Docker 컨테이너에서 각 서버의 준비된 문장을 검증할 수 있습니다.
+
+### SQLite와 PostgreSQL의 충돌 처리
+
+`Users.onConflict(.postgres, &.{.id}, &.{.name, .active})`는 insert와 같은 인자를 받습니다. ID가 이미 있으면 이름과 활성 상태만 갱신합니다. 갱신 목록이 비면 해당 충돌을 건너뜁니다. 충돌 대상은 DB의 기본 키 또는 고유 제약 조건과 일치해야 하며 복합 키도 지원합니다.

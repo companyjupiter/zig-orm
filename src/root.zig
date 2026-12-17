@@ -35,6 +35,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             return " WHERE " ++ d.quote(@tagName(key)) ++ " = " ++ d.param(n);
         }
         pub fn insert(comptime d: Dialect) type {
+            @setEvalBranchQuota(4000 + 1500 * std.meta.fieldNames(T).len);
             var names: []const u8 = "";
             var values: []const u8 = "";
             const fields = std.meta.fieldNames(T);
@@ -46,6 +47,25 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 types[i] = @FieldType(T, f);
             }
             return Plan("INSERT INTO " ++ d.quote(table) ++ " (" ++ names ++ ") VALUES (" ++ values ++ ")", @Tuple(&types), void, d);
+        }
+        /// Empty updates mean DO NOTHING for the specified unique constraint.
+        pub fn onConflict(comptime d: Dialect, comptime keys: []const Field, comptime updates: []const Field) type {
+            if (d != .sqlite and d != .postgres) @compileError("onConflict requires SQLite or PostgreSQL");
+            if (keys.len == 0) @compileError("missing conflict target");
+            const base = insert(d);
+            var sql: []const u8 = base.sql ++ " ON CONFLICT (";
+            for (keys, 0..) |key, i| {
+                for (keys[0..i]) |prev| if (prev == key) @compileError("duplicate conflict target");
+                sql = sql ++ (if (i == 0) "" else ", ") ++ d.quote(@tagName(key));
+            }
+            sql = sql ++ (if (updates.len == 0) ") DO NOTHING" else ") DO UPDATE SET ");
+            for (updates, 0..) |col, i| {
+                for (keys) |key| if (key == col) @compileError("cannot update a conflict key");
+                for (updates[0..i]) |prev| if (prev == col) @compileError("duplicate conflict update");
+                const name = d.quote(@tagName(col));
+                sql = sql ++ (if (i == 0) "" else ", ") ++ name ++ " = excluded." ++ name;
+            }
+            return Plan(sql ++ "", base.Args, void, d);
         }
         /// Any unique-key collision updates the chosen field with the final argument.
         pub fn onDuplicateUpdate(comptime d: Dialect, comptime col: Field) type {
