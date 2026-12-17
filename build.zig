@@ -8,6 +8,7 @@ pub fn build(b: *std.Build) void {
     orm.link_libc = sqlite;
     if (b.option(bool, "postgres", "Enable system libpq") orelse false) {
         if (b.option([]const u8, "pq-lib", "Absolute libpq directory")) |dir| orm.addLibraryPath(.{ .cwd_relative = dir });
+        orm.link_libc = true;
         orm.linkSystemLibrary("pq", .{});
         const pg = b.addExecutable(.{ .name = "pg-example", .root_module = b.createModule(.{ .root_source_file = b.path("examples/postgres.zig"), .target = target, .optimize = optimize }) });
         pg.root_module.addImport("orm", orm);
@@ -25,6 +26,7 @@ pub fn build(b: *std.Build) void {
         orm.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "include", "mariadb" }) });
         orm.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ prefix, "lib" }) });
         orm.addCSourceFile(.{ .file = b.path("src/mysql_bind.c") });
+        orm.link_libc = true;
         orm.linkSystemLibrary("mariadb", .{ .use_pkg_config = .no });
         const client = b.addExecutable(.{ .name = "mysql-client", .root_module = b.createModule(.{ .root_source_file = b.path("examples/mysql_client.zig"), .target = target, .optimize = optimize }) });
         client.root_module.addImport("orm", orm);
@@ -33,6 +35,7 @@ pub fn build(b: *std.Build) void {
     if (b.option([]const u8, "duckdb-lib", "DuckDB shared library directory")) |dir| {
         orm.addLibraryPath(.{ .cwd_relative = dir });
         orm.addRPath(.{ .cwd_relative = dir });
+        orm.link_libc = true;
         orm.linkSystemLibrary("duckdb", .{ .use_pkg_config = .no });
         const duck = b.addExecutable(.{ .name = "duckdb-example", .root_module = b.createModule(.{ .root_source_file = b.path("examples/duckdb.zig"), .target = target, .optimize = optimize }) });
         duck.root_module.addImport("orm", orm);
