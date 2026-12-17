@@ -12,6 +12,7 @@ pub fn main() !void {
     _ = try db.run(Create, .{});
     const name = "별'); DROP TABLE orm_users;--";
     try std.testing.expectEqual(1, try db.run(Users.insert(.postgres), .{ -1, name, true, null }));
+    try @import("totals.zig").verify(db, .postgres, Users);
     const Find = Users.select(.postgres, &.{ .id, .name, .active, .score }, .id);
     {
         var rows = try db.query(Find, .{-1});
