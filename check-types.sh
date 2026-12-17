@@ -52,3 +52,6 @@ check '_ = U.checkedSelect(.mysql,"SELECT id FROM users LIMIT 1 OFFSET 1");' 'OF
 check '_ = U.checkedSelect(.postgres,"SELECT id FROM users LIMIT 4294967296");' 'page value exceeds u32'
 check '_ = U.checkedSelect(.sqlite,"SELECT id FROM users LIMIT 1x");' 'expected unsigned decimal page value'
 check '_ = U.checkedSelect(.mysql,"SELECT id FROM users ORDER BY id DESCENDING");' 'unexpected trailing SELECT input'
+check '_ = U.find(.sqlite,&.{.id},.{.limit=1,.bind_limit=true});' 'limit cannot be both bound and constant'
+check '_ = U.checkedSelect(.postgres,"SELECT id FROM users LIMIT ? OFFSET ?");' 'OFFSET requires ORDER BY'
+check 'const args: U.checkedSelect(.mysql,"SELECT id FROM users LIMIT ?").Args = .{-1}; _ = args;' "type 'u32' cannot represent"

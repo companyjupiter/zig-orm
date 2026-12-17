@@ -59,7 +59,7 @@ PostgreSQL supports `try db.transaction(context, callback)`. Nested calls fail w
 
 Pass the same options to `Users.find` and `Users.count`. The [shared example](examples/totals.zig) reads one row with `total: i64`, including zero for no matches. Filters and binding order stay the same. Sorting and limits apply only to the page. These are separate queries and concurrent writes can change the total.
 
-For the second page of 20 rows, use `.{ .order_by = .name, .tie_breaker = .id, .limit = 20, .offset = 20 }`. Choose a unique tie-breaker for equal names. Both fields use the same direction. A nonzero offset requires an order and a limit. These are compile-time options. Count ignores the offset.
+For the second page of 20 rows, use `.{ .order_by = .name, .tie_breaker = .id, .limit = 20, .offset = 20 }`. Choose a unique tie-breaker for equal names. Both fields use the same direction. A nonzero offset requires an order and a limit. For runtime values use bind_limit and bind_offset. Count ignores the offset.
 
 ### MySQL and MariaDB prepared SQL
 
@@ -128,7 +128,7 @@ var matches = try db.query(Find, .{ 1, 10 });
 defer matches.close();
 ```
 
-The [shared example](examples/joins.zig) uses a literal SELECT on one model. List fields explicitly. Optional WHERE comparisons support `=`, `<>`, `<`, `<=`, `>` and `>=` plus `IS NULL` and `IS NOT NULL`. Combine AND and OR with parentheses. AND binds more tightly than OR by default. For example, `(bio IS NULL OR id = ?) AND id <> ?` applies the exclusion to both alternatives. NULL checks consume no arguments. Bind each value with `?` even on PostgreSQL. The compiler checks model names, infers the result and argument types, and generates quoted SQL with driver-specific placeholders. Keywords ignore case. Identifiers match the model exactly. Add `ORDER BY id DESC LIMIT 20 OFFSET 20` for an ordered page. One sort field is supported. LIMIT and OFFSET use unsigned decimal constants. OFFSET requires ORDER BY and LIMIT. Wildcards, inline filter values, comments, semicolons and joins are outside this subset. Use checkColumns separately to check the live schema.
+The [shared example](examples/joins.zig) uses a literal SELECT on one model. List fields explicitly. Optional WHERE comparisons support `=`, `<>`, `<`, `<=`, `>` and `>=` plus `IS NULL` and `IS NOT NULL`. Combine AND and OR with parentheses. AND binds more tightly than OR by default. For example, `(bio IS NULL OR id = ?) AND id <> ?` applies the exclusion to both alternatives. NULL checks consume no arguments. Bind each value with `?` even on PostgreSQL. The compiler checks model names, infers the result and argument types, and generates quoted SQL with driver-specific placeholders. Keywords ignore case. Identifiers match the model exactly. Add `ORDER BY id DESC LIMIT 20 OFFSET 20` for an ordered page. One sort field is supported. LIMIT and OFFSET accept unsigned decimal constants or bound u32 values. For `WHERE id >= ? ORDER BY id LIMIT ? OFFSET ?`, pass `.{ min_id, page_size, offset }`. With find, set `.bind_limit = true` or `.bind_offset = true` to bind the corresponding value. OFFSET requires ORDER BY and LIMIT. Wildcards, inline filter values, comments, semicolons and joins are outside this subset. Use checkColumns separately to check the live schema.
 
 ## 한국어
 
@@ -175,7 +175,7 @@ PostgreSQL에서도 `try db.transaction(context, callback)`을 사용할 수 있
 
 ### 페이지 이동과 정렬
 
-20개씩 조회할 때 두 번째 페이지에는 `.{ .order_by = .name, .tie_breaker = .id, .limit = 20, .offset = 20 }`을 사용합니다. 이름이 같은 행의 순서가 일정하도록 고유한 ID를 보조 정렬 키로 지정하세요. 두 필드의 정렬 방향은 같습니다. 0이 아닌 offset에는 order_by와 limit이 필요합니다. 옵션은 컴파일 시 결정하며 count는 offset을 무시합니다.
+20개씩 조회할 때 두 번째 페이지에는 `.{ .order_by = .name, .tie_breaker = .id, .limit = 20, .offset = 20 }`을 사용합니다. 이름이 같은 행의 순서가 일정하도록 고유한 ID를 보조 정렬 키로 지정하세요. 두 필드의 정렬 방향은 같습니다. 0이 아닌 offset에는 order_by와 limit이 필요합니다. 실행 시 값을 전달하려면 bind_limit과 bind_offset을 사용하세요. count는 페이지 제한을 무시합니다.
 
 ### MySQL과 MariaDB 직접 연결
 
@@ -205,4 +205,4 @@ MySQL과 MariaDB는 같은 연결에서 SHOW COLUMNS로 임시 테이블까지 �
 
 ### SELECT 컴파일 시점 검사
 
-[공통 예제](examples/joins.zig)의 `Books.checkedSelect`는 하나의 모델에서 명시한 필드만 조회합니다. WHERE에서 `=`, `<>`, `<`, `<=`, `>`, `>=` 비교와 `IS NULL`, `IS NOT NULL`을 지원합니다. AND와 OR를 함께 쓰면 AND가 우선합니다. `(bio IS NULL OR id = ?) AND id <> ?`처럼 괄호로 묶으면 두 조건 모두에 ID 제외 조건이 적용됩니다. NULL 검사에는 인자를 전달하지 않습니다. PostgreSQL에서도 값은 `?`로 표시합니다. 컴파일러가 모델과 대조해 결과와 인자 타입을 추론하고 DB에 맞는 SQL을 생성합니다. 키워드는 대소문자를 구분하지 않지만 테이블과 필드 이름은 모델과 일치해야 합니다. `ORDER BY id DESC LIMIT 20 OFFSET 20`처럼 한 필드로 정렬하고 페이지를 지정할 수 있습니다. LIMIT과 OFFSET에는 음수가 아닌 10진 정수 상수를 사용하세요. OFFSET에는 ORDER BY와 LIMIT이 필요합니다. 별표, WHERE의 리터럴 값, 주석, 세미콜론, JOIN은 지원하지 않습니다. 실제 DB 스키마 검사는 `checkColumns`로 별도 실행합니다.
+[공통 예제](examples/joins.zig)의 `Books.checkedSelect`는 하나의 모델에서 명시한 필드만 조회합니다. WHERE에서 `=`, `<>`, `<`, `<=`, `>`, `>=` 비교와 `IS NULL`, `IS NOT NULL`을 지원합니다. AND와 OR를 함께 쓰면 AND가 우선합니다. `(bio IS NULL OR id = ?) AND id <> ?`처럼 괄호로 묶으면 두 조건 모두에 ID 제외 조건이 적용됩니다. NULL 검사에는 인자를 전달하지 않습니다. PostgreSQL에서도 값은 `?`로 표시합니다. 컴파일러가 모델과 대조해 결과와 인자 타입을 추론하고 DB에 맞는 SQL을 생성합니다. 키워드는 대소문자를 구분하지 않지만 테이블과 필드 이름은 모델과 일치해야 합니다. `ORDER BY id DESC LIMIT 20 OFFSET 20`처럼 한 필드로 정렬하고 페이지를 지정할 수 있습니다. LIMIT과 OFFSET에는 음수가 아닌 10진 정수 상수 또는 u32 인자 `?`를 사용할 수 있습니다. `WHERE id >= ? ORDER BY id LIMIT ? OFFSET ?`에는 `.{ min_id, page_size, offset }`을 전달하세요. find에서는 `.bind_limit`과 `.bind_offset`으로 지정합니다. OFFSET에는 ORDER BY와 LIMIT이 필요합니다. 별표, WHERE의 리터럴 값, 주석, 세미콜론, JOIN은 지원하지 않습니다. 실제 DB 스키마 검사는 `checkColumns`로 별도 실행합니다.

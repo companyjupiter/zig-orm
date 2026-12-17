@@ -17,7 +17,7 @@ extern fn mysql_stmt_prepare(*Statement, [*]const u8, c_ulong) c_int;
 extern fn mysql_stmt_close(*Statement) u8;
 extern fn mysql_stmt_field_count(*Statement) c_uint;
 extern fn mysql_stmt_affected_rows(*Statement) u64;
-const Param = extern struct { ptr: ?*const anyopaque, len: c_ulong, kind: enum(c_int) { nil, integer, real, boolean, text } };
+const Param = extern struct { ptr: ?*const anyopaque, len: c_ulong, kind: enum(c_int) { nil, integer, real, boolean, text, unsigned32 } };
 extern fn orm_execute(*Statement, [*]const Param, usize) c_int;
 
 pub const Config = struct { host: [:0]const u8, user: [:0]const u8, password: [:0]const u8, database: [:0]const u8, port: u16 = 3306 };
@@ -50,6 +50,7 @@ fn param(ptr: anytype) Param {
     if (T == []const u8) return .{ .ptr = if (ptr.len == 0) @ptrCast("".ptr) else ptr.ptr, .len = @intCast(ptr.len), .kind = .text };
     return .{ .ptr = ptr, .len = @sizeOf(T), .kind = switch (T) {
         i64 => .integer,
+        u32 => .unsigned32,
         f64 => .real,
         bool => .boolean,
         else => @compileError("unsupported MySQL parameter"),
