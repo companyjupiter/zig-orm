@@ -204,3 +204,17 @@ test "checked null predicates preserve placeholder order" {
     const NoArgs = U.checkedSelect(.sqlite, "SELECT id FROM users WHERE age is null");
     try t.expect(NoArgs.Args == @Tuple(&.{}));
 }
+
+test "nested checked filters preserve precedence and placeholder order" {
+    const Grouped = U.checkedSelect(.postgres, "SELECT id FROM users WHERE ((age IS NULL OR name=?) AND id<>?) OR age>?");
+    try t.expectEqualStrings("SELECT \"id\" FROM \"users\" WHERE ((\"age\" IS NULL OR \"name\" = $1) AND \"id\" <> $2) OR \"age\" > $3", Grouped.sql);
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    try db.exec("CREATE TABLE users(id INTEGER,name TEXT,age INTEGER); INSERT INTO users VALUES(1,'a',NULL),(2,'b',21)");
+    const Flat = U.checkedSelect(.sqlite, "SELECT id FROM users WHERE age IS NULL OR name=? AND id<>?");
+    var rows = try db.query(Flat, .{ "b", 1 });
+    defer rows.close();
+    try t.expect(try rows.next() != null);
+    try t.expect(try rows.next() != null);
+    try t.expect(try rows.next() == null);
+}

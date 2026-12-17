@@ -184,13 +184,17 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             _ = Key(key);
             return find(d, cols, .{ .filters = &.{.{ .field = key }} });
         }
+        pub const Combine = enum { all, any };
         pub const Filter = struct {
+            connector: ?Combine = null,
+            open_groups: usize = 0,
+            close_groups: usize = 0,
             field: Field,
             op: enum { eq, ne, lt, lte, gt, gte, is_null, is_not_null } = .eq,
         };
         pub const Options = struct {
             filters: []const Filter = &.{},
-            combine: enum { all, any } = .all,
+            combine: Combine = .all,
             order_by: ?Field = null,
             direction: enum { asc, desc } = .asc,
             tie_breaker: ?Field = null,
@@ -219,11 +223,16 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         fn readPlan(comptime d: Dialect, comptime names: []const u8, comptime R: type, comptime options: Options) type {
             var sql: []const u8 = "SELECT " ++ names ++ " FROM " ++ d.quote(table);
             var args: [options.filters.len]type = undefined;
+            var depth: usize = 0;
             var bound: usize = 0;
             for (options.filters, 0..) |filter, i| {
                 const field = @tagName(filter.field);
                 const F = @FieldType(T, field);
-                const separator = if (i == 0) " WHERE " else if (options.combine == .all) " AND " else " OR ";
+                if (i == 0 and filter.connector != null) @compileError("first filter cannot have a connector");
+                depth += filter.open_groups;
+                if (filter.close_groups > depth) @compileError("unexpected closing parenthesis");
+                depth -= filter.close_groups;
+                const separator = if (i == 0) " WHERE " else if ((filter.connector orelse options.combine) == .all) " AND " else " OR ";
                 const operator = switch (filter.op) {
                     .eq => " = ",
                     .ne => " <> ",
@@ -234,12 +243,17 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                     .is_null => " IS NULL",
                     .is_not_null => " IS NOT NULL",
                 };
-                sql = sql ++ separator ++ d.quote(field) ++ operator;
-                if (filter.op == .is_null or filter.op == .is_not_null) continue;
-                args[bound] = if (@typeInfo(F) == .optional) @typeInfo(F).optional.child else F;
-                bound += 1;
-                sql = sql ++ d.param(bound);
+                sql = sql ++ separator;
+                for (0..filter.open_groups) |_| sql = sql ++ "(";
+                sql = sql ++ d.quote(field) ++ operator;
+                if (filter.op != .is_null and filter.op != .is_not_null) {
+                    args[bound] = if (@typeInfo(F) == .optional) @typeInfo(F).optional.child else F;
+                    bound += 1;
+                    sql = sql ++ d.param(bound);
+                }
+                for (0..filter.close_groups) |_| sql = sql ++ ")";
             }
+            if (depth != 0) @compileError("unclosed filter group");
             if (options.offset != 0 and (options.limit == null or options.order_by == null)) @compileError("offset requires limit and order_by");
             const direction = if (options.direction == .asc) " ASC" else " DESC";
             if (options.order_by) |col| sql = sql ++ " ORDER BY " ++ d.quote(@tagName(col)) ++ direction;
