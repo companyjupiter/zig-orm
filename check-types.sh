@@ -37,3 +37,8 @@ check '_ = orm.Model("users",struct{id:i64}).addColumnFrom(.sqlite,U);' 'migrati
 check '_ = orm.Model("users",struct{id:i64,name:?[]const u8}).addColumnFrom(.postgres,U);' 'migration changes a field type'
 check '_ = orm.Model("users",struct{id:i64,name:[]const u8,x:i64}).addColumnFrom(.mysql,U);' 'added field must be optional'
 check '_ = orm.Model("users",struct{id:i64,name:[]const u8,x:?i64,y:?i64}).addColumnFrom(.sqlite,U);' 'add one column at a time'
+check '_ = U.checkedSelect(.sqlite,"SELECT typo FROM users");' 'unknown SQL field: typo'
+check '_ = U.checkedSelect(.sqlite,"SELECT id FROM other");' 'SQL table does not match model'
+check '_ = U.checkedSelect(.sqlite,"SELECT id FROM users WHERE id=1");' 'expected SQL parameter ?'
+check '_ = U.checkedSelect(.sqlite,"SELECT id FROM users WHERE id=?; DELETE FROM users");' 'expected SQL identifier'
+check '_ = U.checkedSelect(.mysql,"SELECT id,id FROM users");' 'duplicate SQL field'

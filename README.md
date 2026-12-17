@@ -119,6 +119,17 @@ Compare two declarations of the same table with `const Add = Authors.addColumnFr
 
 Use `try db.checkColumns(Original)` before applying the change and `try db.checkColumns(Authors)` afterward. MySQL and MariaDB use SHOW COLUMNS on the same connection, including temporary tables. TINYINT(1) matches BOOLEAN and BIGINT(20) matches BIGINT. PostgreSQL resolves the quoted table name through the current search path, including temporary tables. The [example](examples/joins.zig) checks live column names, declared SQL types and NOT NULL flags against the model. Column order is ignored. This strict check expects the declarations produced by createTable, so SQLite INTEGER and BIGINT are distinct. It excludes SQLite hidden columns and generated columns and does not validate keys, indexes, defaults or constraints beyond nullability. It does not lock the schema across calls.
 
+### Compile-time SELECT checks
+
+```zig
+const Find = Books.checkedSelect(.postgres,
+    "SELECT title, id FROM books WHERE author_id = ? AND id >= ?");
+var matches = try db.query(Find, .{ 1, 10 });
+defer matches.close();
+```
+
+The [shared example](examples/joins.zig) uses a literal SELECT on one model. List fields explicitly. Optional WHERE comparisons support `=`, `<>`, `<`, `<=`, `>` and `>=` joined by AND. Bind each value with `?` even on PostgreSQL. The compiler checks model names, infers the result and argument types, and generates quoted SQL with driver-specific placeholders. Keywords ignore case. Identifiers match the model exactly. Wildcards, literals, comments, semicolons and joins are outside this subset. Use checkColumns separately to check the live schema.
+
 ## 한국어
 
 Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 바인딩합니다. 조회할 필드를 선택하면 해당 필드만 담은 결과 타입이 생성됩니다. 초기 개발 단계이며 Zig 0.17.1과 SQLite 3 개발 헤더 및 라이브러리가 필요합니다.
@@ -191,3 +202,7 @@ MySQL과 MariaDB에서도 InnoDB 같은 트랜잭션 지원 테이블에 `try db
 MySQL과 MariaDB는 같은 연결에서 SHOW COLUMNS로 임시 테이블까지 검사합니다. TINYINT(1)은 BOOLEAN으로, BIGINT(20)은 BIGINT로 인식합니다. PostgreSQL은 현재 연결의 검색 경로에서 임시 테이블을 포함해 모델 이름에 해당하는 테이블을 찾습니다.
 
 [예제](examples/joins.zig)처럼 변경 전에 `try db.checkColumns(Original)`, 변경 후에 `try db.checkColumns(Authors)`를 호출합니다. 컬럼 순서와 무관하게 이름, 선언 타입, NOT NULL 여부를 비교합니다. createTable이 만든 선언을 기준으로 하므로 INTEGER와 BIGINT를 구별합니다. SQLite의 숨김 컬럼, 각 DB의 생성 컬럼과 키, 인덱스, 기본값은 검사하지 않습니다. 두 호출 사이의 스키마 변경을 막지는 않습니다.
+
+### SELECT 컴파일 시점 검사
+
+[공통 예제](examples/joins.zig)의 `Books.checkedSelect`는 하나의 모델에서 명시한 필드만 조회합니다. WHERE에서 `=`, `<>`, `<`, `<=`, `>`, `>=` 비교를 AND로 연결할 수 있습니다. PostgreSQL에서도 값은 `?`로 표시합니다. 컴파일러가 모델과 대조해 결과와 인자 타입을 추론하고 DB에 맞는 SQL을 생성합니다. 키워드는 대소문자를 구분하지 않지만 테이블과 필드 이름은 모델과 일치해야 합니다. 별표, 리터럴 값, 주석, 세미콜론, JOIN은 지원하지 않습니다. 실제 DB 스키마 검사는 `checkColumns`로 별도 실행합니다.

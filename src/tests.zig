@@ -187,3 +187,12 @@ test "SQLite inspects stored columns independent of order and detects drift" {
     try t.expectError(error.DeclaredTypeMismatch, db.checkColumns(orm.Model("users", struct { id: i64, name: []const u8, age: ?f64 })));
     try t.expectError(error.NullabilityMismatch, db.checkColumns(orm.Model("users", struct { id: i64, name: []const u8, age: i64 })));
 }
+
+test "checked SELECT infers fields, parameter ordering and dialect markers" {
+    const Find = U.checkedSelect(.postgres, "select name,age\nFROM users WHERE name<>? and age <= ? ");
+    try t.expectEqualStrings("SELECT \"name\", \"age\" FROM \"users\" WHERE \"name\" <> $1 AND \"age\" <= $2", Find.sql);
+    try t.expect(Find.Args == @Tuple(&.{ []const u8, i64 }));
+    try t.expect(!@hasField(Find.Row, "id") and @FieldType(Find.Row, "age") == ?i64);
+    const All = U.checkedSelect(.mysql, "SELECT id FROM users");
+    try t.expectEqualStrings("SELECT `id` FROM `users`", All.sql);
+}
