@@ -29,6 +29,43 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         pub const Row = T;
         pub const table_name = table;
 
+        pub const TableOptions = struct {
+            temporary: bool = false,
+            primary_key: []const Field = &.{},
+        };
+
+        pub fn createTable(comptime d: Dialect, comptime options: TableOptions) type {
+            const fields = std.meta.fieldNames(T);
+            if (fields.len == 0) @compileError("empty table");
+            var sql: []const u8 = (if (options.temporary) "CREATE TEMPORARY TABLE " else "CREATE TABLE ") ++ d.quote(table) ++ " (";
+            for (fields, 0..) |name, i| {
+                const F = @FieldType(T, name);
+                const optional = @typeInfo(F) == .optional;
+                const Base = if (optional) @typeInfo(F).optional.child else F;
+                const column = switch (Base) {
+                    i64 => "BIGINT",
+                    f64 => if (d == .postgres) "DOUBLE PRECISION" else "DOUBLE",
+                    bool => "BOOLEAN",
+                    []const u8 => "TEXT",
+                    else => @compileError("unsupported table column type: " ++ name),
+                };
+                sql = sql ++ (if (i == 0) "" else ", ") ++ d.quote(name) ++ " " ++ column ++ (if (optional) " NULL" else " NOT NULL");
+            }
+            if (options.primary_key.len != 0) {
+                sql = sql ++ ", PRIMARY KEY (";
+                for (options.primary_key, 0..) |key, i| {
+                    const name = @tagName(key);
+                    const F = @FieldType(T, name);
+                    if (@typeInfo(F) == .optional) @compileError("nullable primary key");
+                    if ((d == .mysql or d == .mariadb) and F == []const u8) @compileError("TEXT primary key requires an explicit MySQL index length");
+                    for (options.primary_key[0..i]) |prev| if (prev == key) @compileError("duplicate primary key field");
+                    sql = sql ++ (if (i == 0) "" else ", ") ++ d.quote(name);
+                }
+                sql = sql ++ ")";
+            }
+            return Plan(sql ++ ")", @Tuple(&.{}), void, d);
+        }
+
         pub fn join(comptime d: Dialect, comptime Right: type, comptime kind: enum { inner, left }, comptime lhs: Field, comptime rhs: Right.Field, comptime left_cols: []const Field, comptime right_cols: []const Right.Field) type {
             const L = @FieldType(T, @tagName(lhs));
             const R = @FieldType(Right.Row, @tagName(rhs));

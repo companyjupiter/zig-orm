@@ -144,3 +144,21 @@ test "inner self join uses distinct aliases and preserves right nullability" {
     try t.expect(row.left_id == 2 and row.right_id == 1 and row.right_manager == null);
     try t.expect(try rows.next() == null);
 }
+
+test "generated table enforces composite uniqueness and required fields" {
+    const M = orm.Model("order", struct { id: i64, part: i64, active: bool, price: ?f64, note: ?[]const u8 });
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    const Create = M.createTable(.sqlite, .{ .primary_key = &.{ .id, .part } });
+    _ = try db.run(Create, .{});
+    try t.expectError(error.PrepareFailed, db.run(Create, .{}));
+    _ = try db.run(M.insert(.sqlite), .{ 1, 1, false, null, null });
+    _ = try db.run(M.insert(.sqlite), .{ 1, 2, true, 3.5, "ok" });
+    try t.expectError(error.WriteFailed, db.run(M.insert(.sqlite), .{ 1, 1, true, 0, null }));
+    try t.expectError(error.ExecFailed, db.exec("INSERT INTO \"order\" (id,part) VALUES (2,3)"));
+    var rows = try db.query(M.find(.sqlite, &.{ .price, .active }, .{ .order_by = .part }), .{});
+    defer rows.close();
+    try t.expect((try rows.next()).?.price == null);
+    const row = (try rows.next()).?;
+    try t.expect(row.active and row.price == 3.5);
+}

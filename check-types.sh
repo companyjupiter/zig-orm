@@ -30,3 +30,6 @@ check '_ = U.find(.postgres, &.{.id}, .{.order_by=.id,.tie_breaker=.id});' 'tie_
 check 'const db: orm.MySql = undefined; _ = try db.run(U.delete(.postgres, .id), .{1});' 'expected MySQL or MariaDB plan'
 check '_ = U.join(.sqlite,U,.inner,.id,.name,&.{.id},&.{.id});' 'incompatible join key types'
 check '_ = U.join(.postgres,U,.left,.id,.id,&.{.id,.id},&.{});' 'duplicate join projection'
+check '_ = U.createTable(.sqlite,.{.primary_key=&.{.id,.id}});' 'duplicate primary key field'
+check '_ = U.createTable(.mysql,.{.primary_key=&.{.name}});' 'TEXT primary key requires'
+check '_ = orm.Model("x",struct{id:?i64}).createTable(.postgres,.{.primary_key=&.{.id}});' 'nullable primary key'
