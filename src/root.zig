@@ -113,3 +113,4 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
 test {
     _ = @import("tests.zig");
 }
+pub const Postgres = @import("postgres.zig");

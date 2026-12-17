@@ -5,6 +5,13 @@ pub fn build(b: *std.Build) void {
     const orm = b.addModule("orm", .{ .root_source_file = b.path("src/root.zig"), .target = target, .optimize = optimize });
     orm.linkSystemLibrary("sqlite3", .{});
     orm.link_libc = true;
+    if (b.option(bool, "postgres", "Enable system libpq") orelse false) {
+        if (b.option([]const u8, "pq-lib", "Absolute libpq directory")) |dir| orm.addLibraryPath(.{ .cwd_relative = dir });
+        orm.linkSystemLibrary("pq", .{});
+        const pg = b.addExecutable(.{ .name = "pg-example", .root_module = b.createModule(.{ .root_source_file = b.path("examples/postgres.zig"), .target = target, .optimize = optimize }) });
+        pg.root_module.addImport("orm", orm);
+        b.installArtifact(pg);
+    }
     const tests = b.addTest(.{ .root_module = orm });
     b.step("test", "Run tests").dependOn(&b.addRunArtifact(tests).step);
     const examples = b.step("example", "Run all examples");

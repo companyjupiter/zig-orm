@@ -1,0 +1,120 @@
+// Optional synchronous libpq adapter. Results own the returned text slices.
+const std = @import("std");
+const Db = @This();
+const Conn = opaque {};
+const Result = opaque {};
+handle: *Conn,
+extern fn PQconnectdb([*:0]const u8) ?*Conn;
+extern fn PQfinish(*Conn) void;
+extern fn PQstatus(*Conn) c_int;
+extern fn PQexecParams(*Conn, [*:0]const u8, c_int, [*]const c_uint, [*]const ?[*]const u8, [*]const c_int, [*]const c_int, c_int) ?*Result;
+extern fn PQclear(*Result) void;
+extern fn PQresultStatus(*Result) c_int;
+extern fn PQcmdTuples(*Result) [*:0]const u8;
+extern fn PQntuples(*Result) c_int;
+extern fn PQnfields(*Result) c_int;
+extern fn PQftype(*Result, c_int) c_uint;
+extern fn PQgetisnull(*Result, c_int, c_int) c_int;
+extern fn PQgetlength(*Result, c_int, c_int) c_int;
+extern fn PQgetvalue(*Result, c_int, c_int) [*]const u8;
+
+pub fn open(config: [:0]const u8) !Db {
+    if (std.mem.findScalar(u8, config, 0) != null) return error.InvalidConfig;
+    const conn = PQconnectdb(config.ptr) orelse return error.OutOfMemory;
+    errdefer PQfinish(conn);
+    if (PQstatus(conn) != 0) return error.ConnectionFailed;
+    return .{ .handle = conn };
+}
+pub fn close(self: Db) void {
+    PQfinish(self.handle);
+}
+fn Base(comptime T: type) type {
+    return if (@typeInfo(T) == .optional) @typeInfo(T).optional.child else T;
+}
+fn oid(comptime T: type) c_uint {
+    return switch (T) {
+        bool => 16,
+        i64 => 20,
+        f64 => 701,
+        []const u8 => 25,
+        else => @compileError("unsupported PostgreSQL type " ++ @typeName(T)),
+    };
+}
+fn execute(self: Db, comptime P: type, args: P.Args, expected: c_int) !*Result {
+    if (P.dialect != .postgres) @compileError("expected PostgreSQL plan");
+    const fields = comptime std.meta.fieldNames(P.Args);
+    const n = fields.len;
+    var storage: [n][8]u8 = undefined;
+    var values: [n]?[*]const u8 = @splat(null);
+    var lengths: [n]c_int = @splat(0);
+    var types: [n]c_uint = undefined;
+    const formats: [n]c_int = @splat(1);
+    inline for (fields, 0..) |name, i| {
+        const T = Base(@FieldType(P.Args, name));
+        types[i] = oid(T);
+        const v: ?T = @field(args, name);
+        if (v) |value| {
+            if (T == []const u8) {
+                if (std.mem.findScalar(u8, value, 0) != null) return error.InvalidText;
+                lengths[i] = std.math.cast(c_int, value.len) orelse return error.TextTooLong;
+                values[i] = if (value.len == 0) "" else value.ptr;
+            } else {
+                if (T == bool) storage[i][0] = @intFromBool(value) else std.mem.writeInt(u64, &storage[i], @bitCast(value), .big);
+                lengths[i] = if (T == bool) 1 else 8;
+                values[i] = &storage[i];
+            }
+        }
+    }
+    const result = PQexecParams(self.handle, P.sql.ptr, n, &types, &values, &lengths, &formats, 1) orelse return error.ExecutionFailed;
+    errdefer PQclear(result);
+    if (PQresultStatus(result) != expected) return error.ExecutionFailed;
+    return result;
+}
+pub fn run(self: Db, comptime P: type, args: P.Args) !usize {
+    const result = try self.execute(P, args, 1);
+    defer PQclear(result);
+    const count = std.mem.span(PQcmdTuples(result));
+    return if (count.len == 0) 0 else try std.fmt.parseInt(usize, count, 10);
+}
+pub fn query(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
+    const result = try self.execute(P, args, 2);
+    errdefer PQclear(result);
+    const fields = comptime std.meta.fieldNames(P.Row);
+    if (PQnfields(result) != fields.len) return error.ColumnCount;
+    inline for (fields, 0..) |field, i| {
+        const T = Base(@FieldType(P.Row, field));
+        const actual = PQftype(result, i);
+        if (actual != oid(T) and !(T == []const u8 and actual == 1043)) return error.ColumnType;
+    }
+    return .{ .result = result };
+}
+pub fn Cursor(comptime Row: type) type {
+    return struct {
+        result: *Result,
+        index: c_int = 0,
+        pub fn close(self: @This()) void {
+            PQclear(self.result);
+        }
+        pub fn next(self: *@This()) !?Row {
+            if (self.index >= PQntuples(self.result)) return null;
+            var row: Row = undefined;
+            inline for (comptime std.meta.fieldNames(Row), 0..) |name, i| {
+                const T = @FieldType(Row, name);
+                if (PQgetisnull(self.result, self.index, i) != 0) {
+                    if (@typeInfo(T) != .optional) return error.UnexpectedNull;
+                    @field(row, name) = null;
+                } else {
+                    const bytes = PQgetvalue(self.result, self.index, i)[0..@intCast(PQgetlength(self.result, self.index, i))];
+                    @field(row, name) = switch (Base(T)) {
+                        []const u8 => bytes,
+                        bool => if (bytes.len == 1) bytes[0] != 0 else return error.ColumnType,
+                        i64, f64 => if (bytes.len == 8) @as(Base(T), @bitCast(std.mem.readInt(u64, bytes[0..8], .big))) else return error.ColumnType,
+                        else => unreachable,
+                    };
+                }
+            }
+            self.index += 1;
+            return row;
+        }
+    };
+}
