@@ -162,3 +162,21 @@ pub fn transaction(self: Db, context: anytype, comptime callback: anytype) !void
         return err;
     };
 }
+
+/// Resolve the quoted table via the connection's search path, including pg_temp.
+pub fn checkColumns(self: Db, comptime Model: type) !void {
+    const Info = struct {
+        pub const dialect = @import("root.zig").Dialect.postgres;
+        pub const Args = @Tuple(&.{[]const u8});
+        pub const Row = struct { name: []const u8, decl: []const u8, required: i64 };
+        pub const sql: [:0]const u8 =
+            "SELECT attname::text, pg_catalog.format_type(atttypid,atttypmod), " ++
+            "CASE WHEN attnotnull THEN 1 ELSE 0 END::bigint " ++
+            "FROM pg_catalog.pg_attribute " ++
+            "WHERE attrelid = pg_catalog.to_regclass(pg_catalog.quote_ident($1)) " ++
+            "AND attnum > 0 AND NOT attisdropped AND attgenerated = ''";
+    };
+    var rows = try self.query(Info, .{Model.table_name});
+    defer rows.close();
+    try @import("columns.zig").compare(Model, .postgres, &rows);
+}
