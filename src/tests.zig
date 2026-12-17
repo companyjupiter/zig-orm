@@ -260,3 +260,20 @@ test "multi-row insert numbers parameters across rows and rolls back a duplicate
     try t.expectEqualStrings("Grace", row.name);
     try t.expectEqual(@as(?i64, 42), row.age);
 }
+
+test "composite writes preserve adjacent records and allow setting NULL" {
+    const M = orm.Model("events", struct { tenant: i64, id: i64, label: []const u8, note: ?i64 });
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    _ = try db.run(M.createTable(.sqlite, .{ .primary_key = &.{ .tenant, .id } }), .{});
+    _ = try db.run(M.insertMany(.sqlite, 2), .{ 1, 7, "one", 4, 2, 7, "two", 5 });
+    const Set = M.updateFields(.sqlite, &.{ .note, .label }, &.{ .tenant, .id });
+    try t.expectEqual(1, try db.run(Set, .{ null, "changed", 1, 7 }));
+    try t.expectEqual(1, try db.run(M.deleteBy(.sqlite, &.{ .id, .tenant }), .{ 7, 2 }));
+    var rows = try db.query(M.select(.sqlite, &.{ .note, .label }, .id), .{7});
+    defer rows.close();
+    const row = (try rows.next()).?;
+    try t.expect(row.note == null);
+    try t.expectEqualStrings("changed", row.label);
+    try t.expect(try rows.next() == null);
+}
