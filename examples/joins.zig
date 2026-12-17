@@ -19,7 +19,12 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
         .{ .id = 11, .author_id = 2, .title = null },
     };
     try std.testing.expectEqual(2, try db.run(Books.insertMany(d, books.len), Books.batchArgs(books.len, &books)));
-    try std.testing.expectEqual(1, try db.run(Books.delete(d, .id), .{11}));
+    const Move = Books.updateFields(d, &.{ .author_id, .title }, &.{ .id, .author_id });
+    try std.testing.expectEqual(1, try db.run(Move, .{ 1, "Moved", 11, 2 }));
+    try std.testing.expectEqual(0, try db.run(Move, .{ 2, null, 11, 2 }));
+    const Remove = Books.deleteBy(d, &.{ .id, .author_id });
+    try std.testing.expectEqual(0, try db.run(Remove, .{ 11, 2 }));
+    try std.testing.expectEqual(1, try db.run(Remove, .{ 11, 1 }));
     {
         const Find = Books.checkedSelect(d, "SELECT title, id FROM books WHERE author_id = ? AND id >= ?");
         var matches = try db.query(Find, .{ 1, 10 });

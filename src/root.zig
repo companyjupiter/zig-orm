@@ -132,9 +132,6 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             if (@typeInfo(K) == .optional) @compileError("equality requires a non-nullable field");
             return K;
         }
-        fn predicate(d: Dialect, key: Field, n: usize) []const u8 {
-            return " WHERE " ++ d.quote(@tagName(key)) ++ " = " ++ d.param(n);
-        }
         pub fn insert(comptime d: Dialect) type {
             return insertMany(d, 1);
         }
@@ -306,10 +303,34 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             return Plan(sql ++ "", @Tuple(args[0..bound]), R, d);
         }
         pub fn update(comptime d: Dialect, comptime col: Field, comptime key: Field) type {
-            return Plan("UPDATE " ++ d.quote(table) ++ " SET " ++ d.quote(@tagName(col)) ++ " = " ++ d.param(1) ++ predicate(d, key, 2), @Tuple(&.{ @FieldType(T, @tagName(col)), Key(key) }), void, d);
+            return updateFields(d, &.{col}, &.{key});
+        }
+        pub fn updateFields(comptime d: Dialect, comptime cols: []const Field, comptime keys: []const Field) type {
+            if (cols.len == 0) @compileError("empty update field list");
+            return writePlan(d, cols, keys);
         }
         pub fn delete(comptime d: Dialect, comptime key: Field) type {
-            return Plan("DELETE FROM " ++ d.quote(table) ++ predicate(d, key, 1), @Tuple(&.{Key(key)}), void, d);
+            return deleteBy(d, &.{key});
+        }
+        pub fn deleteBy(comptime d: Dialect, comptime keys: []const Field) type {
+            return writePlan(d, &.{}, keys);
+        }
+        fn writePlan(comptime d: Dialect, comptime cols: []const Field, comptime keys: []const Field) type {
+            if (keys.len == 0) @compileError("write requires at least one condition");
+            @setEvalBranchQuota(4000 + 1500 * (cols.len + keys.len));
+            var types: [cols.len + keys.len]type = undefined;
+            var sql: []const u8 = (if (cols.len == 0) "DELETE FROM " else "UPDATE ") ++ d.quote(table);
+            for (cols, 0..) |col, i| {
+                for (cols[0..i]) |prev| if (prev == col) @compileError("duplicate update field");
+                types[i] = @FieldType(T, @tagName(col));
+                sql = sql ++ (if (i == 0) " SET " else ", ") ++ d.quote(@tagName(col)) ++ " = " ++ d.param(i + 1);
+            }
+            for (keys, 0..) |key, i| {
+                for (keys[0..i]) |prev| if (prev == key) @compileError("duplicate write condition");
+                types[cols.len + i] = Key(key);
+                sql = sql ++ (if (i == 0) " WHERE " else " AND ") ++ d.quote(@tagName(key)) ++ " = " ++ d.param(cols.len + i + 1);
+            }
+            return Plan(sql ++ "", @Tuple(&types), void, d);
         }
     };
 }

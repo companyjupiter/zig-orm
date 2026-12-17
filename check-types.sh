@@ -57,3 +57,7 @@ check '_ = U.checkedSelect(.postgres,"SELECT id FROM users LIMIT ? OFFSET ?");' 
 check 'const args: U.checkedSelect(.mysql,"SELECT id FROM users LIMIT ?").Args = .{-1}; _ = args;' "type 'u32' cannot represent"
 check '_ = U.insertMany(.postgres,0);' 'empty insert batch'
 check '_ = U.insertMany(.mysql,32768);' 'too many insert parameters'
+check '_ = U.deleteBy(.sqlite,&.{});' 'write requires at least one condition'
+check '_ = U.updateFields(.postgres,&.{},&.{.id});' 'empty update field list'
+check '_ = U.updateFields(.mysql,&.{.name,.name},&.{.id});' 'duplicate update field'
+check '_ = U.deleteBy(.mariadb,&.{.id,.id});' 'duplicate write condition'

@@ -143,6 +143,15 @@ _ = try db.run(Add, Books.batchArgs(books.len, &books));
 
 The [shared example](examples/joins.zig) binds each row in field declaration order. The size is fixed at compile time. Use small batches to limit compiler and stack usage. The plan rejects empty batches and more than 65,535 parameters. Your database may impose a lower limit.
 
+### Conditional updates and deletes
+
+```zig
+const Move = Books.updateFields(d, &.{ .author_id, .title }, &.{ .id, .author_id });
+const changed = try db.run(Move, .{ new_author, title, book_id, previous_author });
+```
+
+Bind new values first, then the required equality conditions in order. All conditions must match. The [shared example](examples/joins.zig) also uses `Books.deleteBy(d, &.{ .id, .author_id })` to avoid deleting a reassigned book. These APIs require at least one non-nullable condition field. Multiple rows can match unless the database enforces uniqueness.
+
 ## 한국어
 
 Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 바인딩합니다. 조회할 필드를 선택하면 해당 필드만 담은 결과 타입이 생성됩니다. 초기 개발 단계이며 Zig 0.17.1과 SQLite 3 개발 헤더 및 라이브러리가 필요합니다.
@@ -223,3 +232,7 @@ MySQL과 MariaDB는 같은 연결에서 SHOW COLUMNS로 임시 테이블까지 �
 ### 여러 행을 한 문장으로 삽입
 
 [공통 예제](examples/joins.zig)에서 `Books.insertMany(d, books.len)`은 INSERT 한 문장을 만들고 `Books.batchArgs(books.len, &books)`는 각 행의 값을 필드 선언 순서대로 묶습니다. 행 수는 컴파일 시점에 정합니다. 컴파일 비용과 스택 사용량을 줄이려면 작은 배치로 나누세요. 빈 배치와 매개변수 65,535개 초과는 거부하며 DB에 따라 더 낮은 한도가 적용됩니다.
+
+### 여러 조건으로 수정·삭제
+
+`Books.updateFields(d, &.{ .author_id, .title }, &.{ .id, .author_id })`에는 새 저자와 제목을 먼저 전달하고 책 ID와 기존 저자를 순서대로 전달합니다. 모든 조건이 일치하는 행만 바뀝니다. [공통 예제](examples/joins.zig)는 저자가 바뀐 뒤 이전 저자 조건으로 수정하거나 삭제하면 대상이 0건임을 확인합니다. 조건에는 NULL을 허용하지 않는 필드가 하나 이상 필요하며 고유 제약이 없으면 여러 행이 일치할 수 있습니다.
