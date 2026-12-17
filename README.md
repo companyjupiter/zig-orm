@@ -115,9 +115,9 @@ Review `Create.sql` before execution. Fields map to BIGINT, DOUBLE (DOUBLE PRECI
 
 Compare two declarations of the same table with `const Add = Authors.addColumnFrom(.sqlite, Original);`. Review `Add.sql` and verify the live schema matches Original before calling `try db.run(Add, .{})`. The [example](examples/joins.zig) preserves an existing author with a NULL bio. Compilation rejects dropped or retyped fields, required additions and multiple additions. This check compares Zig fields only. It does not inspect database constraints, record migration history or make repeated execution safe.
 
-### Check SQLite columns before migration
+### Check SQLite and PostgreSQL columns before migration
 
-Use `try db.checkColumns(Original)` before applying the change and `try db.checkColumns(Authors)` afterward. The [example](examples/joins.zig) checks live column names, declared SQL types and NOT NULL flags against the model. Column order is ignored. This strict check expects the declarations produced by createTable, so SQLite INTEGER and BIGINT are distinct. It excludes hidden and generated columns and does not validate keys, indexes, defaults or constraints beyond nullability. It does not lock the schema across calls.
+Use `try db.checkColumns(Original)` before applying the change and `try db.checkColumns(Authors)` afterward. PostgreSQL resolves the quoted table name through the current search path, including temporary tables. The [example](examples/joins.zig) checks live column names, declared SQL types and NOT NULL flags against the model. Column order is ignored. This strict check expects the declarations produced by createTable, so SQLite INTEGER and BIGINT are distinct. It excludes hidden and generated columns and does not validate keys, indexes, defaults or constraints beyond nullability. It does not lock the schema across calls.
 
 ## 한국어
 
@@ -186,6 +186,8 @@ MySQL과 MariaDB에서도 InnoDB 같은 트랜잭션 지원 테이블에 `try db
 
 같은 테이블의 이전 모델과 새 모델을 `Authors.addColumnFrom(.sqlite, Original)`로 비교합니다. 생성된 SQL과 실제 DB가 이전 모델에 맞는지 확인한 뒤 한 번만 실행하세요. [예제](examples/joins.zig)는 기존 저자의 소개를 NULL로 보존하고 새 저자의 소개를 저장합니다. 필드 삭제와 타입 변경, 필수 필드 추가, 여러 컬럼의 동시 추가는 컴파일 단계에서 거부합니다. 실제 DB 제약 조건 확인과 마이그레이션 이력 관리는 포함하지 않습니다.
 
-### SQLite 실제 컬럼 확인
+### SQLite와 PostgreSQL 실제 컬럼 확인
+
+PostgreSQL은 현재 연결의 검색 경로에서 임시 테이블을 포함해 모델 이름에 해당하는 테이블을 찾습니다.
 
 [예제](examples/joins.zig)처럼 변경 전에 `try db.checkColumns(Original)`, 변경 후에 `try db.checkColumns(Authors)`를 호출합니다. 컬럼 순서와 무관하게 이름, 선언 타입, NOT NULL 여부를 비교합니다. createTable이 만든 선언을 기준으로 하므로 INTEGER와 BIGINT를 구별합니다. 숨김·생성 컬럼과 키, 인덱스, 기본값은 검사하지 않습니다. 두 호출 사이의 스키마 변경을 막지는 않습니다.

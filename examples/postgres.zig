@@ -4,13 +4,19 @@ const Users = orm.Model("orm_users", struct { id: i64, name: []const u8, active:
 const Create = struct {
     pub const dialect = orm.Dialect.postgres;
     pub const Args = @Tuple(&.{});
-    pub const sql: [:0]const u8 = "CREATE TEMP TABLE orm_users(id BIGINT PRIMARY KEY,name TEXT NOT NULL UNIQUE DEFERRABLE INITIALLY DEFERRED,active BOOLEAN,score DOUBLE PRECISION)";
+    pub const sql: [:0]const u8 = "CREATE TEMP TABLE orm_users(id BIGINT PRIMARY KEY,name TEXT NOT NULL UNIQUE DEFERRABLE INITIALLY DEFERRED,active BOOLEAN NOT NULL,score DOUBLE PRECISION)";
 };
 pub fn main() !void {
     const db = try orm.Postgres.open("hostaddr=127.0.0.1 dbname=postgres user=postgres connect_timeout=3");
     defer db.close();
     try @import("joins.zig").verify(db, .postgres);
+    try std.testing.expectError(error.NoVisibleColumns, db.checkColumns(Users));
     _ = try db.run(Create, .{});
+    try db.checkColumns(Users);
+    const WrongType = orm.Model("orm_users", struct { id: i64, name: []const u8, active: bool, score: ?i64 });
+    try std.testing.expectError(error.DeclaredTypeMismatch, db.checkColumns(WrongType));
+    const Required = orm.Model("orm_users", struct { id: i64, name: []const u8, active: bool, score: f64 });
+    try std.testing.expectError(error.NullabilityMismatch, db.checkColumns(Required));
     const name = "별'); DROP TABLE orm_users;--";
     try std.testing.expectEqual(1, try db.run(Users.insert(.postgres), .{ -1, "original", false, null }));
     try std.testing.expectEqual(0, try db.run(Users.onConflict(.postgres, &.{.id}, &.{}), .{ -1, "skip", false, 0 }));
