@@ -39,6 +39,10 @@ pub fn build(b: *std.Build) void {
         b.step("duckdb", "Run in-memory DuckDB checks").dependOn(&b.addRunArtifact(duck).step);
     }
     if (!sqlite) return;
+    const bench = b.addExecutable(.{ .name = "bench", .root_module = b.createModule(.{ .root_source_file = b.path("examples/bench.zig"), .target = target, .optimize = optimize }) });
+    bench.root_module.addImport("orm", orm);
+    b.step("bench", "Compare raw and typed SQLite inserts").dependOn(&b.addRunArtifact(bench).step);
+    b.step("bench-bin", "Install benchmark for profiling").dependOn(&b.addInstallArtifact(bench, .{}).step);
     const tests = b.addTest(.{ .root_module = orm });
     b.step("test", "Run tests").dependOn(&b.addRunArtifact(tests).step);
     const examples = b.step("example", "Run all examples");

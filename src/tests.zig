@@ -401,3 +401,93 @@ test "SQLite identity returning and binary and temporal round trip" {
     try t.expectEqualStrings("a\x00b", r.data.?.bytes);
     try t.expect(r.date.days_since_epoch == -1 and r.time.unix_micros == 42);
 }
+
+test "migration rollback, replay, timeout, trace and reusable writes" {
+    const Trace = struct {
+        var inserts: usize = 0;
+        fn log(sql: []const u8) void {
+            if (std.mem.eql(u8, sql, U.insert(.sqlite).sql)) inserts += 1;
+        }
+    };
+    var db = try orm.Db.open(":memory:");
+    defer db.close();
+    db.trace = Trace.log;
+    try db.busyTimeout(500);
+    const create = "CREATE TABLE users(id INTEGER PRIMARY KEY,name TEXT,age INTEGER)";
+    try t.expectError(error.SchemaMismatch, db.migrate(&.{ create, "INSERT INTO missing VALUES(1)" }));
+    try db.migrate(&.{create});
+    try db.migrate(&.{create});
+    try t.expectError(error.InvalidVersion, db.migrate(&.{}));
+    const add = try db.prepareWrite(U.insert(.sqlite));
+    defer add.close();
+    _ = try add.run(.{ 1, "one", 1 });
+    try t.expectError(error.UniqueViolation, add.run(.{ 1, "again", 3 }));
+    _ = try add.run(.{ 2, "two", null });
+    try t.expectEqual(3, Trace.inserts);
+}
+
+test "pool releases on callback failure and rejects exhaustion" {
+    const Pool = orm.Pool(orm.Db, 1);
+    var pool = try Pool.init(":memory:");
+    defer pool.deinit();
+    const Work = struct {
+        fn ok(db: orm.Db, _: void) !void {
+            try db.exec("SELECT 1");
+        }
+        fn fail(_: orm.Db, p: *Pool) !void {
+            try t.expectError(error.PoolExhausted, p.withConnection({}, ok));
+            return error.Cancelled;
+        }
+    };
+    try t.expectError(error.Cancelled, pool.withConnection(&pool, Work.fail));
+    try pool.withConnection({}, Work.ok);
+}
+
+test "concurrent workers share two pooled connections without overlapping use" {
+    const Pool = orm.Pool(orm.Db, 2);
+    const Work = struct {
+        pool: *Pool,
+        done: usize = 0,
+        fn query(db: orm.Db, _: void) !void {
+            try db.exec("BEGIN; SELECT 1; COMMIT");
+        }
+        fn worker(self: *@This()) void {
+            while (self.done < 1000) {
+                self.pool.withConnection({}, query) catch |err| {
+                    if (err != error.PoolExhausted) return;
+                    std.Thread.yield() catch {};
+                    continue;
+                };
+                self.done += 1;
+            }
+        }
+    };
+    var pool = try Pool.init(":memory:");
+    defer pool.deinit();
+    var jobs: [4]Work = undefined;
+    var threads: [4]std.Thread = undefined;
+    var started: usize = 0;
+    {
+        defer for (threads[0..started]) |thread| thread.join();
+        for (&jobs, &threads) |*job, *thread| {
+            job.* = .{ .pool = &pool };
+            thread.* = try std.Thread.spawn(.{}, Work.worker, .{job});
+            started += 1;
+        }
+    }
+    for (jobs) |job| try t.expectEqual(1000, job.done);
+}
+
+test "owned reads release partial results on allocator failure" {
+    const Work = struct {
+        fn read(a: std.mem.Allocator, db: orm.Db) !void {
+            var result = try db.fetchAll(a, U.find(.sqlite, &.{.name}, .{}), .{});
+            defer result.deinit();
+            try t.expectEqual(100, result.rows.len);
+        }
+    };
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    try db.exec("CREATE TABLE users(name TEXT); WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100) INSERT INTO users SELECT printf('%0100d',i) FROM n");
+    try t.checkAllAllocationFailures(t.allocator, Work.read, .{db});
+}

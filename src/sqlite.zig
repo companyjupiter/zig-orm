@@ -5,6 +5,12 @@ const Db = @This();
 const Diagnostic = @import("diagnostic.zig");
 handle: *c.sqlite3,
 diagnostic: ?*Diagnostic = null,
+/// SQL templates only. Raw exec SQL can contain literals.
+trace: ?*const fn ([]const u8) void = null,
+
+pub fn busyTimeout(self: Db, ms: u31) !void {
+    if (c.sqlite3_busy_timeout(self.handle, ms) != c.SQLITE_OK) return error.TimeoutConfigurationFailed;
+}
 
 const Failure = error{ ExecFailed, PrepareFailed, WriteFailed, ReadFailed, SchemaMismatch, UniqueViolation, ForeignKeyViolation, NotNullViolation, CheckViolation, ConstraintViolation, DatabaseBusy, OutOfMemory };
 fn failure(self: Db, fallback: Failure) Failure {
@@ -52,11 +58,12 @@ pub fn close(self: Db) void {
 /// Execute trusted SQL, e.g. schema definitions. Use run/query for user data.
 pub fn exec(self: Db, sql: [:0]const u8) !void {
     if (std.mem.findScalar(u8, sql, 0) != null) return error.InvalidSql;
+    if (self.trace) |log| log(sql);
     if (c.sqlite3_exec(self.handle, sql.ptr, null, null, null) != c.SQLITE_OK)
         return self.failure(error.ExecFailed);
 }
 
-fn prepare(self: Db, comptime Plan: type, args: Plan.Args) !*c.sqlite3_stmt {
+fn compile(self: Db, comptime Plan: type) !*c.sqlite3_stmt {
     if (@hasDecl(Plan, "dialect") and Plan.dialect != .sqlite) @compileError("expected SQLite plan");
     var ptr: ?*c.sqlite3_stmt = null;
     const sql: [:0]const u8 = Plan.sql;
@@ -65,10 +72,20 @@ fn prepare(self: Db, comptime Plan: type, args: Plan.Args) !*c.sqlite3_stmt {
         return self.failure(error.PrepareFailed);
     const stmt = ptr orelse return error.EmptyStatement;
     errdefer _ = c.sqlite3_finalize(stmt);
-    const fields = comptime std.meta.fieldNames(Plan.Args);
-    if (c.sqlite3_bind_parameter_count(stmt) != fields.len) return error.ParameterCount;
-    inline for (fields, 1..) |field, i| try bind(stmt, i, @field(args, field));
+    if (c.sqlite3_bind_parameter_count(stmt) != std.meta.fieldNames(Plan.Args).len) return error.ParameterCount;
     return stmt;
+}
+fn prepare(self: Db, comptime Plan: type, args: Plan.Args) !*c.sqlite3_stmt {
+    const stmt = try self.compile(Plan);
+    errdefer _ = c.sqlite3_finalize(stmt);
+    try self.bindArgs(Plan, stmt, args);
+    return stmt;
+}
+fn bindArgs(self: Db, comptime Plan: type, stmt: *c.sqlite3_stmt, args: Plan.Args) !void {
+    if (self.trace) |log| log(Plan.sql);
+    const fields = comptime std.meta.fieldNames(Plan.Args);
+
+    inline for (fields, 1..) |field, i| try bind(stmt, i, @field(args, field));
 }
 
 // SQLITE_TRANSIENT is the all-ones sentinel, not an aligned function pointer.
@@ -307,4 +324,57 @@ pub fn fetchOne(self: Db, allocator: std.mem.Allocator, comptime P: type, args: 
 /// Copy all rows and their text into caller-owned storage.
 pub fn fetchAll(self: Db, allocator: std.mem.Allocator, comptime P: type, args: P.Args) !owned.Result(P.Row) {
     return owned.fetch(self, allocator, P, args, false);
+}
+
+/// Caller-managed single-plan cache for repeated writes on one connection.
+pub fn prepareWrite(self: Db, comptime P: type) !PreparedWrite(P) {
+    const stmt = try self.compile(P);
+    errdefer _ = c.sqlite3_finalize(stmt);
+    if (c.sqlite3_column_count(stmt) != 0) return error.ExpectedWrite;
+    return .{ .db = self, .stmt = stmt };
+}
+
+pub fn PreparedWrite(comptime P: type) type {
+    return struct {
+        db: Db,
+        stmt: *c.sqlite3_stmt,
+        pub fn close(self: @This()) void {
+            _ = c.sqlite3_finalize(self.stmt);
+        }
+        pub fn run(self: @This(), args: P.Args) !usize {
+            defer {
+                _ = c.sqlite3_reset(self.stmt);
+                _ = c.sqlite3_clear_bindings(self.stmt);
+            }
+            try self.db.bindArgs(P, self.stmt, args);
+            if (c.sqlite3_step(self.stmt) != c.SQLITE_DONE) return self.db.failure(error.WriteFailed);
+            return @intCast(c.sqlite3_changes(self.db.handle));
+        }
+    };
+}
+
+/// Append-only trusted migrations. Reserve PRAGMA user_version for this list.
+/// Steps must not contain transaction control or change user_version.
+pub fn migrate(self: Db, comptime steps: []const [:0]const u8) !void {
+    try self.exec("BEGIN IMMEDIATE");
+    self.applySteps(steps) catch |err| {
+        try self.rollback();
+        return err;
+    };
+}
+fn applySteps(self: Db, comptime steps: []const [:0]const u8) !void {
+    const Version = struct {
+        pub const sql = "PRAGMA user_version";
+        pub const Args = struct {};
+        pub const Row = struct { version: i64 };
+    };
+    const version = blk: {
+        var rows = try self.query(Version, .{});
+        defer rows.close();
+        break :blk (try rows.next() orelse return error.InvalidVersion).version;
+    };
+    if (version < 0 or version > steps.len) return error.InvalidVersion;
+    for (steps, 0..) |step, i| if (i >= version) try self.exec(step);
+    try self.exec(std.fmt.comptimePrint("PRAGMA user_version={d}", .{steps.len}));
+    try self.exec("COMMIT");
 }

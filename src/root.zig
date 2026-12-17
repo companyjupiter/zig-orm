@@ -435,3 +435,4 @@ pub const Blob = types_sql.Blob;
 pub const Uuid = types_sql.Uuid;
 pub const Date = types_sql.Date;
 pub const Timestamp = types_sql.Timestamp;
+pub const Pool = @import("pool.zig").Pool;

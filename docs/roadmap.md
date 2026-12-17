@@ -1,11 +1,12 @@
-# Delivery roadmap
+# Development milestones
 
-| Milestone | Scope | Exit criteria |
+These are development targets. The package remains 0.1.0-dev until a release is tagged.
+
+| Target | Implemented scope | Verification |
 | --- | --- | --- |
-| 0.1 | SQLite execution, typed equality CRUD, projections, SQL previews | In-memory example and compile checks pass |
-| 0.2 | Composable filters, ordering, limits, transactions, fetchInto | Rollback, buffer limits and cursor lifetime tests |
-| 0.3 | PostgreSQL then MySQL and MariaDB drivers | Shared CRUD suite against pinned server versions including nulls and binding |
-| 0.4 | JOIN, schema diff, migrations, raw SQL subset | Infer outer join nullability, reject ambiguous columns, require opt-in for data loss |
-| 0.5 | DuckDB, SQL Server, CockroachDB, libSQL | Verify capabilities per engine in CI before advertising support |
-| 0.6 | MongoDB document prototype, Redis key-value prototype | Separate APIs and integration suites, no simulated SQL joins |
-| 1.0 | Stable APIs and performance baselines | Compare raw drivers with identical data, publish compatibility matrix |
+| 0.1 | Typed query plans, driver diagnostics, SQLite DQS protection, package and installation guides | Compile failures, consumer builds and database integrations |
+| 0.2 | Owned results, identity keys, RETURNING, optional SQLite linkage, SQLite binary and temporal values | [Driver coverage and examples](usage.md) |
+| 0.3 | Fixed-capacity pool, SQLite prepared writes, versioned migrations, tracing and lock timeout | Rollback, replay, statement recovery and pool contention tests |
+| 0.4 | [SQLite performance baseline](performance.md), allocation failures and concurrent use | Compare raw and typed inserts, verify every row, stress four workers |
+
+Future work includes server-backed performance measurements, server migration tools, read statement caching and automatic pool health checks. Experimental engines remain outside the stable compatibility promise.

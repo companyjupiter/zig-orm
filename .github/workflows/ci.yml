@@ -20,8 +20,14 @@ jobs:
         run: |
           version=$(cat .zigversion)
           archive="zig-x86_64-linux-$version.tar.xz"
-          curl -fsSL --retry 3 "https://ziglang.org/download/$version/$archive" -o "$RUNNER_TEMP/zig.tar.xz"
-          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          checksum=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+          for base in https://zig.linus.dev/zig https://zig.squirl.dev "https://ziglang.org/download/$version"; do
+            if curl -fsSL --connect-timeout 10 --max-time 120 "$base/$archive" -o "$RUNNER_TEMP/zig.tar.xz" &&
+               echo "$checksum  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -; then
+              break
+            fi
+          done
+          echo "$checksum  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/zig"
           tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components=1
           echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
@@ -34,6 +40,7 @@ jobs:
           zig build test --summary all
           sh check-types.sh
           zig build example
+          zig build bench -Doptimize=ReleaseFast
           (cd examples/quickstart && zig build run)
           git archive --prefix=zig-orm/ --format=tar.gz HEAD > "$RUNNER_TEMP/orm.tar.gz"
           mkdir "$RUNNER_TEMP/consumer"
@@ -47,7 +54,7 @@ jobs:
         if: matrix.suite == 'postgres'
         run: |
           sudo apt-get install -y libpq-dev
-          zig build -Dpostgres=true
+          zig build -Dsqlite=false -Dpostgres=true
           sh examples/check-postgres.sh
       - name: Test generated SQL and Connector/C
         if: matrix.suite == 'mysql' || matrix.suite == 'mariadb'
@@ -57,7 +64,7 @@ jobs:
           sudo apt-get install -y libmariadb-dev
           zig build "$ENGINE-plans"
           sh examples/check-mysql.sh "$ENGINE"
-          zig build -Dmariadb-prefix=/usr
+          zig build -Dsqlite=false -Dmariadb-prefix=/usr
           sh examples/check-client.sh "$ENGINE"
       - name: Test embedded DuckDB
         if: matrix.suite == 'duckdb'

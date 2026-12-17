@@ -1,12 +1,14 @@
 # zig-orm
 
+[Owned results and operations](docs/usage.md) · [Benchmarks](docs/performance.md)
+
 [한국어](README.ko.md) · [Query and driver guide](docs/guide.md) · [Errors](docs/errors.md) · [Design](docs/design.md) · [Roadmap](docs/roadmap.md)
 
 Build SQL from Zig structs at compile time. Each query defines its SQL, argument tuple and projected row type. The driver binds values at runtime. The API is in development.
 
 ## Run your first query
 
-Use [Zig 0.17.1](https://ziglang.org/download/) and the system SQLite library (3.29.0 or newer with DQS configuration support). All builds currently link SQLite and libc. On Ubuntu install `libsqlite3-dev`. On macOS install the Xcode Command Line Tools.
+Use [Zig 0.17.1](https://ziglang.org/download/) and the system SQLite library (3.35.0 or newer with DQS configuration support). SQLite and libc are linked by default. Use `-Dsqlite=false` to omit SQLite. On Ubuntu install `libsqlite3-dev`. On macOS install the Xcode Command Line Tools.
 
 With access to this repository, run the standalone [quickstart](examples/quickstart) without a database server.
 

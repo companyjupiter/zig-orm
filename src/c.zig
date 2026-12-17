@@ -36,3 +36,6 @@ pub extern fn sqlite3_errmsg(DB) [*:0]const u8;
 pub const SQLITE_BLOB = 4;
 pub extern fn sqlite3_bind_blob(Stmt, c_int, [*]const u8, c_int, ?*anyopaque) c_int;
 pub extern fn sqlite3_column_blob(Stmt, c_int) ?[*]const u8;
+pub extern fn sqlite3_reset(Stmt) c_int;
+pub extern fn sqlite3_clear_bindings(Stmt) c_int;
+pub extern fn sqlite3_busy_timeout(DB, c_int) c_int;

@@ -1,12 +1,14 @@
 # zig-orm
 
+[결과 소유권과 DB 운영](docs/usage.md) · [성능 측정](docs/performance.md)
+
 [English](README.md) · [쿼리와 드라이버 사용법](docs/guide.ko.md) · [오류 처리](docs/errors.md) · [설계](docs/design.md) · [로드맵](docs/roadmap.md)
 
 Zig 구조체로 SQL을 생성하고 쿼리 인자와 조회 결과의 타입을 컴파일 시점에 결정합니다. 실제 값은 실행할 때 바인딩합니다. 현재 개발 중이며 API는 변경될 수 있습니다.
 
 ## 첫 쿼리 실행하기
 
-[Zig 0.17.1](https://ziglang.org/download/)과 SQLite 3.29.0 이상이 필요합니다. SQLite가 큰따옴표 문자열 해석을 끄는 설정을 지원해야 합니다. 현재 모든 빌드가 SQLite와 libc를 링크합니다. Ubuntu에서는 `sudo apt install libsqlite3-dev`를, macOS에서는 `xcode-select --install`을 실행하세요.
+[Zig 0.17.1](https://ziglang.org/download/)과 SQLite 3.35.0 이상이 필요합니다. SQLite가 큰따옴표 문자열 해석을 끄는 설정을 지원해야 합니다. 기본 빌드는 SQLite와 libc를 링크합니다. SQLite를 제외하려면 `-Dsqlite=false`를 사용하세요. Ubuntu에서는 `sudo apt install libsqlite3-dev`를, macOS에서는 `xcode-select --install`을 실행하세요.
 
 저장소 접근 권한이 있다면 다음 명령으로 [독립 예제](examples/quickstart)를 실행할 수 있습니다. 별도 DB 서버는 필요 없습니다.
 
