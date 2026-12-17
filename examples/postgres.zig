@@ -6,12 +6,15 @@ const Create = struct {
     pub const Args = @Tuple(&.{});
     pub const sql: [:0]const u8 = "CREATE TEMP TABLE orm_users(id BIGINT PRIMARY KEY,name TEXT NOT NULL UNIQUE DEFERRABLE INITIALLY DEFERRED,active BOOLEAN NOT NULL,score DOUBLE PRECISION)";
 };
-pub fn main() !void {
-    var db = try orm.Postgres.open("hostaddr=127.0.0.1 dbname=postgres user=postgres connect_timeout=3");
+pub fn main(init: std.process.Init) !void {
+    const config: orm.Postgres.PoolConfig = "hostaddr=127.0.0.1 dbname=postgres user=postgres connect_timeout=3";
+    try @import("server.zig").recovery(orm.Postgres, config);
+    var db = try orm.Postgres.open(config);
     defer db.close();
     var diagnostic: orm.Diagnostic = .{};
     db.diagnostic = &diagnostic;
     try @import("joins.zig").verify(db, .postgres);
+    try @import("server.zig").bench(init.io, db, .postgres);
     try std.testing.expectError(error.NoVisibleColumns, db.checkColumns(Users));
     _ = try db.run(Create, .{});
     try db.checkColumns(Users);

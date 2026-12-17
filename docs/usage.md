@@ -52,9 +52,9 @@ const Work = struct {
 try pool.withConnection(@as(i64, 1), Work.read);
 ```
 
-Each slot opens independently. A SQLite memory database is private to its connection. Keep the pool stationary, finish transactions and cursors inside the callback, and join all workers before deinit. Saturation returns `PoolExhausted` immediately. No automatic reconnect or session reset. Rebuild the pool after a broken connection. Use thread-safe client builds.
+Each slot opens independently. A SQLite memory database is private to its connection. Keep the pool stationary, finish transactions and cursors inside the callback, and join all workers before deinit. Saturation returns `PoolExhausted` immediately. Server connections are checked before each callback. See recovery below. Use thread-safe client builds.
 
-연결 풀은 빈 연결이 없으면 대기 없이 오류를 반환합니다. 콜백 안에서 트랜잭션과 커서를 끝내세요. 연결을 자동으로 재설정하지 않습니다. 모든 작업을 종료한 뒤 풀을 해제하세요.
+연결 풀은 빈 연결이 없으면 대기 없이 오류를 반환합니다. 콜백 안에서 트랜잭션과 커서를 끝내세요. 서버 연결의 상태를 콜백 실행 전에 확인합니다. 모든 작업을 종료한 뒤 풀을 해제하세요.
 
 ### SQLite
 
@@ -73,3 +73,27 @@ _ = try insert.run(.{2, "Grace"});
 The timeout is for lock waits in milliseconds. Migrations reserve PRAGMA user_version as a step count. Append only trusted, transactional SQL. Never include transaction control or change user_version in a step. New steps run under BEGIN IMMEDIATE and roll back together. No down migrations or history checksums. A prepared write caches one plan per handle. Close before the connection. Set `db.trace` to a `*const fn([]const u8) void` to observe templates. Raw exec SQL may contain secrets.
 
 잠금 대기 시간은 밀리초 단위입니다. 마이그레이션은 user_version을 사용합니다. 기존 단계는 그대로 두고 새 SQL만 뒤에 추가하세요. 트랜잭션 제어문과 user_version 변경은 금지합니다. 준비한 쓰기 구문은 연결을 닫기 전에 해제하세요. trace에는 원본 SQL이 전달되므로 민감한 값에 주의하세요.
+
+## Read statement cache / 읽기 구문 캐시
+
+```zig
+var cached = try db.prepareRead(Find);
+defer cached.close();
+for ([_]i64{ 1, 2, 3 }) |id| {
+    var rows = try cached.query(.{id});
+    defer rows.close();
+    if (try rows.next()) |user| std.debug.print("{s}\n", .{user.name});
+}
+```
+
+SQLite, PostgreSQL, MySQL, MariaDB and DuckDB support this explicit cache. Each handle retains one prepared SELECT on one connection. Every call binds new parameters and reads fresh results. Ordinary `db.query` stays uncached. Keep the handle in place while in use, close each cursor before reuse and close the handle before the connection. SQLite and Connector/C return `CursorActive` on overlapping use. PostgreSQL uses a named server statement, so use a stable session and close after transaction rollback if a transaction has failed. Reprepare after schema changes.
+
+핸들 하나가 한 연결에서 SELECT 구문 하나를 보관합니다. 매번 인자를 다시 바인딩하고 실제 데이터를 조회합니다. 커서를 닫고 다음 조회를 실행하세요. 풀에서는 콜백 안에서 핸들을 생성하고 닫으세요. 연결이나 구문 핸들을 복사해 다른 요청에 넘기지 마세요.
+
+## Pool recovery / 연결 복구
+
+`orm.Pool(orm.Postgres, 4)` and `orm.Pool(orm.MySql, 4)` borrow configuration strings, including credentials, until pool teardown. Keep them alive and unchanged. Each checkout adds a synchronous round trip (SELECT 1 or mysql_ping). A failed probe or unfinished transaction causes a replacement attempt before calling application code. Each available slot gets at most one attempt per checkout. If none can reconnect, the caller receives `ConnectionUnavailable`. The next checkout tries again. Healthy sessions retain session state. Replacement loses temporary tables, prepared statements and session settings.
+
+PostgreSQL·MySQL·MariaDB 풀은 대여할 때 연결을 확인합니다. 설정 문자열은 풀 해제까지 유지하세요. 새 세션에서는 임시 테이블과 세션 설정이 사라집니다. 콜백 도중 끊어지면 오류를 호출자에게 반환하고 다음 대여 때 복구합니다. 쓰기 중복을 막기 위해 콜백을 자동 재실행하지 않습니다. 커밋 결과가 불분명하면 저장 상태부터 확인하세요.
+
+Direct connections and embedded databases have no automatic replacement. The [integration fixture](../examples/server.zig) shuts down its own client socket and verifies recovery on the next checkout without replaying the interrupted callback.

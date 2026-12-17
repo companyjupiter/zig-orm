@@ -23,6 +23,13 @@ extern fn PQgetisnull(*Result, c_int, c_int) c_int;
 extern fn PQgetlength(*Result, c_int, c_int) c_int;
 extern fn PQgetvalue(*Result, c_int, c_int) [*]const u8;
 
+pub const PoolConfig = [:0]const u8;
+pub fn healthy(self: Db) bool {
+    if (PQtransactionStatus(self.handle) != .idle) return false;
+    const r = PQexecParams(self.handle, "SELECT 1", 0, &.{}, &.{}, &.{}, &.{}, 1) orelse return false;
+    defer PQclear(r);
+    return PQresultStatus(r) == 2;
+}
 pub fn open(config: [:0]const u8) !Db {
     if (std.mem.findScalar(u8, config, 0) != null) return error.InvalidConfig;
     const conn = PQconnectdb(config.ptr) orelse return error.OutOfMemory;
@@ -45,7 +52,7 @@ fn oid(comptime T: type) c_uint {
         else => @compileError("unsupported PostgreSQL type " ++ @typeName(T)),
     };
 }
-fn execute(self: Db, comptime P: type, args: P.Args, expected: c_int) !*Result {
+fn execute(self: Db, comptime P: type, args: P.Args, expected: c_int, prepared: ?[*:0]const u8) !*Result {
     if (P.dialect != .postgres) @compileError("expected PostgreSQL plan");
     const fields = comptime std.meta.fieldNames(P.Args);
     const n = fields.len;
@@ -75,7 +82,11 @@ fn execute(self: Db, comptime P: type, args: P.Args, expected: c_int) !*Result {
             }
         }
     }
-    const result = PQexecParams(self.handle, P.sql.ptr, n, &types, &values, &lengths, &formats, 1) orelse {
+    const raw = if (prepared) |name| PQexecPrepared(self.handle, name, n, &values, &lengths, &formats, 1) else PQexecParams(self.handle, P.sql.ptr, n, &types, &values, &lengths, &formats, 1);
+    return self.checked(raw, expected);
+}
+fn checked(self: Db, raw: ?*Result, expected: c_int) !*Result {
+    const result = raw orelse {
         Diagnostic.record(self.diagnostic, null, std.mem.span(PQerrorMessage(self.handle)));
         return if (PQstatus(self.handle) != 0) error.ConnectionLost else error.ExecutionFailed;
     };
@@ -99,13 +110,16 @@ fn execute(self: Db, comptime P: type, args: P.Args, expected: c_int) !*Result {
     return result;
 }
 pub fn run(self: Db, comptime P: type, args: P.Args) !usize {
-    const result = try self.execute(P, args, 1);
+    const result = try self.execute(P, args, 1, null);
     defer PQclear(result);
     const count = std.mem.span(PQcmdTuples(result));
     return if (count.len == 0) 0 else try std.fmt.parseInt(usize, count, 10);
 }
 pub fn query(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
-    const result = try self.execute(P, args, 2);
+    return self.cursor(P, args, null);
+}
+fn cursor(self: Db, comptime P: type, args: P.Args, prepared: ?[*:0]const u8) !Cursor(P.Row) {
+    const result = try self.execute(P, args, 2, prepared);
     errdefer PQclear(result);
     const fields = comptime std.meta.fieldNames(P.Row);
     if (PQnfields(result) != fields.len) return error.ColumnCount;
@@ -233,4 +247,37 @@ pub fn fetchOne(self: Db, allocator: std.mem.Allocator, comptime P: type, args: 
 /// Copy all rows and their text into caller-owned storage.
 pub fn fetchAll(self: Db, allocator: std.mem.Allocator, comptime P: type, args: P.Args) !owned.Result(P.Row) {
     return owned.fetch(self, allocator, P, args, false);
+}
+
+extern fn PQprepare(*Conn, [*:0]const u8, [*:0]const u8, c_int, [*]const c_uint) ?*Result;
+extern fn PQexecPrepared(*Conn, [*:0]const u8, c_int, [*]const ?[*]const u8, [*]const c_int, [*]const c_int, c_int) ?*Result;
+var serial = std.atomic.Value(u64).init(0);
+
+pub fn prepareRead(self: Db, comptime P: type) !PreparedRead(P) {
+    if (comptime P.dialect != .postgres or !std.mem.startsWith(u8, P.sql, "SELECT ")) @compileError("expected PostgreSQL SELECT");
+    const fields = comptime std.meta.fieldNames(P.Args);
+    var types: [fields.len]c_uint = undefined;
+    inline for (fields, 0..) |field, i| {
+        const T = Base(@FieldType(P.Args, field));
+        types[i] = oid(if (T == u32) i64 else T);
+    }
+    var stmt = PreparedRead(P){ .db = self };
+    const name = try std.fmt.bufPrintSentinel(&stmt.name, "zig_orm_{d}", .{serial.fetchAdd(1, .monotonic)}, 0);
+    PQclear(try self.checked(PQprepare(self.handle, name.ptr, P.sql.ptr, fields.len, &types), 1));
+    return stmt;
+}
+pub fn PreparedRead(comptime P: type) type {
+    return struct {
+        db: Db,
+        name: [32:0]u8 = @splat(0),
+        pub fn close(self: *@This()) void {
+            var buf: [48]u8 = undefined;
+            const sql = std.fmt.bufPrintSentinel(&buf, "DEALLOCATE {s}", .{std.mem.sliceTo(&self.name, 0)}, 0) catch unreachable;
+            if (PQexecParams(self.db.handle, sql.ptr, 0, &.{}, &.{}, &.{}, &.{}, 1)) |r| PQclear(r);
+            self.* = undefined;
+        }
+        pub fn query(self: *@This(), args: P.Args) !Cursor(P.Row) {
+            return self.db.cursor(P, args, &self.name);
+        }
+    };
 }

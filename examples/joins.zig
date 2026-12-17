@@ -28,6 +28,20 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
     try db.checkColumns(Authors);
     try std.testing.expectError(error.UnexpectedColumn, db.checkColumns(Original));
     _ = try db.run(Authors.insert(d), .{ 2, "new" });
+    {
+        var cached = try db.prepareRead(Authors.select(d, &.{.bio}, .id));
+        defer cached.close();
+        for ([_]i64{ 2, 1, 3, 2 }) |id| {
+            var rows = try cached.query(.{id});
+            defer rows.close();
+            const row = try rows.next();
+            switch (id) {
+                1 => try std.testing.expect(row.?.bio == null),
+                2 => try std.testing.expectEqualStrings("new", row.?.bio.?),
+                else => try std.testing.expect(row == null),
+            }
+        }
+    }
     var authors = try db.fetchAll(std.heap.page_allocator, Authors.find(d, &.{.bio}, .{}), .{});
     defer authors.deinit();
     try std.testing.expectEqual(2, authors.rows.len);

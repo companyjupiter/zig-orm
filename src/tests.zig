@@ -491,3 +491,58 @@ test "owned reads release partial results on allocator failure" {
     try db.exec("CREATE TABLE users(name TEXT); WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100) INSERT INTO users SELECT printf('%0100d',i) FROM n");
     try t.checkAllAllocationFailures(t.allocator, Work.read, .{db});
 }
+
+test "cached SQLite reads reset after early close, empty results and decode failures" {
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    try db.exec("CREATE TABLE users(id INTEGER,name,age INTEGER); INSERT INTO users VALUES(1,'Ada',0),(2,42,0)");
+    var stmt = try db.prepareRead(U.select(.sqlite, &.{.name}, .id));
+    defer stmt.close();
+    for ([_]i64{ 1, 2, 3, 1 }) |id| {
+        var rows = try stmt.query(.{id});
+        defer rows.close();
+        try t.expectError(error.CursorActive, stmt.query(.{1}));
+        switch (id) {
+            1 => try t.expectEqualStrings("Ada", (try rows.next()).?.name),
+            2 => try t.expectError(error.ColumnType, rows.next()),
+            else => try t.expect(try rows.next() == null),
+        }
+    }
+    try t.expectError(error.ExpectedRead, db.prepareRead(U.returning(U.delete(.sqlite, .id), &.{.id})));
+}
+
+test "failed reconnect releases the slot and never calls user code on a broken session" {
+    const Fake = struct {
+        const Self = @This();
+        pub const PoolConfig = *State;
+        const State = struct { online: bool = true, opens: u32 = 0, closes: u32 = 0, calls: u32 = 0 };
+        state: *State,
+        pub fn open(s: *State) !Self {
+            if (!s.online) return error.ConnectionFailed;
+            s.opens += 1;
+            return .{ .state = s };
+        }
+        pub fn close(db: Self) void {
+            db.state.closes += 1;
+        }
+        pub fn healthy(_: Self) bool {
+            return false;
+        }
+        fn work(db: Self, _: void) !void {
+            db.state.calls += 1;
+        }
+    };
+    var state: Fake.State = .{};
+    {
+        var pool = try orm.Pool(Fake, 1).init(&state);
+        defer pool.deinit();
+        state.online = false;
+        try t.expectError(error.ConnectionUnavailable, pool.withConnection({}, Fake.work));
+        try t.expectEqual(0, state.calls);
+        state.online = true;
+        try pool.withConnection({}, Fake.work);
+    }
+    try t.expectEqual(1, state.calls);
+    try t.expectEqual(2, state.opens);
+    try t.expectEqual(state.opens, state.closes);
+}

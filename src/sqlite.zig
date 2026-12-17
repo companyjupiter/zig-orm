@@ -166,10 +166,15 @@ pub fn Cursor(comptime Row: type) type {
     return struct {
         db: Db,
         stmt: *c.sqlite3_stmt,
+        active: ?*bool = null,
         done: bool = false,
 
         pub fn close(self: @This()) void {
-            _ = c.sqlite3_finalize(self.stmt);
+            if (self.active) |active| {
+                _ = c.sqlite3_reset(self.stmt);
+                _ = c.sqlite3_clear_bindings(self.stmt);
+                active.* = false;
+            } else _ = c.sqlite3_finalize(self.stmt);
         }
 
         /// Text slices are borrowed until the next step or close.
@@ -377,4 +382,34 @@ fn applySteps(self: Db, comptime steps: []const [:0]const u8) !void {
     for (steps, 0..) |step, i| if (i >= version) try self.exec(step);
     try self.exec(std.fmt.comptimePrint("PRAGMA user_version={d}", .{steps.len}));
     try self.exec("COMMIT");
+}
+
+extern fn sqlite3_stmt_readonly(*c.sqlite3_stmt) c_int;
+
+pub fn prepareRead(self: Db, comptime P: type) !PreparedRead(P) {
+    const stmt = try self.compile(P);
+    errdefer _ = c.sqlite3_finalize(stmt);
+    if (sqlite3_stmt_readonly(stmt) == 0) return error.ExpectedRead;
+    if (c.sqlite3_column_count(stmt) != std.meta.fieldNames(P.Row).len) return error.ColumnCount;
+    return .{ .db = self, .stmt = stmt };
+}
+
+pub fn PreparedRead(comptime P: type) type {
+    return struct {
+        db: Db,
+        stmt: *c.sqlite3_stmt,
+        active: bool = false,
+        pub fn close(self: *@This()) void {
+            std.debug.assert(!self.active);
+            _ = c.sqlite3_finalize(self.stmt);
+            self.* = undefined;
+        }
+        pub fn query(self: *@This(), args: P.Args) !Cursor(P.Row) {
+            if (self.active) return error.CursorActive;
+            errdefer _ = c.sqlite3_clear_bindings(self.stmt);
+            try self.db.bindArgs(P, self.stmt, args);
+            self.active = true;
+            return .{ .db = self.db, .stmt = self.stmt, .active = &self.active };
+        }
+    };
 }

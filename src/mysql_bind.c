@@ -103,3 +103,9 @@ int orm_cell(MYSQL_BIND *cols, size_t i, const void **data, unsigned long *len) 
 int orm_in_transaction(const MYSQL *conn) {
     return (conn->server_status & SERVER_STATUS_IN_TRANS) != 0;
 }
+
+// The pool replaces failed sessions only between callbacks.
+int orm_disable_reconnect(MYSQL *conn) {
+    my_bool reconnect = 0;
+    return mysql_options(conn, MYSQL_OPT_RECONNECT, &reconnect);
+}

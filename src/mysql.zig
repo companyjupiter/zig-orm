@@ -45,10 +45,17 @@ fn failure(self: Db, stmt: ?*Statement, fallback: Failure) Failure {
 }
 
 pub const Config = struct { host: [:0]const u8, user: [:0]const u8, password: [:0]const u8, database: [:0]const u8, port: u16 = 3306 };
+pub const PoolConfig = Config;
+extern fn orm_disable_reconnect(*Connection) c_int;
+extern fn mysql_ping(*Connection) c_int;
+pub fn healthy(self: Db) bool {
+    return mysql_ping(self.handle) == 0 and orm_in_transaction(self.handle) == 0;
+}
 pub fn open(cfg: Config) !Db {
     for ([_][:0]const u8{ cfg.host, cfg.user, cfg.password, cfg.database }) |v| if (std.mem.findScalar(u8, v, 0) != null) return error.InvalidConfig;
     const conn = mysql_init(null) orelse return error.OutOfMemory;
     errdefer mysql_close(conn);
+    if (orm_disable_reconnect(conn) != 0) return error.InvalidConfig;
     _ = mysql_real_connect(conn, cfg.host.ptr, cfg.user.ptr, cfg.password.ptr, cfg.database.ptr, cfg.port, null, 0) orelse return error.ConnectionFailed;
     if (mysql_set_character_set(conn, "utf8mb4") != 0) return error.CharsetFailed;
     return .{ .handle = conn };
@@ -80,7 +87,7 @@ fn param(ptr: anytype) Param {
         else => @compileError("unsupported MySQL parameter"),
     } };
 }
-fn execute(self: Db, comptime P: type, args: P.Args, comptime read: bool) !*Statement {
+fn compile(self: Db, comptime P: type, comptime read: bool) !*Statement {
     if (P.dialect != .mysql and P.dialect != .mariadb) @compileError("expected MySQL or MariaDB plan");
     const stmt = mysql_stmt_init(self.handle) orelse return error.OutOfMemory;
     errdefer _ = mysql_stmt_close(stmt);
@@ -88,11 +95,19 @@ fn execute(self: Db, comptime P: type, args: P.Args, comptime read: bool) !*Stat
     if (read) {
         if (mysql_stmt_field_count(stmt) != std.meta.fieldNames(P.Row).len) return error.ColumnCount;
     } else if (mysql_stmt_field_count(stmt) != 0) return error.ExpectedWrite;
+    return stmt;
+}
+fn execute(self: Db, comptime P: type, args: P.Args, comptime read: bool) !*Statement {
+    const stmt = try self.compile(P, read);
+    errdefer _ = mysql_stmt_close(stmt);
+    try self.bindExecute(P, stmt, args);
+    return stmt;
+}
+fn bindExecute(self: Db, comptime P: type, stmt: *Statement, args: P.Args) !void {
     const fields = comptime std.meta.fieldNames(P.Args);
     var params: [fields.len]Param = undefined;
     inline for (fields, 0..) |name, i| params[i] = param(&@field(args, name));
     if (orm_execute(stmt, &params, params.len) != 0) return self.failure(stmt, error.ExecutionFailed);
-    return stmt;
 }
 pub fn run(self: Db, comptime P: type, args: P.Args) !u64 {
     const stmt = try self.execute(P, args, false);
@@ -113,7 +128,11 @@ fn base(comptime T: type) type {
 pub fn query(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
     const stmt = try self.execute(P, args, true);
     errdefer _ = mysql_stmt_close(stmt);
+    return self.cursor(P, stmt, null);
+}
+fn cursor(self: Db, comptime P: type, stmt: *Statement, active: ?*bool) !Cursor(P.Row) {
     const fields = comptime std.meta.fieldNames(P.Row);
+    if (mysql_stmt_field_count(stmt) != fields.len) return error.ColumnCount;
     var kinds: [fields.len]Kind = undefined;
     inline for (fields, 0..) |name, i| kinds[i] = switch (base(@FieldType(P.Row, name))) {
         i64 => .integer,
@@ -124,7 +143,7 @@ pub fn query(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
     };
     var cols: *Columns = undefined;
     switch (orm_columns(stmt, &kinds, kinds.len, &cols)) {
-        0 => return .{ .db = self, .stmt = stmt, .cols = cols },
+        0 => return .{ .db = self, .stmt = stmt, .cols = cols, .active = active },
         2 => return error.ColumnType,
         else => return self.failure(stmt, error.ResultFailed),
     }
@@ -134,9 +153,13 @@ pub fn Cursor(comptime Row: type) type {
         db: Db,
         stmt: *Statement,
         cols: *Columns,
+        active: ?*bool,
         done: bool = false,
         pub fn close(self: @This()) void {
-            _ = mysql_stmt_close(self.stmt);
+            if (self.active) |flag| {
+                _ = mysql_stmt_free_result(self.stmt);
+                flag.* = false;
+            } else _ = mysql_stmt_close(self.stmt);
             orm_free_columns(self.cols, std.meta.fieldNames(Row).len);
         }
         /// Text borrows the current row until the next fetch or close.
@@ -242,4 +265,30 @@ pub fn fetchOne(self: Db, allocator: std.mem.Allocator, comptime P: type, args: 
 /// Copy all rows and their text into caller-owned storage.
 pub fn fetchAll(self: Db, allocator: std.mem.Allocator, comptime P: type, args: P.Args) !owned.Result(P.Row) {
     return owned.fetch(self, allocator, P, args, false);
+}
+
+extern fn mysql_stmt_free_result(*Statement) u8;
+pub fn prepareRead(self: Db, comptime P: type) !PreparedRead(P) {
+    if (comptime !std.mem.startsWith(u8, P.sql, "SELECT ")) @compileError("expected SELECT");
+    return .{ .db = self, .stmt = try self.compile(P, true) };
+}
+pub fn PreparedRead(comptime P: type) type {
+    return struct {
+        db: Db,
+        stmt: *Statement,
+        active: bool = false,
+        pub fn close(self: *@This()) void {
+            std.debug.assert(!self.active);
+            _ = mysql_stmt_close(self.stmt);
+            self.* = undefined;
+        }
+        pub fn query(self: *@This(), args: P.Args) !Cursor(P.Row) {
+            if (self.active) return error.CursorActive;
+            errdefer _ = mysql_stmt_free_result(self.stmt);
+            try self.db.bindExecute(P, self.stmt, args);
+            const rows = try self.db.cursor(P, self.stmt, &self.active);
+            self.active = true;
+            return rows;
+        }
+    };
 }

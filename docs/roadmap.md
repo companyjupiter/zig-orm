@@ -9,4 +9,4 @@ These are development targets. The package remains 0.1.0-dev until a release is 
 | 0.3 | Fixed-capacity pool, SQLite prepared writes, versioned migrations, tracing and lock timeout | Rollback, replay, statement recovery and pool contention tests |
 | 0.4 | [SQLite performance baseline](performance.md), allocation failures and concurrent use | Compare raw and typed inserts, verify every row, stress four workers |
 
-Future work includes server-backed performance measurements, server migration tools, read statement caching and automatic pool health checks. Experimental engines remain outside the stable compatibility promise.
+The [server benchmarks](performance.md) cover PostgreSQL, MariaDB and MySQL. [Reusable reads and pool recovery](usage.md) are exercised in the driver examples. Server migration tooling remains future work. Experimental engines remain outside the stable compatibility promise.

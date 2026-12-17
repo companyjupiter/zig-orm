@@ -80,10 +80,10 @@ fn bind(stmt: *Statement, i: u64, value: anytype) !void {
     else if (T == i64 or T == u32) duckdb_bind_int64(stmt, i, value) else if (T == bool) duckdb_bind_boolean(stmt, i, value) else if (T == f64) duckdb_bind_double(stmt, i, value) else if (T == []const u8) duckdb_bind_varchar_length(stmt, i, if (value.len == 0) "" else value.ptr, value.len) else @compileError("unsupported DuckDB parameter");
     if (rc != 0) return error.BindFailed;
 }
-fn execute(self: Db, comptime P: type, args: P.Args) !Result {
+fn compile(self: Db, comptime P: type) !*Statement {
     if (P.dialect != .duckdb) @compileError("expected DuckDB plan");
     var stmt: ?*Statement = null;
-    defer duckdb_destroy_prepare(&stmt);
+    errdefer duckdb_destroy_prepare(&stmt);
     if (duckdb_prepare(self.connection, P.sql.ptr, &stmt) != 0) {
         const msg = if (stmt) |st| duckdb_prepare_error(st) else null;
         Diagnostic.record(self.diagnostic, null, if (msg) |v| std.mem.span(v) else "");
@@ -91,10 +91,18 @@ fn execute(self: Db, comptime P: type, args: P.Args) !Result {
     }
     const fields = comptime std.meta.fieldNames(P.Args);
     if (duckdb_nparams(stmt.?) != fields.len) return error.ParameterCount;
-    inline for (fields, 1..) |name, i| try bind(stmt.?, i, @field(args, name));
+    return stmt.?;
+}
+fn execute(self: Db, comptime P: type, args: P.Args) !Result {
+    var stmt: ?*Statement = try self.compile(P);
+    defer duckdb_destroy_prepare(&stmt);
+    return self.bound(P, stmt.?, args);
+}
+fn bound(self: Db, comptime P: type, stmt: *Statement, args: P.Args) !Result {
+    inline for (comptime std.meta.fieldNames(P.Args), 1..) |name, i| try bind(stmt, i, @field(args, name));
     var result = std.mem.zeroes(Result);
     errdefer duckdb_destroy_result(&result);
-    if (duckdb_execute_prepared(stmt.?, &result) != 0) return self.failure(&result);
+    if (duckdb_execute_prepared(stmt, &result) != 0) return self.failure(&result);
     return result;
 }
 pub fn run(self: Db, comptime P: type, args: P.Args) !u64 {
@@ -107,7 +115,10 @@ fn base(comptime T: type) type {
     return if (@typeInfo(T) == .optional) @typeInfo(T).optional.child else T;
 }
 pub fn query(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
-    var result = try self.execute(P, args);
+    return cursor(P, try self.execute(P, args));
+}
+fn cursor(comptime P: type, raw: Result) !Cursor(P.Row) {
+    var result = raw;
     errdefer duckdb_destroy_result(&result);
     const fields = comptime std.meta.fieldNames(P.Row);
     if (duckdb_column_count(&result) != fields.len) return error.ColumnCount;
@@ -223,4 +234,21 @@ pub fn fetchOne(self: Db, allocator: std.mem.Allocator, comptime P: type, args: 
 /// Copy all rows and their text into caller-owned storage.
 pub fn fetchAll(self: Db, allocator: std.mem.Allocator, comptime P: type, args: P.Args) !owned.Result(P.Row) {
     return owned.fetch(self, allocator, P, args, false);
+}
+
+pub fn prepareRead(self: Db, comptime P: type) !PreparedRead(P) {
+    if (comptime !std.mem.startsWith(u8, P.sql, "SELECT ")) @compileError("expected SELECT");
+    return .{ .db = self, .stmt = try self.compile(P) };
+}
+pub fn PreparedRead(comptime P: type) type {
+    return struct {
+        db: Db,
+        stmt: ?*Statement,
+        pub fn close(self: *@This()) void {
+            duckdb_destroy_prepare(&self.stmt);
+        }
+        pub fn query(self: *@This(), args: P.Args) !Cursor(P.Row) {
+            return cursor(P, try self.db.bound(P, self.stmt.?, args));
+        }
+    };
 }

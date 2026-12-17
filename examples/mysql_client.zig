@@ -4,15 +4,19 @@ const Items = orm.Model("items", struct { id: i64, name: []const u8, active: boo
 pub fn main(init: std.process.Init) !void {
     const port = try std.fmt.parseInt(u16, init.environ_map.get("ORM_PORT") orelse return error.MissingPort, 10);
     const password = try init.arena.allocator().dupeSentinel(u8, init.environ_map.get("ORM_PASSWORD") orelse return error.MissingPassword, 0);
-    var db = try orm.MySql.open(.{ .host = "127.0.0.1", .port = port, .user = "fixture", .database = "fixture", .password = password });
+    const config: orm.MySql.PoolConfig = .{ .host = "127.0.0.1", .port = port, .user = "fixture", .database = "fixture", .password = password };
+    try @import("server.zig").recovery(orm.MySql, config);
+    var db = try orm.MySql.open(config);
     defer db.close();
     var diagnostic: orm.Diagnostic = .{};
     db.diagnostic = &diagnostic;
     const engine = init.environ_map.get("ORM_ENGINE") orelse return error.MissingEngine;
     if (std.mem.eql(u8, engine, "mariadb")) {
         try @import("joins.zig").verify(db, .mariadb);
+        try @import("server.zig").bench(init.io, db, .mariadb);
     } else if (std.mem.eql(u8, engine, "mysql")) {
         try @import("joins.zig").verify(db, .mysql);
+        try @import("server.zig").bench(init.io, db, .mysql);
     } else return error.UnknownEngine;
     try db.exec("CREATE TEMPORARY TABLE items(id BIGINT PRIMARY KEY,name VARBINARY(128),active BOOLEAN,score DOUBLE) ENGINE=InnoDB");
     const Metrics = orm.Model("order", struct { id: i64, active: bool, score: ?f64 });
