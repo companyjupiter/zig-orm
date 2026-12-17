@@ -152,6 +152,18 @@ const changed = try db.run(Move, .{ new_author, title, book_id, previous_author 
 
 Bind new values first, then the required equality conditions in order. All conditions must match. The [shared example](examples/joins.zig) also uses `Books.deleteBy(d, &.{ .id, .author_id })` to avoid deleting a reassigned book. These APIs require at least one non-nullable condition field. Multiple rows can match unless the database enforces uniqueness.
 
+### Create an index
+
+```zig
+const ByAuthor = Books.createIndex(d, "books_by_author", &.{
+    .{ .field = .author_id },
+    .{ .field = .id, .direction = .desc },
+}, .{});
+_ = try db.run(ByAuthor, .{});
+```
+
+The [shared example](examples/joins.zig) creates a composite index. Use `.{ .unique = true }` for a unique index. Existing duplicate values may prevent creation. MySQL and MariaDB TEXT indexes require custom prefix-length DDL. Index creation can implicitly commit a transaction on those engines. Run it outside transaction callbacks. `checkColumns` does not inspect indexes.
+
 ## 한국어
 
 Zig 구조체에서 컴파일 시점에 SQL을 만들고 실행할 때 값을 바인딩합니다. 조회할 필드를 선택하면 해당 필드만 담은 결과 타입이 생성됩니다. 초기 개발 단계이며 Zig 0.17.1과 SQLite 3 개발 헤더 및 라이브러리가 필요합니다.
@@ -236,3 +248,7 @@ MySQL과 MariaDB는 같은 연결에서 SHOW COLUMNS로 임시 테이블까지 �
 ### 여러 조건으로 수정·삭제
 
 `Books.updateFields(d, &.{ .author_id, .title }, &.{ .id, .author_id })`에는 새 저자와 제목을 먼저 전달하고 책 ID와 기존 저자를 순서대로 전달합니다. 모든 조건이 일치하는 행만 바뀝니다. [공통 예제](examples/joins.zig)는 저자가 바뀐 뒤 이전 저자 조건으로 수정하거나 삭제하면 대상이 0건임을 확인합니다. 조건에는 NULL을 허용하지 않는 필드가 하나 이상 필요하며 고유 제약이 없으면 여러 행이 일치할 수 있습니다.
+
+### 인덱스 생성
+
+[공통 예제](examples/joins.zig)는 `Books.createIndex`로 저자 ID는 오름차순, 책 ID는 내림차순인 복합 인덱스를 생성합니다. 마지막 인자에 `.{ .unique = true }`를 지정하면 고유 인덱스를 만들며 기존 데이터에 중복이 있으면 실패할 수 있습니다. MySQL과 MariaDB에서 TEXT 인덱스는 접두사 길이를 지정하는 별도 DDL이 필요합니다. 인덱스 생성이 암묵적 커밋을 일으킬 수 있으므로 트랜잭션 콜백 밖에서 실행하세요. `checkColumns`는 인덱스를 검사하지 않습니다.
