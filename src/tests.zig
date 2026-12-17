@@ -218,3 +218,11 @@ test "nested checked filters preserve precedence and placeholder order" {
     try t.expect(try rows.next() != null);
     try t.expect(try rows.next() == null);
 }
+
+test "checked pagination validates order fields without changing the projection or bindings" {
+    const Page = U.checkedSelect(.postgres, "SELECT name FROM users WHERE (age IS NULL OR age >= ?) order by id desc limit 10 offset 5");
+    try t.expectEqualStrings("SELECT \"name\" FROM \"users\" WHERE (\"age\" IS NULL OR \"age\" >= $1) ORDER BY \"id\" DESC LIMIT 10 OFFSET 5", Page.sql);
+    try t.expect(!@hasField(Page.Row, "id") and Page.Args == @Tuple(&.{i64}));
+    const Empty = U.checkedSelect(.sqlite, "SELECT name FROM users ORDER BY name ASC LIMIT 0");
+    try t.expectEqualStrings("SELECT \"name\" FROM \"users\" ORDER BY \"name\" ASC LIMIT 0", Empty.sql);
+}

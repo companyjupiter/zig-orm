@@ -30,6 +30,13 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
         try std.testing.expectEqual(2, (try matches.next()).?.id);
         try std.testing.expect(try matches.next() == null);
     }
+    {
+        const Page = Authors.checkedSelect(d, "SELECT id FROM authors WHERE id >= ? ORDER BY id DESC LIMIT 1 OFFSET 1");
+        var rows = try db.query(Page, .{1});
+        defer rows.close();
+        try std.testing.expectEqual(1, (try rows.next()).?.id);
+        try std.testing.expect(try rows.next() == null);
+    }
     const List = Authors.join(d, Books, .left, .id, .author_id, &.{ .id, .bio }, &.{ .id, .title });
     var rows = try db.query(List, .{});
     defer rows.close();
