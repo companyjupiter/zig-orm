@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.0.1 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.1) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[v1.0.2 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.2) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 [Owned results and operations](docs/usage.md) · [Benchmarks](docs/performance.md) · [Migrations](docs/migrations.md) · [Developer tools](docs/developer.md) · [Observability](docs/observability.md)
 
@@ -86,11 +86,11 @@ sh check-types.sh
 zig build example
 ```
 
-## FIFO pool latency on main
+## FIFO pool latency in v1.0.2
 
 With 16 workers sharing four connections, each extra server probe delays callers further down the queue. When a queued caller receives a connection less than 1 ms after a successful session reset, the pool checks local driver state and avoids one redundant round trip. FIFO ordering and session resets remain in place. Idle connections and handoffs taking 1 ms or longer still get a server probe.
 
-| Database | v1.0.1 p99 (ms) | main p99 (ms) | Reduction | v1.0.1 reads/s | main reads/s |
+| Database | v1.0.1 p99 (ms) | v1.0.2 p99 (ms) | Reduction | v1.0.1 reads/s | v1.0.2 reads/s |
 |:---|---:|---:|---:|---:|---:|
 | PostgreSQL 17.5 | 9.19 | 4.20 | 54.3% | 4,566 | 6,926 |
 | MySQL 8.4.5 | 20.84 | 10.69 | 48.7% | 2,082 | 2,922 |

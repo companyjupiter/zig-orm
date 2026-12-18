@@ -95,7 +95,7 @@ The original semaphore let some workers repeatedly reacquire a connection. FIFO 
 
 기존 세마포어에서는 일부 스레드가 연결을 연이어 얻을 수 있었습니다. FIFO에서는 대기를 여러 요청이 나누어 부담합니다. 연결 4개를 16개 스레드가 공유할 때 앞선 요청마다 서버에 상태 확인을 보내면 뒤쪽 요청도 그만큼 더 기다립니다. 수정본은 초기화 성공 응답 후 1ms 미만에 인계된 연결에서만 그 응답과 드라이버 상태를 한 번 사용합니다.
 
-Apple M5 Pro, macOS 26.7.3, Docker Engine 29.4.0, Zig 0.17.1 ReleaseSafe. Both builds used the same instrumented `examples/load.zig`. A is v1.0.1 and B is the updated pool. For each engine, run A/B, B/A, A/B on one local fixture. Each run starts fresh pools at 1, 4 and 16 workers, with 2,000 calls per worker and a 10 s admission deadline. Across both builds, all 756,000 timed calls completed without error. These are new measurements, independent of the historical release runs.
+Apple M5 Pro, macOS 26.7.3, Docker Engine 29.4.0, Zig 0.17.1 ReleaseSafe. Both builds used the same instrumented `examples/load.zig`. A is v1.0.1 and B is v1.0.2. For each engine, run A/B, B/A, A/B on one local fixture. Each run starts fresh pools at 1, 4 and 16 workers, with 2,000 calls per worker and a 10 s admission deadline. Across both builds, all 756,000 timed calls completed without error. These are new measurements, independent of the historical release runs.
 
 All time columns are milliseconds. The first three p99 columns are end-to-end values in execution order for each build. Checkout includes queueing and health checks. Read includes result verification and cleanup. Return includes session reset and release. Phase values are medians of run means and do not sum to p99. Reads/s is the median throughput. Max is the largest individual latency across all three runs.
 
@@ -104,23 +104,23 @@ All time columns are milliseconds. The first three p99 columns are end-to-end va
 | Engine | Workers | Build | p99 #1 | #2 | #3 | Median p99 | Checkout | Read | Return | Reads/s | Max |
 |:---|---:|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | PostgreSQL 17.5 | 1 | v1.0.1 | 1.25 | 1.41 | 1.65 | 1.41 | 0.17 | 0.18 | 0.17 | 1,928 | 6.58 |
-| PostgreSQL 17.5 | 1 | main | 0.88 | 1.80 | 0.96 | 0.96 | 0.17 | 0.18 | 0.17 | 1,927 | 11.96 |
+| PostgreSQL 17.5 | 1 | v1.0.2 | 0.88 | 1.80 | 0.96 | 0.96 | 0.17 | 0.18 | 0.17 | 1,927 | 11.96 |
 | PostgreSQL 17.5 | 4 | v1.0.1 | 1.64 | 1.15 | 1.04 | 1.15 | 0.23 | 0.23 | 0.22 | 5,876 | 11.97 |
-| PostgreSQL 17.5 | 4 | main | 1.26 | 1.96 | 0.99 | 1.26 | 0.27 | 0.28 | 0.27 | 4,818 | 12.54 |
+| PostgreSQL 17.5 | 4 | v1.0.2 | 1.26 | 1.96 | 0.99 | 1.26 | 0.27 | 0.28 | 0.27 | 4,818 | 12.54 |
 | PostgreSQL 17.5 | 16 | v1.0.1 | 9.19 | 11.22 | 5.62 | 9.19 | 2.92 | 0.30 | 0.28 | 4,566 | 38.92 |
-| PostgreSQL 17.5 | 16 | main | 2.92 | 4.74 | 4.20 | 4.20 | 1.74 | 0.29 | 0.28 | 6,926 | 34.54 |
+| PostgreSQL 17.5 | 16 | v1.0.2 | 2.92 | 4.74 | 4.20 | 4.20 | 1.74 | 0.29 | 0.28 | 6,926 | 34.54 |
 | MySQL 8.4.5 | 1 | v1.0.1 | 2.56 | 2.90 | 1.92 | 2.56 | 0.16 | 0.36 | 0.51 | 965 | 17.67 |
-| MySQL 8.4.5 | 1 | main | 1.60 | 4.45 | 1.80 | 1.80 | 0.15 | 0.34 | 0.49 | 1,019 | 8.39 |
+| MySQL 8.4.5 | 1 | v1.0.2 | 1.60 | 4.45 | 1.80 | 1.80 | 0.15 | 0.34 | 0.49 | 1,019 | 8.39 |
 | MySQL 8.4.5 | 4 | v1.0.1 | 7.38 | 2.78 | 2.39 | 2.78 | 0.29 | 0.66 | 0.94 | 2,111 | 26.28 |
-| MySQL 8.4.5 | 4 | main | 2.62 | 2.92 | 3.20 | 2.92 | 0.30 | 0.67 | 0.95 | 2,093 | 24.10 |
+| MySQL 8.4.5 | 4 | v1.0.2 | 2.62 | 2.92 | 3.20 | 2.92 | 0.30 | 0.67 | 0.95 | 2,093 | 24.10 |
 | MySQL 8.4.5 | 16 | v1.0.1 | 20.84 | 14.34 | 21.93 | 20.84 | 6.07 | 0.66 | 0.95 | 2,082 | 53.20 |
-| MySQL 8.4.5 | 16 | main | 7.54 | 16.46 | 10.69 | 10.69 | 4.11 | 0.56 | 0.80 | 2,922 | 47.63 |
+| MySQL 8.4.5 | 16 | v1.0.2 | 7.54 | 16.46 | 10.69 | 10.69 | 4.11 | 0.56 | 0.80 | 2,922 | 47.63 |
 | MariaDB 11.4.5 | 1 | v1.0.1 | 2.87 | 1.91 | 2.55 | 2.55 | 0.18 | 0.43 | 0.59 | 833 | 12.19 |
-| MariaDB 11.4.5 | 1 | main | 2.72 | 2.78 | 1.72 | 2.72 | 0.17 | 0.38 | 0.52 | 933 | 8.40 |
+| MariaDB 11.4.5 | 1 | v1.0.2 | 2.72 | 2.78 | 1.72 | 2.72 | 0.17 | 0.38 | 0.52 | 933 | 8.40 |
 | MariaDB 11.4.5 | 4 | v1.0.1 | 5.98 | 2.55 | 3.13 | 3.13 | 0.29 | 0.65 | 0.89 | 2,183 | 17.50 |
-| MariaDB 11.4.5 | 4 | main | 4.50 | 2.48 | 3.31 | 3.31 | 0.25 | 0.56 | 0.77 | 2,522 | 26.09 |
+| MariaDB 11.4.5 | 4 | v1.0.2 | 4.50 | 2.48 | 3.31 | 3.31 | 0.25 | 0.56 | 0.77 | 2,522 | 26.09 |
 | MariaDB 11.4.5 | 16 | v1.0.1 | 18.78 | 17.56 | 18.82 | 18.78 | 5.60 | 0.62 | 0.86 | 2,259 | 61.16 |
-| MariaDB 11.4.5 | 16 | main | 9.46 | 10.11 | 10.25 | 10.11 | 4.33 | 0.60 | 0.83 | 2,776 | 42.36 |
+| MariaDB 11.4.5 | 16 | v1.0.2 | 9.46 | 10.11 | 10.25 | 10.11 | 4.33 | 0.60 | 0.83 | 2,776 | 42.36 |
 
 The direct handoff path requires a waiting caller. With four or fewer workers and four connections, no one needs to queue in this workload. Even then, run-to-run variation and instrumentation costs affect latency. One of the three MySQL pairs also showed a higher p99 at 16 workers.
 

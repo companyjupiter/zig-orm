@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.0.2
+
+### Lower p99 latency under FIFO pool contention
+
+PostgreSQL, MySQL and MariaDB pools now use a successful session reset response as a one-time health check when a queued borrower receives the connection in under 1 ms. The driver still checks local state. Idle connections and slower handoffs still get a server probe. FIFO order and session cleanup are unchanged.
+
+| Engine | v1.0.1 p99 (ms) | v1.0.2 p99 (ms) | Reduction | v1.0.1 reads/s | v1.0.2 reads/s |
+|:---|---:|---:|---:|---:|---:|
+| PostgreSQL 17.5 | 9.19 | 4.20 | 54.3% | 4,566 | 6,926 |
+| MySQL 8.4.5 | 20.84 | 10.69 | 48.7% | 2,082 | 2,922 |
+| MariaDB 11.4.5 | 18.78 | 10.11 | 46.2% | 2,259 | 2,776 |
+
+These are medians of three runs per version with 16 workers sharing four connections. Each run made 32,000 parameterized reads on local Docker using Zig 0.17.1 ReleaseSafe on Apple M5 Pro. Latency includes queueing through connection return. Reductions use unrounded measurements.
+
+**At four workers, median p99 increased by 0.11–0.18 ms** across the three engines. The optimization applies only when a borrower is waiting. Results depend on workload and scheduling.
+
+A separate verification run completed 630,000 reads across the three engines without errors and 300,000 result-allocation checks. The benchmark now reports checkout, read and return times separately.
+
+[Raw results and methodology](https://github.com/companyjupiter/zig-orm/blob/v1.0.2/docs/performance.md#fifo-handoff-latency) · [한국어 성능 결과](https://github.com/companyjupiter/zig-orm/blob/v1.0.2/README.ko.md)
+
 ## 1.0.1
 
 Managed connection pools now reserve each returned slot for the oldest queued caller. Previously, a returning worker could reclaim the slot before a waiting caller woke up. A regression test checks that a repeat borrower waits behind three queued workers.

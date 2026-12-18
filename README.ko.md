@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.0.1 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.1) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
+[v1.0.2 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.2) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
 
 [결과 소유권과 DB 운영](docs/usage.md) · [성능 측정](docs/performance.md) · [마이그레이션](docs/migrations.md) · [개발 도구](docs/developer.md) · [관측과 부하 검사](docs/observability.md)
 
@@ -74,11 +74,11 @@ sh check-types.sh
 zig build example
 ```
 
-## main의 FIFO 연결 풀 지연 시간
+## v1.0.2의 FIFO 연결 풀 지연 시간
 
 연결 4개를 스레드 16개가 공유하면 뒤쪽 요청은 앞선 요청의 연결 확인이 끝날 때까지 기다립니다. 이제 세션 초기화에 성공한 연결을 대기자에게 1ms 미만에 바로 넘기면 드라이버 상태를 확인하고 중복 서버 왕복을 한 번 줄입니다. FIFO 순서와 매회 세션 초기화는 유지합니다. 유휴 연결과 인계에 1ms 이상 걸린 연결은 서버에 다시 확인합니다.
 
-| DB | v1.0.1 p99 (ms) | main p99 (ms) | 감소율 | v1.0.1 조회/초 | main 조회/초 |
+| DB | v1.0.1 p99 (ms) | v1.0.2 p99 (ms) | 감소율 | v1.0.1 조회/초 | v1.0.2 조회/초 |
 |:---|---:|---:|---:|---:|---:|
 | PostgreSQL 17.5 | 9.19 | 4.20 | 54.3% | 4,566 | 6,926 |
 | MySQL 8.4.5 | 20.84 | 10.69 | 48.7% | 2,082 | 2,922 |
