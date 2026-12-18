@@ -12,6 +12,7 @@ pub fn main(init: std.process.Init) !void {
     var diagnostic: orm.Diagnostic = .{};
     db.diagnostic = &diagnostic;
     const engine = init.environ_map.get("ORM_ENGINE") orelse return error.MissingEngine;
+    try std.testing.expectError(error.InvalidSql, db.exec("SELECT 1 /*\x00*/"));
     if (std.mem.eql(u8, engine, "mariadb")) {
         const Pair = struct {
             pub const dialect = orm.Dialect.mariadb;
@@ -34,10 +35,12 @@ pub fn main(init: std.process.Init) !void {
             try std.testing.expectEqualStrings(args.first, row.first);
             try std.testing.expectEqualStrings(args.second, row.second);
         }
+        try @import("plan_text.zig").verify(db, .mariadb);
         try @import("joins.zig").verify(db, .mariadb);
         try @import("server.zig").bench(init.io, db, .mariadb);
         if (init.environ_map.get("ORM_ITERATIONS") != null) try @import("load.zig").run(init, orm.MySql, config, .mariadb);
     } else if (std.mem.eql(u8, engine, "mysql")) {
+        try @import("plan_text.zig").verify(db, .mysql);
         try @import("joins.zig").verify(db, .mysql);
         try @import("server.zig").bench(init.io, db, .mysql);
         if (init.environ_map.get("ORM_ITERATIONS") != null) try @import("load.zig").run(init, orm.MySql, config, .mysql);

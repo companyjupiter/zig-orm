@@ -21,6 +21,13 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
     };
     try std.testing.expectError(error.InvalidSql, db.query(Read, .{}));
     try std.testing.expectError(error.InvalidSql, db.prepareRead(Read));
+    const Comment = struct {
+        pub const dialect = d;
+        pub const Args = Read.Args;
+        pub const Row = Read.Row;
+        pub const sql: [:0]const u8 = "SELECT id FROM orm_plan_probe /*\x00*/";
+    };
+    try std.testing.expectError(error.InvalidSql, db.prepareRead(Comment));
     if (d == .postgres) {
         var clean = false;
         try std.testing.expectError(error.InvalidSql, db.fetchAndReset(std.heap.page_allocator, Read, .{}, &clean));
