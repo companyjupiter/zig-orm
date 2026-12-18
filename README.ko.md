@@ -76,6 +76,19 @@ sh check-types.sh
 zig build example
 ```
 
+## PostgreSQL 연결 획득 성능 (main)
+
+관리형 풀의 `withConnection`은 대기자가 없으면 빈 연결을 먼저 확보합니다. FIFO 인계와 세션 초기화는 유지합니다. 4스레드에서 연결 획득 P99는 **375ns에서 250ns로 33.3% 감소**했습니다.
+
+| API | 스레드 | 전체 P99 (ms) v1.0.5 → main | 변화율 | 초당 조회 수 |
+|---|---:|---:|---:|---:|
+| `withConnection` | 4 | 0.895 → 0.886 | -1.0% | 7,366 → 7,424 |
+| `withConnection` | 16 | 3.359 → 3.179 | -5.3% | 7,284 → 7,490 |
+| `pool.fetchAll` | 4 | 0.556 → 0.515 | -7.4% | 12,336 → 12,714 |
+| `pool.fetchAll` | 16 | 1.893 → 1.728 | -8.7% | 12,118 → 12,140 |
+
+연결 4개를 공유하는 로컬 Docker 환경에서 빌드별 12회 중앙값입니다. 두 빌드 합계 2,304,000건에서 오류·진입 거절·재연결은 없었습니다. 콜백의 전체 P99는 두 조건 각각 12쌍 중 5쌍에서만 낮아졌습니다. 이전 0.5% 증가의 원인을 단정하기 어렵고, 변경하지 않은 `pool.fetchAll`에서도 편차가 있었습니다. [실행별 결과와 풀 단독 측정](docs/performance.md#managed-callback-checkout)
+
 ## PostgreSQL 단일 조회 성능 (v1.0.5)
 
 연결 4개를 공유하는 풀에서 매개변수가 있는 SELECT 한 건을 실행했습니다. 새 [`pool.fetchAll`](docs/usage.md#postgresql-pool-reads)은 조회 응답을 기다리지 않고 `DISCARD ALL`을 전송합니다. FIFO 순서와 세션 초기화 확인을 유지합니다. libpq 14 이상이 필요하며 기존 `withConnection`에는 자동 적용되지 않습니다.

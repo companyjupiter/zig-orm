@@ -92,6 +92,20 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
             }
         }
 
+        // Managed releases only publish a free slot under the queue lock,
+        // and only when no waiter exists. Handoffs keep busy set. An atomic
+        // claim can therefore take a free slot but never a reservation.
+        fn checkoutCallback(self: *Self, io: std.Io) !usize {
+            if (self.waiting.load(.monotonic) == 0) {
+                for (&self.slots, 0..) |*slot, index| {
+                    if (slot.busy.load(.monotonic)) continue;
+                    if (slot.busy.cmpxchgStrong(false, true, .acquire, .monotonic) == null) return index;
+                }
+            }
+            // Recheck under the lock before queueing to avoid a missed release.
+            return self.checkout(io);
+        }
+
         fn checkout(self: *Self, io: std.Io) !usize {
             const timeout: std.Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(self.wait_ms) } };
             const deadline = timeout.toDeadline(io);
@@ -154,7 +168,10 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
             errdefer if (!admitted) {
                 _ = self.rejected.fetchAdd(1, .monotonic);
             };
-            const reserved = if (self.io) |io| try self.checkout(io) else null;
+            const reserved = if (self.io) |io|
+                if (combined) try self.checkout(io) else try self.checkoutCallback(io)
+            else
+                null;
             var unavailable = false;
             for (0..size) |offset| {
                 const index = ((reserved orelse 0) + offset) % size;
@@ -325,4 +342,37 @@ test "managed pool reuses a fresh reset once with or without a FIFO waiter" {
     try t.expect(slot.db == null and slot.reset_at == null);
     try pool.withConnection({}, Fake.work);
     try t.expectEqual(3, pool.stats().reconnects);
+}
+
+test "managed pool immediate checkout skips clock and never takes reserved slots" {
+    const t = std.testing;
+    const Fake = struct {
+        pub fn open(_: void) !@This() {
+            return .{};
+        }
+        pub fn close(_: @This()) void {}
+        fn unexpectedClock(_: ?*anyopaque, _: std.Io.Clock) std.Io.Timestamp {
+            @panic("uncontended checkout computed a wait deadline");
+        }
+    };
+    var vtable = t.io.vtable.*;
+    vtable.now = Fake.unexpectedClock;
+    var io = t.io;
+    io.vtable = &vtable;
+    var pool = try Pool(Fake, 2).initManaged(io, {}, 10);
+    defer pool.deinit();
+    const first = try pool.checkoutCallback(io);
+    const second = try pool.checkoutCallback(io);
+    try t.expect(first != second);
+    var waiter: Pool(Fake, 2).Waiter = .{};
+    pool.queue.append(&waiter.node);
+    pool.release(first);
+    try t.expect(waiter.ready.isSet());
+    try t.expectEqual(first, waiter.index);
+    pool.release(second);
+    // Even with a zero waiter count, first is still reserved until released.
+    const available = try pool.checkoutCallback(io);
+    try t.expectEqual(second, available);
+    pool.release(available);
+    pool.release(waiter.index);
 }

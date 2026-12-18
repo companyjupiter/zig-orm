@@ -384,3 +384,39 @@ The [load harness](../examples/load.zig) creates a fresh four-slot pool per row,
 | MariaDB 11.4.5 | 16 | 3110 | 80 | 0 | 80 | 4.489 | 6.589 | 24.375 |
 
 연결 4개를 고정하고 작업자별로 500회 호출했습니다. 장애 실험에서는 각 작업자가 100회마다 자신의 소켓만 한 번 끊었습니다. 315건 모두 연결을 복구했고 예상 밖 오류는 없었습니다. 처리량과 지연 시간에는 의도한 실패도 포함합니다. 로컬에서 조건마다 한 번 측정한 결과이며 서버 전체 중단이나 운영 환경의 성능을 예측하지 않습니다.
+
+## Managed callback checkout
+
+In the v1.0.4 → v1.0.5 four-worker control, median callback p99 rose about 3.5 µs. Checkout p99 moved by about 40 ns. Read and return also varied. Percentiles cannot be added or subtracted to attribute an individual spike. The old pool computed a deadline and took the queue lock even with an idle slot. The new callback path tries an atomic claim first. A failed claim falls back to the original locked check and FIFO queue. Reserved slots stay busy until handed off, and cleanup still runs before release.
+
+The table compares v1.0.5 and main on PostgreSQL 17.5. End-to-end samples are per-run p99 in **milliseconds**. Phase columns are medians of per-run p99 in **nanoseconds**. The combined read API has no separate phase timers.
+
+| API | Workers | Build | End-to-end p99 by round (ms) | Checkout (ns) | Read (ns) | Return (ns) |
+|---|---:|---|---|---:|---:|---:|
+| `withConnection` | 4 | v1.0.5 | 1.042, 0.938, 0.861, 1.014, 0.991, 0.719, 0.702, 0.929, 2.269, 0.771, 0.792, 0.729 | 375.0 | 475,167.0 | 461,895.5 |
+| `withConnection` | 4 | main | 0.953, 0.890, 0.938, 0.710, 0.807, 0.745, 0.703, 1.012, 1.107, 0.807, 1.093, 0.882 | 250.0 | 476,062.5 | 452,937.5 |
+| `withConnection` | 16 | v1.0.5 | 3.920, 3.163, 3.336, 4.613, 2.574, 2.563, 3.062, 6.522, 4.462, 2.521, 3.611, 3.382 | 2,551,249.5 | 492,708.0 | 470,604.0 |
+| `withConnection` | 16 | main | 2.765, 3.490, 3.269, 5.190, 2.785, 2.764, 2.768, 5.930, 5.031, 2.642, 5.748, 3.089 | 2,315,812.5 | 446,229.0 | 419,708.5 |
+| `pool.fetchAll` | 4 | v1.0.5 | 0.485, 0.559, 0.502, 0.579, 0.479, 0.455, 0.517, 0.685, 0.554, 0.623, 0.820, 0.597 | — | — | — |
+| `pool.fetchAll` | 4 | main | 0.460, 0.502, 0.513, 0.650, 0.506, 0.451, 0.517, 0.564, 0.560, 0.488, 0.530, 0.544 | — | — | — |
+| `pool.fetchAll` | 16 | v1.0.5 | 2.531, 1.816, 1.882, 1.403, 1.909, 1.825, 1.710, 1.998, 2.048, 1.904, 1.913, 1.631 | — | — | — |
+| `pool.fetchAll` | 16 | main | 1.785, 1.668, 2.686, 1.679, 1.581, 1.728, 1.692, 1.880, 1.861, 1.728, 4.190, 1.673 | — | — | — |
+
+The README compares medians of unrounded values. The median paired differences (main minus v1.0.5) for callbacks were +13.8 µs at four workers and +160.9 µs at sixteen. Only five pairs at each count favored main. This does not establish a consistent end-to-end speedup. The pipeline path was unchanged and its observed differences illustrate the variability. Earlier experiments changing the shared checkout and wakeup paths produced mixed results and were discarded.
+
+기존 0.5% 증가분을 연결 획득 비용만으로 설명할 수 없습니다. 4스레드에서 이번 연결 획득 P99는 375ns에서 250ns로 감소했지만 실제 조회와 반환의 편차가 더 큽니다. 빌드별 중앙값은 낮아졌으나 같은 회차끼리 비교한 전체 P99 차이의 중앙값은 4스레드에서 +13.8µs, 16스레드에서 +160.9µs였습니다. 두 조건 모두 일관된 전체 지연 개선을 확인하기는 어렵습니다.
+
+### Reproduce the comparison
+
+Use the [server build](#server-pool-load) with Zig 0.17.1 ReleaseSafe and libpq 16 on Apple M5 Pro, macOS 26.7.3. Keep the same PostgreSQL Docker fixture alive for both binaries on loopback. In each of twelve rounds run callback 4, pipeline 16, callback 16 and pipeline 4 in that order. Within each condition run v1.0.5 first on odd rounds and main first on even rounds. Set `ORM_SOAK_CYCLES=100`, keep the 10 s wait limit, and use `ORM_LOAD_WORKERS=4 ORM_ITERATIONS=4000` or `ORM_LOAD_WORKERS=16 ORM_ITERATIONS=2000`. Set `ORM_PG_PIPELINE=1` only for pipeline runs and unset it for callbacks. The bound query is `SELECT $1::text`. A separate run with `ORM_DISCONNECT_SWEEP=1 ORM_ITERATIONS=1000` recovered all 210 injected disconnects with zero read errors or rejections.
+
+### Pool-only control
+
+Run the same [standalone benchmark](../examples/pool_checkout.zig) against each revision's pool, alternating order for twelve pairs. Four workers each issue 100,000 empty callbacks on four slots. This measures checkout, an empty callback and release under intense lock contention. It excludes SQL, allocation of query results and session reset. Median p99 fell from 17.250 to 10.125 µs (41.3%) with all twelve pairs favoring main. These timings do not predict database latency.
+
+```sh
+zig build-exe -OReleaseSafe --dep pool -Mroot=examples/pool_checkout.zig -Mpool=src/pool.zig -femit-bin=/tmp/orm-checkout
+/tmp/orm-checkout
+```
+
+DB 통신과 세션 초기화를 제외한 풀 단독 측정에서 4스레드가 각각 빈 콜백을 10만 번 호출했습니다. 획득부터 반환까지 P99 중앙값은 17.250µs에서 10.125µs로 41.3% 감소했습니다. 실제 DB 조회보다 잠금 경합이 강한 조건입니다.

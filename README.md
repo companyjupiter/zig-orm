@@ -88,6 +88,19 @@ sh check-types.sh
 zig build example
 ```
 
+## PostgreSQL checkout on main
+
+Managed `withConnection` calls can claim an idle connection directly when nobody is waiting. FIFO handoff and session cleanup still apply. With four workers, **checkout p99 fell 33.3% from 375 to 250 ns**.
+
+| API | Workers | End-to-end p99 (ms) v1.0.5 → main | Change | Reads/s |
+|---|---:|---:|---:|---:|
+| `withConnection` | 4 | 0.895 → 0.886 | -1.0% | 7,366 → 7,424 |
+| `withConnection` | 16 | 3.359 → 3.179 | -5.3% | 7,284 → 7,490 |
+| `pool.fetchAll` | 4 | 0.556 → 0.515 | -7.4% | 12,336 → 12,714 |
+| `pool.fetchAll` | 16 | 1.893 → 1.728 | -8.7% | 12,118 → 12,140 |
+
+Medians of 12 runs per build on local Docker with four connections. All 2,304,000 reads across both builds completed without errors, rejections or reconnects. Callback p99 was lower in only 5 of 12 pairs at each worker count. The earlier 0.5% increase has no confirmed cause. The unchanged `pool.fetchAll` path also varied. See [individual results and the pool-only control](docs/performance.md#managed-callback-checkout).
+
 ## Single PostgreSQL reads in v1.0.5
 
 For one bound SELECT, [`pool.fetchAll`](docs/usage.md#postgresql-pool-reads) sends `DISCARD ALL` before waiting for the read response. FIFO admission and confirmed session reset still apply. This opt-in API requires libpq 14+. Existing `withConnection` callbacks keep their separate reset.
