@@ -846,3 +846,21 @@ test "cursor applies to the entire OR group and resumes inside duplicate sort ke
     defer last.close();
     try t.expect(try last.next() == null);
 }
+
+test "SQLite DDL never inherits affected rows and triggers stay excluded" {
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    _ = try db.run(U.createTable(.sqlite, .{}), .{});
+    try db.exec("CREATE TABLE audit(id INTEGER); CREATE TRIGGER log_user AFTER INSERT ON users BEGIN INSERT INTO audit VALUES(new.id); END;");
+    try t.expectEqual(2, try db.run(U.insertMany(.sqlite, 2), .{ 1, "one", null, 2, "two", 20 }));
+    const Index = U.createIndex(.sqlite, "by_name", &.{.{ .field = .name }}, .{});
+    try t.expectEqual(0, try db.run(Index, .{}));
+    var write = try db.prepareWrite(U.update(.sqlite, .age, .id));
+    defer write.close();
+    try t.expectEqual(1, try write.run(.{ 21, 2 }));
+    const Other = U.createIndex(.sqlite, "by_age", &.{.{ .field = .age }}, .{});
+    var ddl = try db.prepareWrite(Other);
+    defer ddl.close();
+    try t.expectEqual(0, try ddl.run(.{}));
+    try t.expectEqual(0, try write.run(.{ 22, 99 }));
+}

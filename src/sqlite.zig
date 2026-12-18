@@ -149,7 +149,15 @@ fn runImpl(self: Db, comptime Plan: type, args: Plan.Args) !usize {
     const stmt = try self.prepare(Plan, args);
     defer _ = c.sqlite3_finalize(stmt);
     if (c.sqlite3_column_count(stmt) != 0) return error.ExpectedWrite;
+    return self.stepWrite(stmt);
+}
+
+fn stepWrite(self: Db, stmt: *c.sqlite3_stmt) !usize {
+    // sqlite3_changes retains the last DML count after DDL. Use the cumulative
+    // counter only as a change signal, never as a delta (it includes triggers).
+    const before = c.sqlite3_total_changes(self.handle);
     if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return self.failure(error.WriteFailed);
+    if (c.sqlite3_total_changes(self.handle) == before) return 0;
     return @intCast(c.sqlite3_changes(self.handle));
 }
 
@@ -411,8 +419,7 @@ pub fn PreparedWrite(comptime P: type) type {
                 _ = c.sqlite3_clear_bindings(self.stmt);
             }
             try self.db.bindArgs(P, self.stmt, args);
-            if (c.sqlite3_step(self.stmt) != c.SQLITE_DONE) return self.db.failure(error.WriteFailed);
-            return @intCast(c.sqlite3_changes(self.db.handle));
+            return self.db.stepWrite(self.stmt);
         }
     };
 }

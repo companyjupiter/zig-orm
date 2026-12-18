@@ -17,6 +17,7 @@ pub extern fn sqlite3_prepare_v2(DB, [*:0]const u8, c_int, *?Stmt, ?*[*:0]const 
 pub extern fn sqlite3_finalize(Stmt) c_int;
 pub extern fn sqlite3_step(Stmt) c_int;
 pub extern fn sqlite3_changes(DB) c_int;
+pub extern fn sqlite3_total_changes(DB) c_int;
 pub extern fn sqlite3_bind_parameter_count(Stmt) c_int;
 pub extern fn sqlite3_bind_null(Stmt, c_int) c_int;
 pub extern fn sqlite3_bind_int(Stmt, c_int, c_int) c_int;

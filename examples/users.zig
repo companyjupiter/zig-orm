@@ -12,7 +12,9 @@ pub fn main() !void {
         pub const sql = "INSERT INTO users VALUES(1,'first',NULL); DELETE FROM users";
     };
     try std.testing.expectError(error.MultipleStatements, db.run(InvalidBatch, .{}));
-    _ = try db.run(Users.insert(.sqlite), .{ 1, "Ada", null });
+    try std.testing.expectEqual(1, try db.run(Users.insert(.sqlite), .{ 1, "Ada", null }));
+    const ByName = Users.createIndex(.sqlite, "users_by_name", &.{.{ .field = .name }}, .{});
+    try std.testing.expectEqual(0, try db.run(ByName, .{}));
     try @import("totals.zig").verify(db, .sqlite, Users);
     _ = try db.run(Users.onConflict(.sqlite, &.{.id}, &.{.age}), .{ 1, "ignored", 36 });
     {
