@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.0.3 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.3) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
+[v1.0.4 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.4) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
 
 [결과 소유권과 DB 운영](docs/usage.md) · [성능 측정](docs/performance.md) · [마이그레이션](docs/migrations.md) · [개발 도구](docs/developer.md) · [관측과 부하 검사](docs/observability.md)
 
@@ -74,11 +74,11 @@ sh check-types.sh
 zig build example
 ```
 
-## PostgreSQL과 MariaDB 연결 풀 성능 (main)
+## PostgreSQL과 MariaDB 연결 풀 성능 (v1.0.4)
 
-연결 4개를 공유하며 매개변수 조회 한 건을 처리한 시간입니다. P99에는 FIFO 대기, 조회, 세션 초기화가 포함됩니다. 각 조건에서 v1.0.3과 main을 교차 실행한 중앙값입니다. 빌드별로 PostgreSQL은 4회, MariaDB는 6회 측정했습니다.
+연결 4개를 공유하며 매개변수 조회 한 건을 처리한 시간입니다. P99에는 FIFO 대기, 조회, 세션 초기화가 포함됩니다. 각 조건에서 v1.0.3과 v1.0.4를 교차 실행한 중앙값입니다. 빌드별로 PostgreSQL은 4회, MariaDB는 6회 측정했습니다.
 
-| DB | 스레드 | P99 (ms) v1.0.3 → main | 변화율 | 초당 조회 수 v1.0.3 → main |
+| DB | 스레드 | P99 (ms) v1.0.3 → v1.0.4 | 변화율 | 초당 조회 수 v1.0.3 → v1.0.4 |
 |---|---:|---:|---:|---:|
 | PostgreSQL 17.5 | 4 | 0.829 → 0.725 | -12.5% | 8,270 → 8,553 |
 | PostgreSQL 17.5 | 16 | 2.255 → 2.195 | -2.7% | 9,736 → 9,939 |

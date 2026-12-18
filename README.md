@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.0.3 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.3) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[v1.0.4 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.4) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 [Owned results and operations](docs/usage.md) · [Benchmarks](docs/performance.md) · [Migrations](docs/migrations.md) · [Developer tools](docs/developer.md) · [Observability](docs/observability.md)
 
@@ -86,11 +86,11 @@ sh check-types.sh
 zig build example
 ```
 
-## PostgreSQL and MariaDB pool latency on main
+## PostgreSQL and MariaDB pool latency in v1.0.4
 
 Four connections served bound reads. End-to-end p99 includes FIFO checkout, query and session cleanup. Each figure is the median per build (four runs for PostgreSQL and six for MariaDB), alternating build order between pairs.
 
-| Database | Workers | p99 (ms) v1.0.3 → main | Change | Reads/s v1.0.3 → main |
+| Database | Workers | p99 (ms) v1.0.3 → v1.0.4 | Change | Reads/s v1.0.3 → v1.0.4 |
 |---|---:|---:|---:|---:|
 | PostgreSQL 17.5 | 4 | 0.829 → 0.725 | -12.5% | 8,270 → 8,553 |
 | PostgreSQL 17.5 | 16 | 2.255 → 2.195 | -2.7% | 9,736 → 9,939 |

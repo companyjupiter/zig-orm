@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.0.4
+
+### PostgreSQL and MariaDB pool latency
+
+PostgreSQL now uses the simple query protocol for fixed control commands and health probes, retaining rollback and `DISCARD ALL`. MariaDB 11.4 checks database, character sets and collation after reset and skips redundant restoration when they match. Simple parameterized MariaDB reads can send prepare and execute together. FIFO admission and session isolation remain in place.
+
+| Database | Workers | p99 (ms) v1.0.3 → v1.0.4 | Change | Reads/s v1.0.3 → v1.0.4 |
+|---|---:|---:|---:|---:|
+| PostgreSQL 17.5 | 4 | 0.829 → 0.725 | -12.5% | 8,270 → 8,553 |
+| PostgreSQL 17.5 | 16 | 2.255 → 2.195 | -2.7% | 9,736 → 9,939 |
+| MariaDB 11.4.5 | 4 | 1.933 → 1.323 | -31.6% | 3,065 → 4,719 |
+| MariaDB 11.4.5 | 16 | 7.199 → 4.984 | -30.8% | 3,174 → 4,792 |
+
+These are medians of four PostgreSQL runs and six MariaDB runs per build and worker count on local Docker with four pooled connections (Apple M5 Pro, Zig 0.17.1 ReleaseSafe). End-to-end latency includes checkout, a bound read and session cleanup. Percentages use unrounded values. Both builds together completed 960,000 timed reads with zero errors, rejections or reconnects. Results vary across runs, particularly for PostgreSQL at 16 workers.
+
+### 연결 풀 성능 개선
+
+v1.0.3 대비 전체 P99가 4스레드와 16스레드에서 각각 PostgreSQL은 12.5%와 2.7%, MariaDB는 31.6%와 30.8% 감소했습니다. FIFO 순서와 세션 격리를 유지했습니다. 로컬 Docker에서 측정한 중앙값이며 운영 환경에 따라 달라질 수 있습니다.
+
+[Individual runs and methodology](https://github.com/companyjupiter/zig-orm/blob/v1.0.4/docs/performance.md#postgresql-and-mariadb-pool-latency) · [한국어 성능 결과](https://github.com/companyjupiter/zig-orm/blob/v1.0.4/README.ko.md)
+
 ## 1.0.3
 
 ### Lower MySQL pool latency

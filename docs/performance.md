@@ -299,13 +299,13 @@ PostgreSQL used extended query messages even for fixed commands. The simple prot
 | Database | Workers | Build | End-to-end p99 by run (ms) | Checkout p99 (ms) | Read p99 (ms) | Return p99 (ms) |
 |---|---:|---|---|---:|---:|---:|
 | PostgreSQL 17.5 | 4 | v1.0.3 | 0.819, 0.838, 0.913, 0.657 | 0.00027 | 0.45960 | 0.43110 |
-| PostgreSQL 17.5 | 4 | main | 0.745, 0.761, 0.705, 0.610 | 0.00029 | 0.40717 | 0.37638 |
+| PostgreSQL 17.5 | 4 | v1.0.4 | 0.745, 0.761, 0.705, 0.610 | 0.00029 | 0.40717 | 0.37638 |
 | PostgreSQL 17.5 | 16 | v1.0.3 | 2.274, 2.236, 2.224, 2.330 | 1.71085 | 0.32208 | 0.30956 |
-| PostgreSQL 17.5 | 16 | main | 2.338, 2.135, 2.029, 2.254 | 1.67504 | 0.31577 | 0.29473 |
+| PostgreSQL 17.5 | 16 | v1.0.4 | 2.338, 2.135, 2.029, 2.254 | 1.67504 | 0.31577 | 0.29473 |
 | MariaDB 11.4.5 | 4 | v1.0.3 | 2.325, 1.825, 1.893, 2.026, 1.973, 1.821 | 0.00042 | 0.85498 | 1.16969 |
-| MariaDB 11.4.5 | 4 | main | 1.449, 1.327, 1.398, 1.006, 1.319, 1.194 | 0.00033 | 0.58462 | 0.86198 |
+| MariaDB 11.4.5 | 4 | v1.0.4 | 1.449, 1.327, 1.398, 1.006, 1.319, 1.194 | 0.00033 | 0.58462 | 0.86198 |
 | MariaDB 11.4.5 | 16 | v1.0.3 | 7.077, 6.838, 6.532, 7.952, 7.646, 7.321 | 5.31883 | 0.82798 | 1.10287 |
-| MariaDB 11.4.5 | 16 | main | 5.096, 4.872, 4.358, 4.349, 7.720, 8.097 | 3.68767 | 0.56719 | 0.84392 |
+| MariaDB 11.4.5 | 16 | v1.0.4 | 5.096, 4.872, 4.358, 4.349, 7.720, 8.097 | 3.68767 | 0.56719 | 0.84392 |
 
 A reset-only MariaDB prototype reduced return p99 in a separate 12-pair trial but overall p99 changed by −18.4% at four workers and +9.9% at 16. At 16 workers read p99 rose from 0.903 to 1.099 ms and checkout from 5.968 to 6.375 ms. We then used Connector/C direct execution for simple parameterized MariaDB SELECTs to avoid waiting for a separate prepare response. The table compares this combined implementation with a fresh v1.0.3 baseline.
 
@@ -313,6 +313,6 @@ MariaDB 초기화만 개선한 별도 실험에서는 첫 4회 전체 P99가 4�
 
 Phase values are medians of per-run percentiles and cannot be added. The runs overlap in some conditions, particularly PostgreSQL with 16 workers. These local samples cannot isolate every source of variation. README changes use unrounded medians.
 
-Use the [focused harness](#reproduce-a-focused-run) with Zig 0.17.1 ReleaseSafe, Connector/C 3.4.12 and the standard Docker fixtures on loopback (Apple M5 Pro, macOS 26.7.3, Docker Engine 29.4.0). In each fixture run both binaries before cleanup, preserving the script's connection variables. Use v1.0.3 as A and main as B in order AB, BA, AB, BA for PostgreSQL and AB, BA, AB, BA, AB, BA for MariaDB. Set `ORM_SOAK_CYCLES=100`, keep the 10 s wait limit and run `ORM_LOAD_WORKERS=4 ORM_ITERATIONS=4000` then `ORM_LOAD_WORKERS=16 ORM_ITERATIONS=2000`. Each build handled 480,000 timed calls.
+Use the [focused harness](#reproduce-a-focused-run) with Zig 0.17.1 ReleaseSafe, Connector/C 3.4.12 and the standard Docker fixtures on loopback (Apple M5 Pro, macOS 26.7.3, Docker Engine 29.4.0). In each fixture run both binaries before cleanup, preserving the script's connection variables. Use v1.0.3 as A and v1.0.4 as B in order AB, BA, AB, BA for PostgreSQL and AB, BA, AB, BA, AB, BA for MariaDB. Set `ORM_SOAK_CYCLES=100`, keep the 10 s wait limit and run `ORM_LOAD_WORKERS=4 ORM_ITERATIONS=4000` then `ORM_LOAD_WORKERS=16 ORM_ITERATIONS=2000`. Each build handled 480,000 timed calls.
 
 각 DB에서 동일 컨테이너를 유지하며 위 순서로 빌드를 교차 실행했습니다. 구간별 P99는 실행별 백분위수의 중앙값으로 서로 더할 수 없습니다. 특히 PostgreSQL 16스레드는 측정 범위가 겹치므로 매번 같은 개선폭을 기대하기 어렵습니다.
