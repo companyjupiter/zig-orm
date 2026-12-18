@@ -752,3 +752,31 @@ test "managed pool hands a released slot to queued workers before a repeat borro
     try t.expectEqual(0, pool.stats().rejected);
     try t.expectEqual(5, pool.stats().acquired);
 }
+
+test "SQLite rejects a second statement before stepping a custom plan" {
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    try db.exec("CREATE TABLE logs(id INTEGER PRIMARY KEY); INSERT INTO logs VALUES(1)");
+    const Write = struct {
+        pub const Args = @Tuple(&.{});
+        pub const sql = "DELETE FROM logs; /* another command */ INSERT INTO logs VALUES(2)";
+    };
+    try t.expectError(error.MultipleStatements, db.run(Write, .{}));
+    try t.expectError(error.MultipleStatements, db.prepareWrite(Write));
+    const Read = struct {
+        pub const Args = @Tuple(&.{});
+        pub const Row = struct { id: i64 };
+        pub const sql = "SELECT id FROM logs; -- note\n SELECT 2";
+    };
+    try t.expectError(error.MultipleStatements, db.query(Read, .{}));
+    try t.expectError(error.MultipleStatements, db.prepareRead(Read));
+    const Single = struct {
+        pub const Args = @Tuple(&.{});
+        pub const Row = struct { id: i64 };
+        pub const sql = "SELECT id FROM logs WHERE ';' = ';'; ; /* ; */ -- end\n";
+    };
+    var rows = try db.query(Single, .{});
+    defer rows.close();
+    try t.expectEqual(1, (try rows.next()).?.id);
+    try t.expect(try rows.next() == null);
+}

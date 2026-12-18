@@ -72,15 +72,34 @@ pub fn exec(self: Db, sql: [:0]const u8) !void {
         return self.failure(error.ExecFailed);
 }
 
+// SQLite already parsed the first statement, including quoted semicolons and
+// trigger bodies. Never prepare the tail: some PRAGMAs act during preparation.
+fn emptyTail(tail: []const u8) bool {
+    var rest = tail;
+    while (true) {
+        rest = std.mem.trimStart(u8, rest, " ;\t\n\r\x0c");
+        if (rest.len == 0) return true;
+        if (std.mem.startsWith(u8, rest, "--")) {
+            const end = std.mem.findScalar(u8, rest, '\n') orelse return true;
+            rest = rest[end + 1 ..];
+        } else if (std.mem.startsWith(u8, rest, "/*")) {
+            const end = std.mem.find(u8, rest[2..], "*/") orelse return true;
+            rest = rest[end + 4 ..];
+        } else return false;
+    }
+}
+
 fn compile(self: Db, comptime Plan: type) !*c.sqlite3_stmt {
     if (@hasDecl(Plan, "dialect") and Plan.dialect != .sqlite) @compileError("expected SQLite plan");
     var ptr: ?*c.sqlite3_stmt = null;
     const sql: [:0]const u8 = Plan.sql;
     if (comptime std.mem.findScalar(u8, sql, 0) != null) return error.InvalidSql;
-    if (c.sqlite3_prepare_v2(self.handle, sql.ptr, -1, &ptr, null) != c.SQLITE_OK)
+    var tail: [*:0]const u8 = undefined;
+    if (c.sqlite3_prepare_v2(self.handle, sql.ptr, -1, &ptr, &tail) != c.SQLITE_OK)
         return self.failure(error.PrepareFailed);
     const stmt = ptr orelse return error.EmptyStatement;
     errdefer _ = c.sqlite3_finalize(stmt);
+    if (!emptyTail(std.mem.span(tail))) return error.MultipleStatements;
     if (c.sqlite3_bind_parameter_count(stmt) != std.meta.fieldNames(Plan.Args).len) return error.ParameterCount;
     return stmt;
 }

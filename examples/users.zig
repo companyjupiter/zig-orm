@@ -6,6 +6,12 @@ pub fn main() !void {
     defer db.close();
     try @import("joins.zig").verify(db, .sqlite);
     try db.exec("CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INTEGER)");
+    // Custom plans accept one statement. A trailing command rejects the entire plan.
+    const InvalidBatch = struct {
+        pub const Args = @Tuple(&.{});
+        pub const sql = "INSERT INTO users VALUES(1,'first',NULL); DELETE FROM users";
+    };
+    try std.testing.expectError(error.MultipleStatements, db.run(InvalidBatch, .{}));
     _ = try db.run(Users.insert(.sqlite), .{ 1, "Ada", null });
     try @import("totals.zig").verify(db, .sqlite, Users);
     _ = try db.run(Users.onConflict(.sqlite, &.{.id}, &.{.age}), .{ 1, "ignored", 36 });
