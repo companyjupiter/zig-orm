@@ -26,6 +26,10 @@ extern fn PQgetlength(*Result, c_int, c_int) c_int;
 extern fn PQgetvalue(*Result, c_int, c_int) [*]const u8;
 
 pub const PoolConfig = [:0]const u8;
+/// Local check only after an acknowledged pool reset.
+pub fn healthyAfterReset(self: Db) bool {
+    return PQstatus(self.handle) == 0 and PQtransactionStatus(self.handle) == .idle;
+}
 pub fn healthy(self: Db) bool {
     if (PQtransactionStatus(self.handle) != .idle) return false;
     const r = PQexecParams(self.handle, "SELECT 1", 0, &.{}, &.{}, &.{}, &.{}, 1) orelse return false;

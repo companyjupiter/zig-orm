@@ -6,7 +6,28 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
     return struct {
         const Self = @This();
         const Counter = std.atomic.Value(usize);
-        const Slot = struct { busy: std.atomic.Value(bool) = .init(false), db: ?Driver, retry_at: i64 = 0, delay_ms: u32 = 100 };
+        const ResetProbe = @hasDecl(Driver, "healthyAfterReset") and @hasDecl(Driver, "resetSession");
+        const Slot = struct {
+            busy: std.atomic.Value(bool) = .init(false),
+            db: ?Driver,
+            retry_at: i64 = 0,
+            delay_ms: u32 = 100,
+            reset_at: if (ResetProbe) ?std.Io.Timestamp else void = if (ResetProbe) null else {},
+
+            fn healthy(slot: *Slot, io: ?std.Io) bool {
+                const db = slot.db.?;
+                // Only a successful server reset handed straight to a queued
+                // borrower counts as a probe. Limit scheduler delay to 1 ms.
+                if (ResetProbe) {
+                    if (slot.reset_at) |at| {
+                        slot.reset_at = null;
+                        if (at.durationTo(std.Io.Timestamp.now(io.?, .awake)).toNanoseconds() < std.time.ns_per_ms)
+                            return db.healthyAfterReset();
+                    }
+                }
+                return db.healthy();
+            }
+        };
         const Network = @hasDecl(Driver, "PoolConfig");
         const Waiter = struct {
             node: std.DoublyLinkedList.Node = .{},
@@ -66,7 +87,10 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
                 const waiter: *Waiter = @fieldParentPtr("node", node);
                 waiter.index = index;
                 waiter.ready.set(io);
-            } else self.slots[index].busy.store(false, .release);
+            } else {
+                if (ResetProbe) self.slots[index].reset_at = null;
+                self.slots[index].busy.store(false, .release);
+            }
         }
 
         fn checkout(self: *Self, io: std.Io) !usize {
@@ -122,7 +146,7 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
                     // A failed session may still hold locks and count toward the
                     // server connection limit. Retire it before opening another.
                     if (slot.db) |db| {
-                        if (!db.healthy()) {
+                        if (!slot.healthy(self.io)) {
                             db.close();
                             slot.db = null;
                         }
@@ -164,6 +188,9 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
                         try result;
                         return err;
                     };
+                    if (ResetProbe) {
+                        if (self.io) |io| slot.reset_at = std.Io.Timestamp.now(io, .awake);
+                    }
                 }
                 return result;
             }
@@ -171,4 +198,69 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
             return error.PoolExhausted;
         }
     };
+}
+
+test "reset acknowledgement is single-use and only survives direct FIFO handoff" {
+    const t = std.testing;
+    const Fake = struct {
+        const Self = @This();
+        const Counts = struct { probes: usize = 0, local: usize = 0, fail: bool = false };
+        pub const PoolConfig = *Counts;
+        counts: PoolConfig,
+        pub fn open(c: PoolConfig) !Self {
+            return .{ .counts = c };
+        }
+        pub fn close(_: Self) void {}
+        pub fn healthy(db: Self) bool {
+            db.counts.probes += 1;
+            return true;
+        }
+        pub fn healthyAfterReset(db: Self) bool {
+            db.counts.local += 1;
+            return true;
+        }
+        pub fn resetSession(db: Self, _: PoolConfig) !void {
+            if (db.counts.fail) return error.ResetFailed;
+        }
+        fn work(_: Self, _: void) !void {}
+        fn now(_: ?*anyopaque, _: std.Io.Clock) std.Io.Timestamp {
+            return .zero;
+        }
+    };
+    const P = Pool(Fake, 1);
+    var counts: Fake.Counts = .{};
+    var pool = try P.initManaged(t.io, &counts, 1000);
+    defer pool.deinit();
+    const slot = &pool.slots[0];
+    try pool.withConnection({}, Fake.work);
+    try t.expect(slot.reset_at == null);
+    try pool.withConnection({}, Fake.work);
+    try t.expectEqual(2, counts.probes);
+
+    // Emulate a parked waiter so we can inspect the slot before it wakes.
+    var waiter: P.Waiter = .{};
+    pool.queue.append(&waiter.node);
+    try pool.withConnection({}, Fake.work);
+    try t.expect(waiter.ready.isSet());
+    try t.expectEqual(0, waiter.index);
+    try t.expect(slot.reset_at != null);
+    var clock = t.io.vtable.*;
+    clock.now = Fake.now;
+    const frozen: std.Io = .{ .userdata = null, .vtable = &clock };
+    slot.reset_at = std.Io.Timestamp.zero.subDuration(.fromMilliseconds(1));
+    try t.expect(slot.healthy(frozen));
+    try t.expectEqual(4, counts.probes);
+    try t.expectEqual(0, counts.local);
+    try t.expect(slot.reset_at == null);
+    slot.reset_at = .zero;
+    try t.expect(slot.healthy(frozen));
+    try t.expectEqual(1, counts.local);
+    try t.expect(slot.reset_at == null);
+    try t.expect(slot.healthy(t.io));
+    try t.expectEqual(1, counts.local);
+    pool.release(waiter.index);
+
+    counts.fail = true;
+    try t.expectError(error.ResetFailed, pool.withConnection({}, Fake.work));
+    try t.expect(slot.db == null and slot.reset_at == null);
 }

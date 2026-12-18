@@ -9,6 +9,10 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect) type {
             errors: usize = 0,
             gate: *std.atomic.Value(bool),
 
+            before_ns: u64 = 0,
+            read_ns: u64 = 0,
+            after_ns: u64 = 0,
+
             fn read(db: Driver, allocator: std.mem.Allocator) !void {
                 const Plan = struct {
                     pub const dialect = dialect_id;
@@ -20,16 +24,34 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect) type {
                 defer result.deinit();
                 if (result.rows.len != 1 or !std.mem.eql(u8, result.rows[0].value, "stress")) return error.WrongResult;
             }
+            const Timing = struct {
+                io: std.Io,
+                entered: std.Io.Timestamp = undefined,
+                finished: std.Io.Timestamp = undefined,
+            };
+            fn timedRead(db: Driver, timing: *Timing) !void {
+                timing.entered = std.Io.Timestamp.now(timing.io, .awake);
+                try read(db, std.heap.page_allocator);
+                timing.finished = std.Io.Timestamp.now(timing.io, .awake);
+            }
+
             fn run(self: *Worker) void {
                 const io = self.pool.io.?;
                 while (!self.gate.load(.acquire)) std.Thread.yield() catch {};
                 for (self.times) |*ns| {
                     const start = std.Io.Timestamp.now(io, .awake);
-                    self.pool.withConnection(std.heap.page_allocator, read) catch |err| {
+                    var timing = Timing{ .io = io };
+                    if (self.pool.withConnection(&timing, timedRead)) {
+                        const end = std.Io.Timestamp.now(io, .awake);
+                        ns.* = @intCast(start.durationTo(end).toNanoseconds());
+                        self.before_ns += @intCast(start.durationTo(timing.entered).toNanoseconds());
+                        self.read_ns += @intCast(timing.entered.durationTo(timing.finished).toNanoseconds());
+                        self.after_ns += @intCast(timing.finished.durationTo(end).toNanoseconds());
+                    } else |err| {
                         if (self.errors == 0) std.debug.print("first worker error: {s}\n", .{@errorName(err)});
                         self.errors += 1;
-                    };
-                    ns.* = @intCast(start.durationTo(std.Io.Timestamp.now(io, .awake)).toNanoseconds());
+                        ns.* = @intCast(start.durationTo(std.Io.Timestamp.now(io, .awake)).toNanoseconds());
+                    }
                 }
             }
         };
@@ -58,7 +80,16 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect) type {
             std.mem.sort(i64, samples, {}, std.sort.asc(i64));
             const stats = pool.stats();
             var errors: usize = 0;
-            for (workers[0..n]) |worker| errors += worker.errors;
+            var before: u64 = 0;
+            var query: u64 = 0;
+            var after: u64 = 0;
+            for (workers[0..n]) |worker| {
+                errors += worker.errors;
+                before += worker.before_ns;
+                query += worker.read_ns;
+                after += worker.after_ns;
+            }
+            if (errors == 0) std.debug.print("mean checkout/read/return ns={d}/{d}/{d}\n", .{ before / samples.len, query / samples.len, after / samples.len });
             std.debug.print("workers={d} ops={d} ops/s={d} errors={d} p50/p95/p99 ns={d}/{d}/{d}\n", .{ n, samples.len, @divTrunc(@as(i96, samples.len) * 1_000_000_000, elapsed), errors, samples[(samples.len * 50 - 1) / 100], samples[(samples.len * 95 - 1) / 100], samples[(samples.len * 99 - 1) / 100] });
             std.debug.print("max_ns={d} rejected={d} failures={d} reconnects={d}\n", .{ samples[samples.len - 1], stats.rejected, stats.failures, stats.reconnects });
             if (errors != 0 or stats.acquired != samples.len or stats.active != 0 or stats.waiting != 0 or stats.failures != 0 or stats.rejected != 0) return error.InvalidStats;

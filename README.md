@@ -86,6 +86,23 @@ sh check-types.sh
 zig build example
 ```
 
+## FIFO pool latency on main
+
+With 16 workers sharing four connections, each extra server probe delays callers further down the queue. When a queued caller receives a connection less than 1 ms after a successful session reset, the pool checks local driver state and avoids one redundant round trip. FIFO ordering and session resets remain in place. Idle connections and handoffs taking 1 ms or longer still get a server probe.
+
+| Database | v1.0.1 p99 (ms) | main p99 (ms) | Reduction | v1.0.1 reads/s | main reads/s |
+|:---|---:|---:|---:|---:|---:|
+| PostgreSQL 17.5 | 9.19 | 4.20 | 54.3% | 4,566 | 6,926 |
+| MySQL 8.4.5 | 20.84 | 10.69 | 48.7% | 2,082 | 2,922 |
+| MariaDB 11.4.5 | 18.78 | 10.11 | 46.2% | 2,259 | 2,776 |
+
+Medians of three runs per version on local Docker, with 32,000 calls per run. Latency includes queueing through connection return. Reductions use unrounded values. At four workers, median p99 increased by 0.11–0.18 ms across the three engines. [Individual measurements and reproduction steps](docs/performance.md#fifo-handoff-latency)
+
+A separate load test completed 210,000 reads without errors and 100,000 result-allocation checks per server engine.
+
+<details>
+<summary>Historical release measurements</summary>
+
 ## v1.0.0 stability and performance
 
 **2,100,000 reads completed without errors** on in-memory SQLite. A separate test ran 1,000,000 cycles. After each cycle, the test found zero outstanding result allocations and zero open SQLite statements.
@@ -126,6 +143,8 @@ The separate runs below used the default benchmark deadline of 10 seconds. All 2
 Four pooled connections served queries returning one bound parameter. Each worker ran 100,000 reads on in-memory SQLite or 10,000 on a server. Latencies include pool wait and result validation. Server timings also include local TCP traffic and session reset. FIFO handoff can reduce extreme waits while increasing latency for other callers.
 
 Apple M5 Pro · macOS 26.7.3 · Docker Engine 29.4.0 · Zig 0.17.1 ReleaseSafe · one run per configuration. [Server methodology](docs/performance.md#server-pool-load) · [Reproduce contention](docs/performance.md#pool-contention-regression)
+
+</details>
 
 ## Local Redis prototype
 

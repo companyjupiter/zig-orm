@@ -54,6 +54,10 @@ extern fn orm_disable_reconnect(*Connection) c_int;
 extern fn orm_timeouts(*Connection, c_uint, c_uint) c_int;
 extern fn mysql_reset_connection(*Connection) c_int;
 extern fn mysql_ping(*Connection) c_int;
+/// Local check only after an acknowledged pool reset.
+pub fn healthyAfterReset(self: Db) bool {
+    return orm_in_transaction(self.handle) == 0;
+}
 pub fn healthy(self: Db) bool {
     return mysql_ping(self.handle) == 0 and orm_in_transaction(self.handle) == 0;
 }
