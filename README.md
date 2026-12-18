@@ -86,6 +86,17 @@ sh check-types.sh
 zig build example
 ```
 
+## Single PostgreSQL reads on main
+
+For one bound SELECT, [`pool.fetchAll`](docs/usage.md#postgresql-pool-reads) sends `DISCARD ALL` before waiting for the read response. FIFO admission and confirmed session reset still apply. This opt-in API requires libpq 14+. Existing `withConnection` callbacks keep their separate reset.
+
+| Database | Workers | End-to-end p99 (ms), v1.0.4 → new API | Change | Reads/s |
+|---|---:|---:|---:|---:|
+| PostgreSQL 17.5 | 4 | 0.682 → 0.452 | -33.8% | 8,076 → 13,586 |
+| PostgreSQL 17.5 | 16 | 2.702 → 1.844 | -31.8% | 7,944 → 12,932 |
+
+Medians of six runs per path on local Docker with four connections, comparing v1.0.4 `withConnection` against the new API. All 576,000 calls completed without errors, rejections or reconnects. See [raw results and the separate callback comparison](docs/performance.md#postgresql-single-read-pipeline). In 12 separate four-worker pairs using the existing callback on both builds, p99 moved from 0.657 to 0.661 ms (+0.5%) and throughput from 8,604 to 8,770 reads/s.
+
 ## PostgreSQL and MariaDB pool latency in v1.0.4
 
 Four connections served bound reads. End-to-end p99 includes FIFO checkout, query and session cleanup. Each figure is the median per build (four runs for PostgreSQL and six for MariaDB), alternating build order between pairs.

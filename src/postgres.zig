@@ -12,6 +12,11 @@ extern fn PQconnectdb([*:0]const u8) ?*Conn;
 extern fn PQfinish(*Conn) void;
 extern fn PQstatus(*Conn) c_int;
 extern fn PQexec(*Conn, [*:0]const u8) ?*Result;
+extern fn PQsendQueryParams(*Conn, [*:0]const u8, c_int, [*]const c_uint, [*]const ?[*]const u8, [*]const c_int, [*]const c_int, c_int) c_int;
+extern fn PQenterPipelineMode(*Conn) c_int;
+extern fn PQpipelineSync(*Conn) c_int;
+extern fn PQgetResult(*Conn) ?*Result;
+extern fn PQexitPipelineMode(*Conn) c_int;
 extern fn PQexecParams(*Conn, [*:0]const u8, c_int, [*]const c_uint, [*]const ?[*]const u8, [*]const c_int, [*]const c_int, c_int) ?*Result;
 extern fn PQresultErrorField(*Result, c_int) ?[*:0]const u8;
 extern fn PQerrorMessage(*Conn) [*:0]const u8;
@@ -59,7 +64,7 @@ fn oid(comptime T: type) c_uint {
         else => @compileError("unsupported PostgreSQL type " ++ @typeName(T)),
     };
 }
-fn execute(self: Db, comptime P: type, args: P.Args, expected: c_int, prepared: ?[*:0]const u8) !*Result {
+fn execute(self: Db, comptime P: type, args: P.Args, expected: c_int, prepared: ?[*:0]const u8, comptime pipeline: bool) !*Result {
     if (P.dialect != .postgres) @compileError("expected PostgreSQL plan");
     const fields = comptime std.meta.fieldNames(P.Args);
     const n = fields.len;
@@ -89,9 +94,48 @@ fn execute(self: Db, comptime P: type, args: P.Args, expected: c_int, prepared: 
             }
         }
     }
+    if (pipeline) {
+        const conn = self.handle;
+        if (PQenterPipelineMode(conn) != 1) return error.PipelineFailed;
+        if (PQsendQueryParams(conn, P.sql.ptr, n, &types, &values, &lengths, &formats, 1) != 1 or
+            PQpipelineSync(conn) != 1 or
+            PQsendQueryParams(conn, "DISCARD ALL", 0, &.{}, &.{}, &.{}, &.{}, 0) != 1 or
+            PQpipelineSync(conn) != 1) return error.PipelineFailed;
+        // Separate sync boundaries keep DISCARD outside the read transaction.
+        // Keep even SQL errors until the reset is acknowledged. Never replay a read.
+        const result = PQgetResult(conn) orelse return error.PipelineFailed;
+        errdefer PQclear(result);
+        try self.finishSegment();
+        PQclear(try self.checked(PQgetResult(conn), 1));
+        try self.finishSegment();
+        if (PQexitPipelineMode(conn) != 1 or !self.healthyAfterReset()) return error.ResetFailed;
+        return result;
+    }
     const raw = if (prepared) |name| PQexecPrepared(self.handle, name, n, &values, &lengths, &formats, 1) else PQexecParams(self.handle, P.sql.ptr, n, &types, &values, &lengths, &formats, 1);
     return self.checked(raw, expected);
 }
+fn finishSegment(self: Db) !void {
+    if (PQgetResult(self.handle)) |unexpected| {
+        PQclear(unexpected);
+        return error.PipelineFailed;
+    }
+    const pipeline_sync = 10; // PGRES_PIPELINE_SYNC
+    PQclear(try self.checked(PQgetResult(self.handle), pipeline_sync));
+}
+
+/// Pool-only operation. Discard the connection on any incomplete pipeline.
+pub fn fetchAndReset(self: Db, allocator: std.mem.Allocator, comptime P: type, args: P.Args, clean: *bool) !owned.Result(P.Row) {
+    if (comptime !std.mem.startsWith(u8, P.sql, "SELECT ")) @compileError("expected SELECT");
+    var timer = Observer.begin(self.observer, .postgres, P.sql);
+    defer Observer.Timer.finish(timer);
+    errdefer if (timer) |*watch| {
+        watch.failed = true;
+    };
+    const result = try self.execute(P, args, 2, null, true);
+    clean.* = true;
+    return owned.collect(try resultCursor(P, try self.checked(result, 2)), allocator, P, false);
+}
+
 fn checked(self: Db, raw: ?*Result, expected: c_int) !*Result {
     const result = raw orelse {
         Diagnostic.record(self.diagnostic, null, std.mem.span(PQerrorMessage(self.handle)));
@@ -127,7 +171,7 @@ pub fn run(self: Db, comptime P: type, args: P.Args) !usize {
     return self.runImpl(P, args);
 }
 fn runImpl(self: Db, comptime P: type, args: P.Args) !usize {
-    const result = try self.execute(P, args, 1, null);
+    const result = try self.execute(P, args, 1, null, false);
     defer PQclear(result);
     const count = std.mem.span(PQcmdTuples(result));
     return if (count.len == 0) 0 else try std.fmt.parseInt(usize, count, 10);
@@ -146,7 +190,9 @@ fn queryImpl(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
     return self.cursor(P, args, null);
 }
 fn cursor(self: Db, comptime P: type, args: P.Args, prepared: ?[*:0]const u8) !Cursor(P.Row) {
-    const result = try self.execute(P, args, 2, prepared);
+    return resultCursor(P, try self.execute(P, args, 2, prepared, false));
+}
+fn resultCursor(comptime P: type, result: *Result) !Cursor(P.Row) {
     errdefer PQclear(result);
     const fields = comptime std.meta.fieldNames(P.Row);
     if (PQnfields(result) != fields.len) return error.ColumnCount;

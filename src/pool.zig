@@ -126,8 +126,30 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
             } else self.slots[index].busy.store(false, .release);
         }
 
+        /// One PostgreSQL SELECT and session reset, with owned rows (libpq 14+).
+        pub fn fetchAll(self: *Self, allocator: std.mem.Allocator, comptime P: type, args: P.Args) !@import("owned.zig").Result(P.Row) {
+            if (!@hasDecl(Driver, "fetchAndReset")) @compileError("pool.fetchAll requires PostgreSQL");
+            const Request = struct {
+                allocator: std.mem.Allocator,
+                args: P.Args,
+                clean: bool = false,
+                result: @import("owned.zig").Result(P.Row) = undefined,
+
+                fn run(db: Driver, request: *@This()) !void {
+                    request.result = try db.fetchAndReset(request.allocator, P, request.args, &request.clean);
+                }
+            };
+            var request = Request{ .allocator = allocator, .args = args };
+            try self.lease(&request, Request.run, true);
+            return request.result;
+        }
+
         /// The callback must close all cursors and finish transactions before returning.
         pub fn withConnection(self: *Self, context: anytype, comptime callback: anytype) !void {
+            return self.lease(context, callback, false);
+        }
+
+        fn lease(self: *Self, context: anytype, comptime callback: anytype, comptime combined: bool) !void {
             var admitted = false;
             errdefer if (!admitted) {
                 _ = self.rejected.fetchAdd(1, .monotonic);
@@ -181,7 +203,14 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
                 errdefer _ = self.failures.fetchAdd(1, .monotonic);
                 const result = callback(slot.db.?, context);
                 if (@hasDecl(Driver, "resetSession")) {
-                    slot.db.?.resetSession(self.config) catch |err| {
+                    if (combined) {
+                        if (!context.clean) {
+                            slot.db.?.close();
+                            slot.db = null;
+                            try result;
+                            return error.ResetFailed;
+                        }
+                    } else slot.db.?.resetSession(self.config) catch |err| {
                         slot.db.?.close();
                         slot.db = null;
                         try result;
@@ -220,6 +249,9 @@ test "managed pool reuses a fresh reset once with or without a FIFO waiter" {
         }
         pub fn resetSession(db: Self, _: PoolConfig) !void {
             if (db.counts.fail) return error.ResetFailed;
+        }
+        pub fn fetchAndReset(_: Self, _: std.mem.Allocator, comptime Plan: type, _: Plan.Args, _: *bool) !@import("owned.zig").Result(Plan.Row) {
+            return error.PipelineFailed;
         }
         fn work(_: Self, _: void) !void {}
         fn now(_: ?*anyopaque, _: std.Io.Clock) std.Io.Timestamp {
@@ -282,4 +314,15 @@ test "managed pool reuses a fresh reset once with or without a FIFO waiter" {
     counts.fail = true;
     try t.expectError(error.ResetFailed, pool.withConnection({}, Fake.work));
     try t.expect(slot.db == null and slot.reset_at == null);
+
+    // An interrupted pipeline cannot hand out a slot with unconfirmed cleanup.
+    counts.fail = false;
+    const Read = struct {
+        pub const Args = struct {};
+        pub const Row = struct { value: i64 };
+    };
+    try t.expectError(error.PipelineFailed, pool.fetchAll(t.allocator, Read, .{}));
+    try t.expect(slot.db == null and slot.reset_at == null);
+    try pool.withConnection({}, Fake.work);
+    try t.expectEqual(3, pool.stats().reconnects);
 }

@@ -14,7 +14,11 @@ pub fn Result(comptime Row: type) type {
 }
 
 pub fn fetch(db: anytype, allocator: std.mem.Allocator, comptime P: type, args: P.Args, comptime one: bool) !Result(P.Row) {
-    var cursor = try db.query(P, args);
+    return collect(try db.query(P, args), allocator, P, one);
+}
+
+pub fn collect(rows_cursor: anytype, allocator: std.mem.Allocator, comptime P: type, comptime one: bool) !Result(P.Row) {
+    var cursor = rows_cursor;
     defer cursor.close();
     var arena = std.heap.ArenaAllocator.init(allocator);
     errdefer arena.deinit();

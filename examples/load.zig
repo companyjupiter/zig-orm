@@ -1,6 +1,6 @@
 const std = @import("std");
 const orm = @import("orm");
-fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect) type {
+fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect, comptime pipeline: bool) type {
     return struct {
         const Pool = orm.Pool(Driver, 4);
         const Worker = struct {
@@ -19,13 +19,18 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect) type {
                 read: i64,
                 release: i64,
             };
+            const Plan = struct {
+                pub const dialect = dialect_id;
+                pub const sql: [:0]const u8 = if (dialect == .postgres) "SELECT $1::text" else "SELECT ?";
+                pub const Args = @Tuple(&.{[]const u8});
+                pub const Row = struct { value: []const u8 };
+            };
+            fn pooledRead(self: *Worker) !void {
+                var result = try self.pool.fetchAll(std.heap.page_allocator, Plan, .{"stress"});
+                defer result.deinit();
+                if (result.rows.len != 1 or !std.mem.eql(u8, result.rows[0].value, "stress")) return error.WrongResult;
+            }
             fn read(db: Driver, allocator: std.mem.Allocator) !void {
-                const Plan = struct {
-                    pub const dialect = dialect_id;
-                    pub const sql: [:0]const u8 = if (dialect == .postgres) "SELECT $1::text" else "SELECT ?";
-                    pub const Args = @Tuple(&.{[]const u8});
-                    pub const Row = struct { value: []const u8 };
-                };
                 var result = try db.fetchAll(allocator, Plan, .{"stress"});
                 defer result.deinit();
                 if (result.rows.len != 1 or !std.mem.eql(u8, result.rows[0].value, "stress")) return error.WrongResult;
@@ -47,9 +52,10 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect) type {
                 for (self.times, 0..) |*ns, i| {
                     const start = std.Io.Timestamp.now(io, .awake);
                     var timing = Timing{ .io = io };
-                    if (self.pool.withConnection(&timing, timedRead)) {
+                    if (if (pipeline) self.pooledRead() else self.pool.withConnection(&timing, timedRead)) {
                         const end = std.Io.Timestamp.now(io, .awake);
                         ns.* = @intCast(start.durationTo(end).toNanoseconds());
+                        if (pipeline) continue;
                         const phase = Phase{
                             .checkout = @intCast(start.durationTo(timing.entered).toNanoseconds()),
                             .read = @intCast(timing.entered.durationTo(timing.finished).toNanoseconds()),
@@ -72,7 +78,7 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect) type {
             defer pool.deinit();
             const samples = try std.heap.page_allocator.alloc(i64, n * iterations);
             defer std.heap.page_allocator.free(samples);
-            const phases = if (profile) try std.heap.page_allocator.alloc(Worker.Phase, samples.len) else null;
+            const phases = if (profile and !pipeline) try std.heap.page_allocator.alloc(Worker.Phase, samples.len) else null;
             defer if (phases) |data| std.heap.page_allocator.free(data);
             var gate = std.atomic.Value(bool).init(false);
             var workers: [16]Worker = undefined;
@@ -103,7 +109,7 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect) type {
                 query += worker.read_ns;
                 after += worker.after_ns;
             }
-            if (errors == 0) std.debug.print("mean checkout/read/return ns={d}/{d}/{d}\n", .{ before / samples.len, query / samples.len, after / samples.len });
+            if (!pipeline and errors == 0) std.debug.print("mean checkout/read/return ns={d}/{d}/{d}\n", .{ before / samples.len, query / samples.len, after / samples.len });
             std.debug.print("workers={d} ops={d} ops/s={d} errors={d} p50/p95/p99 ns={d}/{d}/{d}\n", .{ n, samples.len, @divTrunc(@as(i96, samples.len) * 1_000_000_000, elapsed), errors, samples[(samples.len * 50 - 1) / 100], samples[(samples.len * 95 - 1) / 100], samples[(samples.len * 99 - 1) / 100] });
             std.debug.print("max_ns={d} rejected={d} failures={d} reconnects={d}\n", .{ samples[samples.len - 1], stats.rejected, stats.failures, stats.reconnects });
             if (errors != 0 or stats.acquired != samples.len or stats.active != 0 or stats.waiting != 0 or stats.failures != 0 or stats.rejected != 0) return error.InvalidStats;
@@ -119,14 +125,17 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect) type {
     };
 }
 pub fn run(init: std.process.Init, comptime Driver: type, config: anytype, comptime dialect: orm.Dialect) !void {
-    const Test = Load(Driver, dialect);
+    const Test = Load(Driver, dialect, false);
     const iters = try std.fmt.parseInt(u32, init.environ_map.get("ORM_ITERATIONS") orelse "1000", 10);
     if (iters == 0 or iters > 1_000_000) return error.InvalidIterations;
     const wait_ms = try std.fmt.parseInt(u32, init.environ_map.get("ORM_WAIT_MS") orelse "10000", 10);
     if (init.environ_map.get("ORM_LOAD_WORKERS")) |raw| {
         const workers = try std.fmt.parseInt(usize, raw, 10);
         if (workers == 0 or workers > 16) return error.InvalidWorkers;
-        try Test.measure(init.io, config, workers, iters, wait_ms, true);
+        if (dialect == .postgres and init.environ_map.get("ORM_PG_PIPELINE") != null) {
+            std.debug.print("PostgreSQL pool.fetchAll\n", .{});
+            try Load(Driver, dialect, true).measure(init.io, config, workers, iters, wait_ms, false);
+        } else try Test.measure(init.io, config, workers, iters, wait_ms, true);
     } else {
         for ([_]usize{ 1, 4, 16 }) |n| try Test.measure(init.io, config, n, iters, wait_ms, false);
     }

@@ -75,6 +75,7 @@ jobs:
           sudo apt-get install -y libpq-dev
           zig build -Dsqlite=false -Dpostgres=true
           ORM_ITERATIONS=50 ORM_SOAK_CYCLES=100 sh examples/check-postgres.sh
+          ORM_PG_PIPELINE=1 ORM_LOAD_WORKERS=16 ORM_ITERATIONS=50 ORM_SOAK_CYCLES=100 sh examples/check-postgres.sh
       - name: Test generated SQL and Connector/C
         if: matrix.suite == 'mysql' || matrix.suite == 'mariadb'
         env:

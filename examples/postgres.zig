@@ -19,6 +19,37 @@ pub fn main(init: std.process.Init) !void {
         defer pool.deinit();
         try pool.withConnection({}, Work.create);
         try pool.withConnection({}, Work.create);
+        const Change = struct {
+            pub const dialect = orm.Dialect.postgres;
+            pub const Args = @Tuple(&.{[]const u8});
+            pub const Row = struct { value: []const u8 };
+            pub const sql = "SELECT set_config('application_name', $1, false)";
+        };
+        const Check = struct {
+            pub const dialect = orm.Dialect.postgres;
+            pub const Args = struct {};
+            pub const Row = Change.Row;
+            pub const sql = "SELECT current_setting('application_name')";
+        };
+        const Bad = struct {
+            pub const dialect = orm.Dialect.postgres;
+            pub const Args = struct {};
+            pub const Row = Change.Row;
+            pub const sql = "SELECT 1/0";
+        };
+        const allocator = std.heap.page_allocator;
+        var before = try pool.fetchAll(allocator, Check, .{});
+        defer before.deinit();
+        var changed = try pool.fetchAll(allocator, Change, .{"private-lease"});
+        defer changed.deinit();
+        var after = try pool.fetchAll(allocator, Check, .{});
+        defer after.deinit();
+        try std.testing.expectEqualStrings("private-lease", changed.rows[0].value);
+        try std.testing.expect(!std.mem.eql(u8, changed.rows[0].value, before.rows[0].value));
+        try std.testing.expectEqualStrings(before.rows[0].value, after.rows[0].value);
+        try std.testing.expectError(error.ExecutionFailed, pool.fetchAll(allocator, Bad, .{}));
+        try pool.withConnection({}, Work.create);
+        try std.testing.expectEqual(1, pool.stats().failures);
         try std.testing.expectEqual(0, pool.stats().reconnects);
     }
     try @import("server.zig").recovery(orm.Postgres, config);

@@ -98,6 +98,25 @@ PostgreSQL·MySQL·MariaDB의 `initManaged` 풀은 세션 초기화 성공 응�
 
 Direct connections and embedded databases have no automatic replacement. The [integration fixture](../examples/server.zig) shuts down its own client socket and verifies recovery on the next checkout without replaying the interrupted callback.
 
+### PostgreSQL pool reads
+
+With libpq 14 or later, a PostgreSQL pool can fetch one SELECT into owned memory. For example, given a managed PostgreSQL pool and allocator:
+
+```zig
+const Echo = struct {
+    pub const dialect = orm.Dialect.postgres;
+    pub const Args = @Tuple(&.{[]const u8});
+    pub const Row = struct { value: []const u8 };
+    pub const sql = "SELECT $1::text";
+};
+var result = try pool.fetchAll(allocator, Echo, .{"hello"});
+defer result.deinit();
+```
+
+Use a trusted plan starting with `SELECT `. The prefix check cannot guarantee that functions are free of side effects. The driver sends a bound query and `DISCARD ALL` in separate [libpq pipeline](https://www.postgresql.org/docs/16/libpq-pipeline-mode.html) segments. It waits for both responses and an idle connection before reuse. An incomplete pipeline retires the slot. No query is replayed. Keep using `withConnection` for transactions, multiple statements and cursor access.
+
+PostgreSQL 풀의 단일 SELECT에만 적용됩니다. 결과는 연결 반환 후에도 유효하며 호출자가 `deinit()`으로 해제합니다. 초기화 확인에 실패하면 연결을 폐기하며 쿼리를 재실행하지 않습니다.
+
 ## 0.5 · Connection and batch controls
 
 - `try Pool.initManaged(io, config, 250)` enables FIFO handoff to queued callers with a 250 ms admission timeout (`error.Timeout`). Connection and statement time are separate. Failed opens back off per slot from 100 ms to 5 s. `Pool.init` retains immediate admission and no backoff.

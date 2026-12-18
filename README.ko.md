@@ -74,6 +74,17 @@ sh check-types.sh
 zig build example
 ```
 
+## PostgreSQL 단일 조회 성능 (main)
+
+연결 4개를 공유하는 풀에서 매개변수가 있는 SELECT 한 건을 실행했습니다. 새 [`pool.fetchAll`](docs/usage.md#postgresql-pool-reads)은 조회 응답을 기다리지 않고 `DISCARD ALL`을 전송합니다. FIFO 순서와 세션 초기화 확인을 유지합니다. libpq 14 이상이 필요하며 기존 `withConnection`에는 자동 적용되지 않습니다.
+
+| DB | 스레드 | 전체 P99 (ms) v1.0.4 → 새 API | 변화율 | 초당 조회 수 |
+|---|---:|---:|---:|---:|
+| PostgreSQL 17.5 | 4 | 0.682 → 0.452 | -33.8% | 8,076 → 13,586 |
+| PostgreSQL 17.5 | 16 | 2.702 → 1.844 | -31.8% | 7,944 → 12,932 |
+
+로컬 Docker에서 v1.0.4의 `withConnection`과 새 API를 각각 6회 교차 측정한 중앙값입니다. 총 576,000건에서 오류, 진입 거절, 재연결은 없었습니다. [개별 기록과 기존 API 대조 실험](docs/performance.md#postgresql-single-read-pipeline) 기존 콜백끼리 4스레드에서 별도 12회 비교한 결과 P99는 0.657 → 0.661ms(+0.5%), 초당 조회 수는 8,604 → 8,770건이었습니다.
+
 ## PostgreSQL과 MariaDB 연결 풀 성능 (v1.0.4)
 
 연결 4개를 공유하며 매개변수 조회 한 건을 처리한 시간입니다. P99에는 FIFO 대기, 조회, 세션 초기화가 포함됩니다. 각 조건에서 v1.0.3과 v1.0.4를 교차 실행한 중앙값입니다. 빌드별로 PostgreSQL은 4회, MariaDB는 6회 측정했습니다.
