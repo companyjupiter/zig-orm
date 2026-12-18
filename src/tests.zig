@@ -919,3 +919,18 @@ test "outer rollback undoes released SQLite savepoints" {
     try t.expectError(error.Cancelled, db.transaction({}, Work.outer));
     try t.expect(!try U.exists(db, .sqlite, .{}, .{}));
 }
+
+test "runtime filters keep cursor and limit bindings after any omitted predicate" {
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    _ = try db.run(U.createTable(.sqlite, .{}), .{});
+    _ = try db.run(U.insertMany(.sqlite, 3), .{ 1, "Ada", 12, 2, "Ada", 21, 3, "Bob", 30 });
+    const options = U.Options{ .filters = &.{ .{ .field = .age, .op = .gte }, .{ .field = .name, .op = .like } }, .order_by = .name, .tie_breaker = .id, .bind_after = true, .bind_limit = true };
+    const Case = struct { age: ?i64, pattern: ?[]const u8, expected: i64 };
+    for ([_]Case{ .{ .age = null, .pattern = null, .expected = 2 }, .{ .age = 22, .pattern = null, .expected = 3 }, .{ .age = null, .pattern = "B%", .expected = 3 }, .{ .age = 20, .pattern = "A%", .expected = 2 } }) |c| {
+        var page = try U.search(db, t.allocator, .sqlite, &.{.id}, options, .{ c.age, c.pattern, "Ada", 1, 1 });
+        defer page.deinit();
+        try t.expectEqual(1, page.rows.len);
+        try t.expectEqual(c.expected, page.rows[0].id);
+    }
+}

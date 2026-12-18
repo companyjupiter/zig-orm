@@ -81,6 +81,8 @@ For a guarded delete, use `Docs.deleteVersioned(d, &.{.id}, .revision)` with `.{
 
 Use `try tx.savepoint("optional_step", context, callback)` inside a SQLite, PostgreSQL, MySQL or MariaDB transaction. The [example](examples/savepoints.zig) handles a failed step and commits the surrounding changes. A successful savepoint still rolls back with its outer transaction. Use distinct names, avoid implicit commits and propagate cleanup errors.
 
+[Runtime search](docs/developer.md#runtime-filters) accepts bound limits, offsets and keyset cursors. Pass every optional filter value first, then cursor values, limit or offset as requested. Null omits only its filter.
+
 ## Database support
 
 | Engine | Driver | CI coverage |

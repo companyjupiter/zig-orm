@@ -52,6 +52,18 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
     const missingBio = Authors.Options{ .filters = &.{ .{ .field = .bio, .op = .is_null }, .{ .field = .id } } };
     try std.testing.expect(try Authors.exists(db, d, missingBio, .{1}));
     try std.testing.expect(!try Authors.exists(db, d, missingBio, .{2}));
+    {
+        const min_id: ?i64 = null;
+        var page = try Authors.search(db, std.heap.page_allocator, d, &.{ .id, .bio }, .{
+            .filters = &.{.{ .field = .id, .op = .gte }},
+            .order_by = .id,
+            .bind_limit = true,
+            .bind_offset = true,
+        }, .{ min_id, 1, 1 });
+        defer page.deinit();
+        try std.testing.expectEqual(1, page.rows.len);
+        try std.testing.expectEqualStrings("new", page.rows[0].bio.?);
+    }
     const books = [_]Books.Row{
         .{ .id = 10, .author_id = 1, .title = "Zig" },
         .{ .id = 11, .author_id = 2, .title = null },

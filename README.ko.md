@@ -71,6 +71,8 @@ SQLite 사용자 정의 쿼리에는 문장 하나만 넣으세요. 이전에는
 
 SQLite, PostgreSQL, MySQL, MariaDB 트랜잭션 안에서 `try tx.savepoint("optional_step", context, callback)`으로 일부 작업만 롤백할 수 있습니다. [예제](examples/savepoints.zig)는 실패한 작업만 취소하고 나머지를 커밋합니다. 외부 트랜잭션이 롤백되면 성공한 작업도 취소됩니다. 서로 다른 이름을 사용하고 암묵적 커밋을 피하며 정리 오류는 상위로 전달하세요.
 
+[런타임 검색](docs/developer.md#runtime-filters)에서 페이지 크기, 오프셋, 커서 값을 실행 시 전달할 수 있습니다. 옵셔널 필터 값을 먼저 모두 넣고 설정에 따라 커서 값, 페이지 크기, 오프셋을 차례로 전달하세요. null은 해당 필터만 생략합니다.
+
 ## 지원 범위와 테스트
 
 | DB | 연결 방식 | CI 검사 |

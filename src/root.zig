@@ -352,11 +352,16 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             /// Bind the last order key and optional tie-breaker after filters.
             bind_after: bool = false,
         };
-        /// Runtime optional predicates. Null skips a predicate. Use one argument per filter.
+        /// Runtime optional predicates. Null skips a predicate. Append required pagination arguments after filter values.
         pub fn search(db: anytype, allocator: std.mem.Allocator, comptime d: Dialect, comptime cols: []const Field, comptime options: Options, values: anytype) !@import("owned.zig").Result(find(d, cols, .{}).Row) {
             const n = options.filters.len;
-            if (n > 6 or values.len != n) @compileError("search requires one optional argument per filter, at most six");
-            if (options.bind_limit or options.bind_offset or options.bind_after) @compileError("search requires static pagination");
+            if (n > 6) @compileError("search supports at most six filters");
+            const page_args = comptime blk: {
+                var page = options;
+                page.filters = &.{};
+                break :blk std.meta.fieldNames(find(d, cols, page).Args).len;
+            };
+            if (values.len != n + page_args) @compileError("search requires one optional value per filter followed by all bound pagination arguments");
             var mask: usize = 0;
             inline for (options.filters, 0..) |f, i| {
                 if (f.connector != null or f.open_groups != 0 or f.close_groups != 0 or f.op == .in_list or f.op == .between or f.op == .is_null or f.op == .is_not_null) @compileError("search needs simple single-value predicates");
@@ -381,6 +386,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                         args[index] = values[i].?;
                         index += 1;
                     };
+                    inline for (0..page_args) |j| args[index + j] = values[n + j];
                     return db.fetchAll(allocator, Query, args);
                 }
             }

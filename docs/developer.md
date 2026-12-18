@@ -18,12 +18,14 @@ Use `--table users` to limit inspection or generation. The server options and en
 ```zig
 var matches = try Users.search(db, allocator, .sqlite, &.{.name}, .{
     .filters = &.{ .{ .field = .age, .op = .gte }, .{ .field = .name, .op = .like } },
-    .limit = 50,
-}, .{ minimum_age, pattern });
+    .order_by = .id, .bind_limit = true, .bind_offset = true,
+}, .{ minimum_age, pattern, page_size, offset });
 defer matches.deinit();
 ```
 
-Here minimum_age is ?i64 and pattern is ?[]const u8. Each null omits that predicate. With all nulls the search can return all rows up to the static limit. Do not use optional filters for access control. Up to six single-value predicates are supported because each subset generates a typed plan. Use find for grouping, multi-value filters or bound pagination.
+Here minimum_age is ?i64 and pattern is ?[]const u8. Each null omits that predicate. With all nulls the search can return all rows up to the supplied limit. Do not use optional filters for access control. Up to six single-value predicates are supported because each subset generates a typed plan. Use find for grouping or multi-value filters. Bind the u32 page size and offset after all optional values, even if some filters are skipped. For keyset pagination replace bind_offset with bind_after and pass the previous ID before page_size.
+
+런타임 필터마다 옵셔널 값을 하나씩 전달합니다. null은 해당 조건만 생략하며 페이지 크기와 오프셋은 생략하지 않습니다. 두 값은 u32입니다. 커서 방식은 bind_offset 대신 bind_after를 사용하고 페이지 크기 앞에 이전 ID를 전달합니다. 모든 필터가 생략될 수 있으므로 접근 권한 검사에는 사용하지 마세요.
 
 ## Local API reference and HTTP demo
 
