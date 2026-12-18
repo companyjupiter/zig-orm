@@ -73,6 +73,8 @@ SQLite, PostgreSQL, MySQL, MariaDB 트랜잭션 안에서 `try tx.savepoint("opt
 
 [런타임 검색](docs/developer.md#runtime-filters)에서 페이지 크기, 오프셋, 커서 값을 실행 시 전달할 수 있습니다. 옵셔널 필터 값을 먼저 모두 넣고 설정에 따라 커서 값, 페이지 크기, 오프셋을 차례로 전달하세요. null은 해당 필터만 생략합니다.
 
+`Books.findDistinct(d, &.{.author_id}, options)` 또는 [SELECT DISTINCT](examples/joins.zig)로 페이지를 나누기 전에 선택한 컬럼 조합의 중복을 제거합니다. 정렬에는 조회하는 컬럼만 사용하세요. `Books.countDistinct(d, &.{.author_id}, options)`는 페이지 제한을 무시하고 NULL도 한 행으로 포함해 고유한 결과 수를 셉니다.
+
 ## 지원 범위와 테스트
 
 | DB | 연결 방식 | CI 검사 |

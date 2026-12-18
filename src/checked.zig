@@ -51,6 +51,15 @@ pub fn select(comptime M: type, comptime d: Dialect, comptime sql: []const u8) t
     @setEvalBranchQuota(20000 + sql.len * 100);
     var p = Parser{ .rest = sql };
     p.keyword("SELECT");
+    // Preserve existing queries whose first model field is named distinct.
+    const distinct = blk: {
+        var probe = p;
+        if (!probe.accept("DISTINCT")) break :blk false;
+        var next = probe;
+        if (next.take(",") or next.accept("FROM")) break :blk false;
+        p = probe;
+        break :blk true;
+    };
     var cols: [std.meta.fieldNames(M.Row).len]M.Field = undefined;
     var n: usize = 0;
     while (true) {
@@ -128,5 +137,6 @@ pub fn select(comptime M: type, comptime d: Dialect, comptime sql: []const u8) t
     }
     p.space();
     if (p.rest.len != 0) @compileError("unexpected trailing SELECT input");
+    if (distinct) return M.findDistinct(d, cols[0..n], options);
     return M.find(d, cols[0..n], options);
 }

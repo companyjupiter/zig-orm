@@ -83,6 +83,8 @@ Use `try tx.savepoint("optional_step", context, callback)` inside a SQLite, Post
 
 [Runtime search](docs/developer.md#runtime-filters) accepts bound limits, offsets and keyset cursors. Pass every optional filter value first, then cursor values, limit or offset as requested. Null omits only its filter.
 
+Use `Books.findDistinct(d, &.{.author_id}, options)` or [SELECT DISTINCT](examples/joins.zig) to deduplicate selected rows before pagination. Sort only by projected fields. `Books.countDistinct(d, &.{.author_id}, options)` ignores page bounds and counts unique result rows, including one for NULL.
+
 ## Database support
 
 | Engine | Driver | CI coverage |
