@@ -885,3 +885,19 @@ test "versioned updates guard composite keys and never overflow the revision" {
     try t.expect(second.rev == max - 1 and second.note == 20);
     try t.expectEqualStrings("second", second.label);
 }
+
+test "versioned delete scopes composite keys and accepts the last possible revision" {
+    const Docs = orm.Model("docs", struct { tenant: []const u8, id: i64, rev: i64 });
+    const P = Docs.deleteVersioned(.postgres, &.{ .tenant, .id }, .rev);
+    try t.expectEqualStrings("DELETE FROM \"docs\" WHERE \"tenant\" = $1 AND \"id\" = $2 AND \"rev\" = $3", P.sql);
+    try t.expect(P.Args == @Tuple(&.{ []const u8, i64, i64 }));
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    _ = try db.run(Docs.createTable(.sqlite, .{ .primary_key = &.{ .tenant, .id } }), .{});
+    const max = std.math.maxInt(i64);
+    _ = try db.run(Docs.insertMany(.sqlite, 2), .{ "a", 7, max, "b", 7, max });
+    const Remove = Docs.deleteVersioned(.sqlite, &.{ .tenant, .id }, .rev);
+    try t.expectEqual(0, try db.run(Remove, .{ "a", 7, max - 1 }));
+    try t.expectEqual(1, try db.run(Remove, .{ "a", 7, max }));
+    try t.expect(try Docs.exists(db, .sqlite, .{ .filters = &.{.{ .field = .tenant }} }, .{"b"}));
+}

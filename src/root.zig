@@ -615,10 +615,21 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         /// Bind changed values, then key values, then the expected revision.
         pub fn updateVersioned(comptime d: Dialect, comptime cols: []const Field, comptime keys: []const Field, comptime revision: Field) type {
             if (cols.len == 0) @compileError("empty update field list");
-            if (@FieldType(T, @tagName(revision)) != i64) @compileError("revision requires a non-nullable i64");
             for (cols) |col| if (col == revision) @compileError("revision is updated automatically");
-            for (keys) |key| if (key == revision) @compileError("revision cannot replace a write key");
+            validateRevision(keys, revision);
             return writePlan(d, cols, keys, revision);
+        }
+
+        /// Bind the key values and expected revision. A delete never increments the counter.
+        pub fn deleteVersioned(comptime d: Dialect, comptime keys: []const Field, comptime revision: Field) type {
+            validateRevision(keys, revision);
+            return deleteBy(d, keys ++ &[_]Field{revision});
+        }
+
+        fn validateRevision(comptime keys: []const Field, comptime revision: Field) void {
+            if (keys.len == 0) @compileError("write requires at least one condition");
+            if (@FieldType(T, @tagName(revision)) != i64) @compileError("revision requires a non-nullable i64");
+            for (keys) |key| if (key == revision) @compileError("revision cannot replace a write key");
         }
         fn writePlan(comptime d: Dialect, comptime cols: []const Field, comptime keys: []const Field, comptime revision: ?Field) type {
             if (keys.len == 0) @compileError("write requires at least one condition");

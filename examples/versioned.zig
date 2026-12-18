@@ -9,9 +9,15 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
     // Two editors started from revision 1. Only the first save can match.
     try std.testing.expectEqual(1, try db.run(Save, .{ "Published", 7, 1 }));
     try std.testing.expectEqual(0, try db.run(Save, .{ "Stale edit", 7, 1 }));
-    var rows = try db.query(Docs.select(d, &.{ .title, .revision }, .id), .{7});
-    defer rows.close();
-    const saved = (try rows.next()).?;
-    try std.testing.expectEqualStrings("Published", saved.title);
-    try std.testing.expectEqual(2, saved.revision);
+    const Remove = Docs.deleteVersioned(d, &.{.id}, .revision);
+    try std.testing.expectEqual(0, try db.run(Remove, .{ 7, 1 }));
+    {
+        var rows = try db.query(Docs.select(d, &.{ .title, .revision }, .id), .{7});
+        defer rows.close();
+        const saved = (try rows.next()).?;
+        try std.testing.expectEqualStrings("Published", saved.title);
+        try std.testing.expectEqual(2, saved.revision);
+    }
+    try std.testing.expectEqual(1, try db.run(Remove, .{ 7, 2 }));
+    try std.testing.expectEqual(0, try db.run(Remove, .{ 7, 2 }));
 }
