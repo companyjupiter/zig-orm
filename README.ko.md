@@ -183,6 +183,8 @@ Apple M5 Pro · macOS 26.7.3 · Docker Engine 29.4.0 · Zig 0.17.1 ReleaseSafe �
 
 </details>
 
+[커넥션 풀 연결 복구 실험](docs/performance.md#pool-disconnect-sweep)에서 세 DB의 대여 소켓 중 1%를 끊고 복구 횟수와 지연 시간을 측정했습니다.
+
 ## 로컬 Redis 프로토타입
 
 [키값 예제](examples/redis.zig)는 Redis 8.12.2와 Zig 0.17.1에서 검증했습니다. 스크립트는 TCP와 영구 저장을 끈 임시 서버를 전용 유닉스 소켓으로 실행합니다. 필요하면 REDIS_SERVER에 실행 파일 경로를 지정하세요.

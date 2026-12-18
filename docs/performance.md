@@ -347,3 +347,40 @@ Unset ORM_PG_PIPELINE for both builds. The first six pairs showed a 2.9% p99 inc
 | PostgreSQL 17.5 | 4 | main | 0.679, 0.748, 0.721, 0.713, 0.667, 0.708, 0.654, 0.638, 0.613, 0.560, 0.572, 0.585 | 0.00033 | 0.37104 | 0.35042 |
 
 v1.0.4에서는 조회 응답을 받은 뒤에야 세션 초기화를 시작했습니다. 연결 네 개를 16스레드가 공유하면 이 시간이 대기자에게도 영향을 줍니다. 단일 조회 API는 두 명령을 연이어 보내고 초기화까지 확인한 후 연결을 넘깁니다. 기존 콜백의 4스레드 대조 실험은 첫 6회에서 P99가 2.9% 증가했고, 추가 6회를 포함하면 0.5% 증가했습니다. 로컬 환경의 편차가 있어 모든 실행에서 같은 결과를 보장하지 않습니다.
+
+## Pool disconnect sweep
+
+With four connections and sixteen workers, disconnecting 1% of leases raised p99 from 4.71 to 13.38 ms on PostgreSQL, 8.65 to 30.33 ms on MySQL and 7.47 to 24.38 ms on MariaDB. All 315 interrupted sessions were replaced and no other operations failed. These are single-run observations on an Apple M4 Pro, macOS 26.5.2, Docker loopback, Zig 0.17.1 ReleaseFast and base revision aeb920f.
+
+Run the [server build](#server-pool-load) with ReleaseFast and execute the fixtures one at a time. Leave ORM_LOAD_WORKERS and ORM_PG_PIPELINE unset. Use a positive multiple of 100 iterations per worker.
+
+```sh
+ORM_DISCONNECT_SWEEP=1 ORM_ITERATIONS=500 sh examples/check-postgres.sh
+ORM_DISCONNECT_SWEEP=1 ORM_ITERATIONS=500 sh examples/check-client.sh mysql
+ORM_DISCONNECT_SWEEP=1 ORM_ITERATIONS=500 sh examples/check-client.sh mariadb
+```
+
+The [load harness](../examples/load.zig) creates a fresh four-slot pool per row, measuring a healthy sweep before the fault sweep. Each worker performs 500 calls. On calls 50, 150, 250, 350 and 450 of the fault sweep it shuts down only its leased client socket and returns an explicit error instead of reading. Remaining calls perform the ordinary bound text read with owned results and session cleanup. Throughput counts all attempts including injected errors. Nearest-rank percentiles include checkout, reconnects, callback and release. Initialization and the final verification read are untimed. This measures client disconnects, not prolonged server unavailability.
+
+| Server | Workers | Attempts/s | Injected | Other errors | Reconnects | p50 ms | p95 ms | p99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| PostgreSQL 17.5 | 1 | 2030 | 0 | 0 | 0 | 0.476 | 0.568 | 0.674 |
+| PostgreSQL 17.5 | 4 | 5630 | 0 | 0 | 0 | 0.642 | 1.315 | 1.846 |
+| PostgreSQL 17.5 | 16 | 5564 | 0 | 0 | 0 | 2.614 | 3.829 | 4.706 |
+| PostgreSQL 17.5 | 1 | 1777 | 5 | 0 | 5 | 0.481 | 0.561 | 1.755 |
+| PostgreSQL 17.5 | 4 | 4855 | 20 | 0 | 20 | 0.664 | 1.648 | 2.303 |
+| PostgreSQL 17.5 | 16 | 5028 | 80 | 0 | 80 | 2.651 | 4.230 | 13.381 |
+| MySQL 8.4.5 | 1 | 931 | 0 | 0 | 0 | 1.016 | 1.319 | 1.951 |
+| MySQL 8.4.5 | 4 | 2673 | 0 | 0 | 0 | 1.323 | 2.455 | 2.753 |
+| MySQL 8.4.5 | 16 | 2673 | 0 | 0 | 0 | 5.870 | 7.591 | 8.652 |
+| MySQL 8.4.5 | 1 | 908 | 5 | 0 | 5 | 0.985 | 1.108 | 2.395 |
+| MySQL 8.4.5 | 4 | 2544 | 20 | 0 | 20 | 1.308 | 2.458 | 7.768 |
+| MySQL 8.4.5 | 16 | 2428 | 80 | 0 | 80 | 5.897 | 8.179 | 30.332 |
+| MariaDB 11.4.5 | 1 | 1320 | 0 | 0 | 0 | 0.739 | 0.838 | 0.934 |
+| MariaDB 11.4.5 | 4 | 3406 | 0 | 0 | 0 | 0.990 | 2.149 | 2.565 |
+| MariaDB 11.4.5 | 16 | 3474 | 0 | 0 | 0 | 4.387 | 6.079 | 7.474 |
+| MariaDB 11.4.5 | 1 | 1131 | 5 | 0 | 5 | 0.746 | 0.863 | 2.093 |
+| MariaDB 11.4.5 | 4 | 3146 | 20 | 0 | 20 | 1.002 | 2.111 | 5.347 |
+| MariaDB 11.4.5 | 16 | 3110 | 80 | 0 | 80 | 4.489 | 6.589 | 24.375 |
+
+연결 4개를 고정하고 작업자별로 500회 호출했습니다. 장애 실험에서는 각 작업자가 100회마다 자신의 소켓만 한 번 끊었습니다. 315건 모두 연결을 복구했고 예상 밖 오류는 없었습니다. 처리량과 지연 시간에는 의도한 실패도 포함합니다. 로컬에서 조건마다 한 번 측정한 결과이며 서버 전체 중단이나 운영 환경의 성능을 예측하지 않습니다.

@@ -5,6 +5,12 @@ extern fn PQsocket(*anyopaque) c_int;
 extern fn mysql_get_socket(*anyopaque) c_int;
 extern fn shutdown(c_int, c_int) c_int;
 
+pub fn disconnect(db: anytype) !void {
+    const fd = if (@TypeOf(db) == orm.Postgres) PQsocket(db.handle) else mysql_get_socket(db.handle);
+    if (fd < 0 or shutdown(fd, 2) != 0) return error.DisconnectFailed;
+    return error.InterruptedWork;
+}
+
 /// Disconnect only our leased client socket. The next checkout must replace it.
 pub fn recovery(comptime Driver: type, config: Driver.PoolConfig) !void {
     const Work = struct {
@@ -20,9 +26,7 @@ pub fn recovery(comptime Driver: type, config: Driver.PoolConfig) !void {
         }
         fn drop(db: Driver, calls: *usize) !void {
             calls.* += 1;
-            const fd = if (Driver == orm.Postgres) PQsocket(db.handle) else mysql_get_socket(db.handle);
-            if (fd < 0 or shutdown(fd, 2) != 0) return error.DisconnectFailed;
-            return error.InterruptedWork;
+            return disconnect(db);
         }
         fn verify(db: Driver, calls: *usize) !void {
             calls.* += 1;

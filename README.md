@@ -195,6 +195,8 @@ Apple M5 Pro · macOS 26.7.3 · Docker Engine 29.4.0 · Zig 0.17.1 ReleaseSafe �
 
 </details>
 
+[Pool disconnect sweep](docs/performance.md#pool-disconnect-sweep) measures recovery and tail latency after interrupting 1% of leased sockets across three servers.
+
 ## Local Redis prototype
 
 Use the separate [key-value example](examples/redis.zig) with Redis 8.12.2 and Zig 0.17.1. The script starts a disposable server with a private Unix socket, no TCP listener and no persistence. Set REDIS_SERVER to the executable path if needed.
