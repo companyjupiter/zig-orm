@@ -9,13 +9,13 @@ pub fn init(io: std.Io, path: []const u8) !Redis {
     if (path.len == 0 or std.mem.findScalar(u8, path, 0) != null) return error.InvalidSocketPath;
     return .{ .io = io, .address = try .init(path) };
 }
-fn send(self: Redis, args: []const []const u8) !std.Io.net.Stream {
+fn send(self: Redis, comptime command: []const u8, args: []const []const u8) !std.Io.net.Stream {
     const stream = try self.address.connect(self.io);
     errdefer stream.close(self.io);
     var buf: [512]u8 = undefined;
     var out = stream.writer(self.io, &buf);
     const w = &out.interface;
-    try w.print("*{d}\r\n", .{args.len});
+    try w.print("*{d}\r\n${d}\r\n{s}\r\n", .{ args.len + 1, command.len, command });
     for (args) |arg| {
         try w.print("${d}\r\n", .{arg.len});
         try w.writeAll(arg);
@@ -41,8 +41,8 @@ pub fn set(self: Redis, key: []const u8, value: []const u8) !void {
 
 /// One atomic SET. False means the key condition was not satisfied.
 pub fn setWith(self: Redis, key: []const u8, value: []const u8, options: SetOptions) !bool {
-    var args = [_][]const u8{ "SET", key, value, undefined, undefined, undefined };
-    var n: usize = 3;
+    var args = [_][]const u8{ key, value, undefined, undefined, undefined };
+    var n: usize = 2;
     if (options.condition != .always) {
         args[n] = if (options.condition == .if_absent) "NX" else "XX";
         n += 1;
@@ -61,7 +61,7 @@ pub fn setWith(self: Redis, key: []const u8, value: []const u8, options: SetOpti
             n += 2;
         },
     }
-    const stream = try self.send(args[0..n]);
+    const stream = try self.send("SET", args[0..n]);
     defer stream.close(self.io);
     var buf: [512]u8 = undefined;
     var input = stream.reader(self.io, &buf);
@@ -80,7 +80,7 @@ fn parseLifetime(line: []const u8) !Lifetime {
     return .{ .milliseconds = std.fmt.parseInt(u63, line[1..], 10) catch return error.InvalidResponse };
 }
 pub fn ttl(self: Redis, key: []const u8) !Lifetime {
-    const stream = try self.send(&.{ "PTTL", key });
+    const stream = try self.send("PTTL", &.{key});
     defer stream.close(self.io);
     var buf: [512]u8 = undefined;
     var input = stream.reader(self.io, &buf);
@@ -92,26 +92,29 @@ test "PTTL distinguishes zero remaining from missing and persistent" {
     try std.testing.expectEqual(0, (try parseLifetime(":0")).milliseconds);
     for ([_][]const u8{ ":-3", ":1_2", "$5", ":", ":9223372036854775808" }) |line| try std.testing.expectError(error.InvalidResponse, parseLifetime(line));
 }
+fn length(line: []const u8, marker: u8) !usize {
+    if (line.len < 2 or line[0] != marker) return error.InvalidResponse;
+    for (line[1..]) |c| if (!std.ascii.isDigit(c)) return error.InvalidResponse;
+    return std.fmt.parseInt(usize, line[1..], 10) catch return error.InvalidResponse;
+}
 fn readBulk(reader: *std.Io.Reader, storage: []u8) !?[]const u8 {
     const line = try header(reader);
     if (std.mem.eql(u8, line, "$-1")) return null;
-    if (line[0] != '$' or line.len < 2) return error.InvalidResponse;
-    for (line[1..]) |c| if (!std.ascii.isDigit(c)) return error.InvalidResponse;
-    const n = std.fmt.parseInt(usize, line[1..], 10) catch return error.InvalidResponse;
+    const n = try length(line, '$');
     if (n > storage.len) return error.BufferTooSmall;
     try reader.readSliceAll(storage[0..n]);
     if (try reader.takeByte() != '\r' or try reader.takeByte() != '\n') return error.InvalidResponse;
     return storage[0..n];
 }
 pub fn get(self: Redis, key: []const u8, storage: []u8) !?[]const u8 {
-    const stream = try self.send(&.{ "GET", key });
+    const stream = try self.send("GET", &.{key});
     defer stream.close(self.io);
     var buf: [512]u8 = undefined;
     var input = stream.reader(self.io, &buf);
     return readBulk(&input.interface, storage);
 }
 pub fn delete(self: Redis, key: []const u8) !bool {
-    const stream = try self.send(&.{ "DEL", key });
+    const stream = try self.send("DEL", &.{key});
     defer stream.close(self.io);
     var buf: [512]u8 = undefined;
     var input = stream.reader(self.io, &buf);
@@ -128,4 +131,42 @@ test "bulk responses reject invalid lengths and broken framing" {
     }
     var truncated = std.Io.Reader.fixed("$4\r\nab");
     try std.testing.expectError(error.EndOfStream, readBulk(&truncated, &buf));
+}
+
+/// MGET returns one optional slice per key, preserving order and duplicates.
+/// Values borrow storage. Discard both buffers after any error.
+pub fn getMany(self: Redis, keys: []const []const u8, values: []?[]const u8, storage: []u8) !void {
+    if (keys.len != values.len) return error.ResultCountMismatch;
+    if (keys.len == 0) return;
+    const stream = try self.send("MGET", keys);
+    defer stream.close(self.io);
+    var buf: [512]u8 = undefined;
+    var input = stream.reader(self.io, &buf);
+    try readMany(&input.interface, values, storage);
+}
+fn readMany(reader: *std.Io.Reader, values: []?[]const u8, storage: []u8) !void {
+    const n = try length(try header(reader), '*');
+    if (n != values.len) return error.ResultCountMismatch;
+    var used: usize = 0;
+    for (values) |*dest| {
+        dest.* = try readBulk(reader, storage[used..]);
+        if (dest.*) |value| used += value.len;
+    }
+}
+test "MGET preserves binary values and validates count and aggregate capacity" {
+    const data = "*3\r\n$2\r\na\x00\r\n$-1\r\n$1\r\nb\r\n";
+    var buf: [3]u8 = undefined;
+    var values: [3]?[]const u8 = undefined;
+    var r = std.Io.Reader.fixed(data);
+    try readMany(&r, &values, &buf);
+    try std.testing.expectEqualStrings("a\x00", values[0].?);
+    try std.testing.expect(values[1] == null);
+    try std.testing.expectEqualStrings("b", values[2].?);
+    try std.testing.expect(values[2].?.ptr == buf[2..].ptr);
+    r = std.Io.Reader.fixed(data);
+    try std.testing.expectError(error.BufferTooSmall, readMany(&r, &values, buf[0..2]));
+    r = std.Io.Reader.fixed(data);
+    try std.testing.expectError(error.ResultCountMismatch, readMany(&r, values[0..1], &buf));
+    r = std.Io.Reader.fixed("*-1\r\n");
+    try std.testing.expectError(error.InvalidResponse, readMany(&r, &values, &buf));
 }
