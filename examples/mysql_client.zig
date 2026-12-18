@@ -14,9 +14,11 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.eql(u8, engine, "mariadb")) {
         try @import("joins.zig").verify(db, .mariadb);
         try @import("server.zig").bench(init.io, db, .mariadb);
+        if (init.environ_map.get("ORM_ITERATIONS") != null) try @import("load.zig").run(init, orm.MySql, config, .mariadb);
     } else if (std.mem.eql(u8, engine, "mysql")) {
         try @import("joins.zig").verify(db, .mysql);
         try @import("server.zig").bench(init.io, db, .mysql);
+        if (init.environ_map.get("ORM_ITERATIONS") != null) try @import("load.zig").run(init, orm.MySql, config, .mysql);
     } else return error.UnknownEngine;
     try db.exec("CREATE TEMPORARY TABLE items(id BIGINT PRIMARY KEY,name VARBINARY(128),active BOOLEAN,score DOUBLE) ENGINE=InnoDB");
     const Metrics = orm.Model("order", struct { id: i64, active: bool, score: ?f64 });

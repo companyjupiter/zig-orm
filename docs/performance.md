@@ -40,3 +40,24 @@ sh examples/check-postgres.sh
 sh examples/check-client.sh mysql
 sh examples/check-client.sh mariadb
 ```
+
+## Server pool load
+
+The [shared harness](../examples/load.zig) also runs against disposable Docker fixtures when you set `ORM_ITERATIONS`. Use Zig 0.17.1 with Docker, libpq and MariaDB Connector/C. Set `PREFIX` to the Connector/C installation directory. See the [driver guide](guide.md) for library paths.
+
+서버 부하 검사는 `ORM_ITERATIONS`를 지정하면 실행됩니다. Zig 0.17.1과 Docker, libpq, MariaDB Connector/C가 필요합니다. `PREFIX`는 Connector/C 설치 경로입니다. [드라이버 설정](guide.ko.md)을 참고하세요.
+
+```sh
+zig build -Doptimize=ReleaseSafe -Dsqlite=false -Dpostgres=true -Dmariadb-prefix="$PREFIX"
+(
+  set -e
+  export ORM_ITERATIONS=10000 ORM_SOAK_CYCLES=100000
+  sh examples/check-postgres.sh
+  sh examples/check-client.sh mysql
+  sh examples/check-client.sh mariadb
+)
+```
+
+Each worker checks one bound string per call (`SELECT $1::text` or `SELECT ?`). The timer includes pool wait, connection checks, query execution, result validation and session reset. Pool creation and sorting are outside the timer. Percentiles use the nearest rank across all workers in each run. A separate single-connection loop checks the Zig result allocator after each read. It cannot detect leaks inside native clients or servers. CI runs 50 reads per worker and 100 allocator checks per engine without speed thresholds.
+
+각 스레드는 매번 문자열 하나를 바인딩하고 반환값을 검사합니다. 풀 대기, 연결 확인, 쿼리 실행, 결과 검증, 세션 초기화 시간을 포함하며 풀 생성과 표본 정렬은 제외합니다. 백분위수는 각 실행의 모든 스레드 표본을 합쳐 계산합니다. 별도 연결에서 매회 조회 후 Zig 결과 할당기를 검사합니다. 이 검사는 C 클라이언트나 서버 내부의 메모리 누수까지 감지하지는 않습니다. CI에서는 속도 기준 없이 스레드당 50회 조회와 DB별 100회 할당 검사를 실행합니다.

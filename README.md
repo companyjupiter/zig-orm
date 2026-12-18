@@ -100,6 +100,28 @@ One run on Apple M5 Pro, macOS 26.7.3, Zig 0.17.1, ReleaseSafe, with other build
 
 All 48 Debug tests passed. The SQLite text binding fuzz target completed 10,005 runs without failure. [Reproduce the measurements](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.0) · [All 8 release jobs passed](https://github.com/companyjupiter/zig-orm/actions/runs/50196040974)
 
+## Server database stability and performance
+
+PostgreSQL, MySQL and MariaDB each completed **210,000 reads with zero errors** in the runs shown. In a separate 100,000-read loop per engine, the Zig result allocator returned to zero outstanding bytes after each read. All three pools recovered on the next checkout after a forced disconnect without replaying interrupted work.
+
+| Database | Workers | Reads/s | p50 (µs) | p95 (µs) | p99 (µs) |
+|:---|---:|---:|---:|---:|---:|
+| PostgreSQL 17.5 | 1 | 1,430 | 645.75 | 1,059.00 | 1,638.00 |
+| PostgreSQL 17.5 | 4 | 4,876 | 783.38 | 1,087.08 | 1,483.75 |
+| PostgreSQL 17.5 | 16 | 5,095 | 732.67 | 1,053.08 | 2,240.08 |
+| MySQL 8.4.5 | 1 | 946 | 975.17 | 1,564.67 | 2,229.46 |
+| MySQL 8.4.5 | 4 | 2,599 | 1,471.92 | 1,930.58 | 2,364.50 |
+| MySQL 8.4.5 | 16 | 2,402 | 1,530.46 | 2,249.58 | 3,813.21 |
+| MariaDB 11.4.5 | 1 | 798 | 1,001.29 | 2,323.96 | 3,625.33 |
+| MariaDB 11.4.5 | 4 | 3,095 | 1,188.63 | 1,819.46 | 2,502.25 |
+| MariaDB 11.4.5 | 16 | 2,893 | 1,206.21 | 2,093.88 | 3,235.71 |
+
+The first MariaDB run had one failed call in 160,000 attempts at 16 workers. The original counter did not capture the error type, so the cause is unknown. The table shows the repeat run with error logging enabled under the same conditions. Maximum latency reached 7.50 seconds at 16 workers in the repeat run.
+
+Each worker ran 10,000 queries returning one bound parameter and verified each result. Four pooled connections served all workers. Latency includes pool wait, local TCP traffic and session reset. This workload excludes table scans and disk reads.
+
+Apple M5 Pro · macOS 26.7.3 · Docker Engine 29.4.0 · Zig 0.17.1 ReleaseSafe · one run each for PostgreSQL and MySQL, two for MariaDB. [Reproduce the server checks](docs/performance.md#server-pool-load)
+
 ## Local Redis prototype
 
 Use the separate [key-value example](examples/redis.zig) with Redis 8.12.2 and Zig 0.17.1. The script starts a disposable server with a private Unix socket, no TCP listener and no persistence. Set REDIS_SERVER to the executable path if needed.

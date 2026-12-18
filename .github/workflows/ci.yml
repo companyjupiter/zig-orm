@@ -73,7 +73,7 @@ jobs:
         run: |
           sudo apt-get install -y libpq-dev
           zig build -Dsqlite=false -Dpostgres=true
-          sh examples/check-postgres.sh
+          ORM_ITERATIONS=50 ORM_SOAK_CYCLES=100 sh examples/check-postgres.sh
       - name: Test generated SQL and Connector/C
         if: matrix.suite == 'mysql' || matrix.suite == 'mariadb'
         env:
@@ -83,7 +83,7 @@ jobs:
           zig build "$ENGINE-plans"
           sh examples/check-mysql.sh "$ENGINE"
           zig build -Dsqlite=false -Dmariadb-prefix=/usr
-          sh examples/check-client.sh "$ENGINE"
+          ORM_ITERATIONS=50 ORM_SOAK_CYCLES=100 sh examples/check-client.sh "$ENGINE"
       - name: Test embedded DuckDB
         if: matrix.suite == 'duckdb'
         run: |
