@@ -69,6 +69,8 @@ SQLite 사용자 정의 쿼리에는 문장 하나만 넣으세요. 이전에는
 
 삭제 시에도 버전을 확인하려면 `Docs.deleteVersioned(d, &.{.id}, .revision)`에 `.{ id, expected_revision }`을 전달하세요. [예제](examples/versioned.zig)는 이전 버전의 삭제 요청을 거부하고 현재 버전만 삭제합니다. 변경 행이 0개이면 키 또는 버전이 일치하지 않은 경우입니다. 다른 레코드에 같은 키와 버전 조합을 재사용하지 마세요.
 
+SQLite, PostgreSQL, MySQL, MariaDB 트랜잭션 안에서 `try tx.savepoint("optional_step", context, callback)`으로 일부 작업만 롤백할 수 있습니다. [예제](examples/savepoints.zig)는 실패한 작업만 취소하고 나머지를 커밋합니다. 외부 트랜잭션이 롤백되면 성공한 작업도 취소됩니다. 서로 다른 이름을 사용하고 암묵적 커밋을 피하며 정리 오류는 상위로 전달하세요.
+
 ## 지원 범위와 테스트
 
 | DB | 연결 방식 | CI 검사 |
