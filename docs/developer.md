@@ -1,0 +1,35 @@
+# Developer tools / 개발 도구
+
+Use Python 3.10+ and Zig 0.17.1. Run in a fresh checkout with a new demo database.
+
+```sh
+python3 -B tools/migrate.py up demo.db examples/migrations
+python3 -B tools/orm.py inspect demo.db > schema.json
+python3 -B tools/orm.py generate demo.db > models.zig
+python3 -B tools/orm.py seed demo.db --fixture examples/seed.json
+```
+
+Use `--table users` to limit inspection or generation. The server options and environment are shared with the [migration CLI](migrations.md). Inspection covers base tables in the current schema excluding migration history. Models use `Table_<table>` names and declaration order. Review nullable keys, generated columns and database constraints. Unsupported identifiers or types stop generation. Output is a starting point, not a schema migration. Seed reads a JSON object mapping table names to lists of records. It uses parameter binding and one transaction. Use transactional tables. Rerunning inserts again, so duplicate keys fail.
+
+기존 DB의 컬럼과 NULL 허용 여부를 읽어 모델을 생성합니다. 서버는 PostgreSQL, MySQL, MariaDB를 지원합니다. 생성한 파일에서 키와 기본값을 검토하세요. 시드는 개발용 DB에서 실행하세요.
+
+## Runtime filters
+
+```zig
+var matches = try Users.search(db, allocator, .sqlite, &.{.name}, .{
+    .filters = &.{ .{ .field = .age, .op = .gte }, .{ .field = .name, .op = .like } },
+    .limit = 50,
+}, .{ minimum_age, pattern });
+defer matches.deinit();
+```
+
+Here minimum_age is ?i64 and pattern is ?[]const u8. Each null omits that predicate. With all nulls the search can return all rows up to the static limit. Do not use optional filters for access control. Up to six single-value predicates are supported because each subset generates a typed plan. Use find for grouping, multi-value filters or bound pagination.
+
+## Local API reference and HTTP demo
+
+```sh
+zig build docs
+python3 -m http.server --bind 127.0.0.1 --directory zig-out/docs 8000
+```
+
+Open http://127.0.0.1:8000/ for the generated Zig reference. In another terminal run `zig build rest` then `./zig-out/bin/orm-rest`. GET http://127.0.0.1:8080/users or /users/2 to query SQLite. This is a single-threaded, read-only loopback demo using an in-memory database. Stop with Ctrl+C. Run `sh examples/check-dev.sh` for the end-to-end check.

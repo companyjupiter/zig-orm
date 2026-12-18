@@ -347,6 +347,41 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             bind_limit: bool = false,
             bind_offset: bool = false,
         };
+        /// Runtime optional predicates. Null skips a predicate. Use one argument per filter.
+        pub fn search(db: anytype, allocator: std.mem.Allocator, comptime d: Dialect, comptime cols: []const Field, comptime options: Options, values: anytype) !@import("owned.zig").Result(find(d, cols, .{}).Row) {
+            const n = options.filters.len;
+            if (n > 6 or values.len != n) @compileError("search requires one optional argument per filter, at most six");
+            if (options.bind_limit or options.bind_offset) @compileError("search requires static pagination");
+            var mask: usize = 0;
+            inline for (options.filters, 0..) |f, i| {
+                if (f.connector != null or f.open_groups != 0 or f.close_groups != 0 or f.op == .in_list or f.op == .between or f.op == .is_null or f.op == .is_not_null) @compileError("search needs simple single-value predicates");
+                if (values[i] != null) mask |= @as(usize, 1) << i;
+            }
+            inline for (0..(@as(usize, 1) << n)) |bits| {
+                if (mask == bits) {
+                    const Query = comptime blk: {
+                        var filters: [n]Filter = undefined;
+                        var used: usize = 0;
+                        for (options.filters, 0..) |filter, i| if (bits & (@as(usize, 1) << i) != 0) {
+                            filters[used] = filter;
+                            used += 1;
+                        };
+                        var selected = options;
+                        selected.filters = filters[0..used];
+                        break :blk find(d, cols, selected);
+                    };
+                    var args: Query.Args = undefined;
+                    comptime var index: usize = 0;
+                    inline for (0..n) |i| if (bits & (@as(usize, 1) << i) != 0) {
+                        args[index] = values[i].?;
+                        index += 1;
+                    };
+                    return db.fetchAll(allocator, Query, args);
+                }
+            }
+            unreachable;
+        }
+
         pub fn find(comptime d: Dialect, comptime cols: []const Field, comptime options: Options) type {
             if (cols.len == 0) @compileError("empty projection");
             var field_names: [cols.len][:0]const u8 = undefined;

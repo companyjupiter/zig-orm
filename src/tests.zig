@@ -640,3 +640,16 @@ test "relation loading runs exactly one query and retains empty parents" {
     try t.expectEqual(0, result.rows[1].children.len);
     try t.expectEqualStrings("Ada", result.rows[0].parent.name);
 }
+
+test "dynamic filters skip absent values and keep parameters bound" {
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    _ = try db.run(U.createTable(.sqlite, .{}), .{});
+    _ = try db.run(U.insertMany(.sqlite, 2), .{ 1, "Ada", 10, 2, "Grace", 20 });
+    const Case = struct { min: ?i64, pattern: ?[]const u8, n: usize };
+    for ([_]Case{ .{ .min = null, .pattern = null, .n = 2 }, .{ .min = 15, .pattern = null, .n = 1 }, .{ .min = null, .pattern = "A%", .n = 1 }, .{ .min = 15, .pattern = "A%", .n = 0 }, .{ .min = null, .pattern = "' OR 1=1 --", .n = 0 } }) |c| {
+        var result = try U.search(db, t.allocator, .sqlite, &.{.name}, .{ .filters = &.{ .{ .field = .age, .op = .gte }, .{ .field = .name, .op = .like } }, .limit = 10 }, .{ c.min, c.pattern });
+        defer result.deinit();
+        try t.expectEqual(c.n, result.rows.len);
+    }
+}

@@ -47,6 +47,7 @@ jobs:
           zig build test --summary all
           sh check-types.sh
           python3 -B tools/test_migrate.py
+          sh examples/check-dev.sh
           zig build example
           zig build bench -Doptimize=ReleaseFast
           (cd examples/quickstart && zig build run)

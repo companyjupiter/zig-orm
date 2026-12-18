@@ -5,6 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from contextlib import closing
+from orm import generate, inspect, seed
 from migrate import connect, diff, load, migrate
 
 
@@ -39,6 +41,17 @@ def check(engine, database, folder):
     schema = {"orm_people": {"id": "BIGINT NOT NULL"}}
     if engine == "mariadb":
         schema["orm_people"]["id"] = "bigint(20) NOT NULL"
+    with closing(connect(engine, database)) as db:
+        live = inspect(db, engine, ["orm_people"])
+        assert 'Table_orm_people' in generate(live, engine)
+        assert seed(db, engine, {"orm_people": [{"id": 1}]}) == 1
+        try:
+            seed(db, engine, {"orm_people": [{"id": 2}, {"id": 1}]})
+        except Exception:
+            pass
+        else:
+            raise AssertionError("duplicate key accepted")
+        assert seed(db, engine, {"orm_people": [{"id": 2}]}) == 1
     assert not diff(connect(engine, database), engine, schema)
     assert diff(connect(engine, database), engine, {"orm_people": {"label": "TEXT"}})
     path.write_text(json.dumps(initial) + " ")
