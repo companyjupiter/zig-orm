@@ -86,6 +86,19 @@ sh check-types.sh
 zig build example
 ```
 
+## PostgreSQL and MariaDB pool latency on main
+
+Four connections served bound reads. End-to-end p99 includes FIFO checkout, query and session cleanup. Each figure is the median per build (four runs for PostgreSQL and six for MariaDB), alternating build order between pairs.
+
+| Database | Workers | p99 (ms) v1.0.3 → main | Change | Reads/s v1.0.3 → main |
+|---|---:|---:|---:|---:|
+| PostgreSQL 17.5 | 4 | 0.829 → 0.725 | -12.5% | 8,270 → 8,553 |
+| PostgreSQL 17.5 | 16 | 2.255 → 2.195 | -2.7% | 9,736 → 9,939 |
+| MariaDB 11.4.5 | 4 | 1.933 → 1.323 | -31.6% | 3,065 → 4,719 |
+| MariaDB 11.4.5 | 16 | 7.199 → 4.984 | -30.8% | 3,174 → 4,792 |
+
+PostgreSQL uses the simple query protocol for fixed commands including `DISCARD ALL`. MariaDB 11.4 pipelines preparation and execution for simple bound reads and saves one round trip when the database, character sets and collation match after reset. Across both builds, 960,000 local Docker reads completed without errors, rejections or reconnects. Production results may vary. See [phase timings and reproduction steps](docs/performance.md#postgresql-and-mariadb-pool-latency).
+
 ## MySQL pool latency in v1.0.3
 
 The pool still resets every MySQL 8 session. One check now verifies the database, character sets and collation together. The pool restores settings when they differ. FIFO admission and the single-use rule for reset acknowledgements under 1 ms are unchanged.

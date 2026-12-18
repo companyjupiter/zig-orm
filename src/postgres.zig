@@ -11,6 +11,7 @@ handle: *Conn,
 extern fn PQconnectdb([*:0]const u8) ?*Conn;
 extern fn PQfinish(*Conn) void;
 extern fn PQstatus(*Conn) c_int;
+extern fn PQexec(*Conn, [*:0]const u8) ?*Result;
 extern fn PQexecParams(*Conn, [*:0]const u8, c_int, [*]const c_uint, [*]const ?[*]const u8, [*]const c_int, [*]const c_int, c_int) ?*Result;
 extern fn PQresultErrorField(*Result, c_int) ?[*:0]const u8;
 extern fn PQerrorMessage(*Conn) [*:0]const u8;
@@ -32,7 +33,7 @@ pub fn healthyAfterReset(self: Db) bool {
 }
 pub fn healthy(self: Db) bool {
     if (PQtransactionStatus(self.handle) != .idle) return false;
-    const r = PQexecParams(self.handle, "SELECT 1", 0, &.{}, &.{}, &.{}, &.{}, 1) orelse return false;
+    const r = PQexec(self.handle, "SELECT 1") orelse return false;
     defer PQclear(r);
     return PQresultStatus(r) == 2;
 }
@@ -196,12 +197,13 @@ const TxStatus = enum(c_int) { idle, active, in_transaction, failed, unknown };
 extern fn PQtransactionStatus(*Conn) TxStatus;
 
 fn control(self: Db, comptime command: [:0]const u8) !void {
-    const Statement = struct {
-        pub const dialect = @import("root.zig").Dialect.postgres;
-        pub const Args = @Tuple(&.{});
-        pub const sql = command;
+    // Simple protocol only for driver-owned literals. Caller SQL stays parameterized.
+    var timer = Observer.begin(self.observer, .postgres, command);
+    defer Observer.Timer.finish(timer);
+    errdefer if (timer) |*watch| {
+        watch.failed = true;
     };
-    _ = try self.run(Statement, .{});
+    PQclear(try self.checked(PQexec(self.handle, command.ptr), 1));
 }
 
 pub fn resetSession(self: Db, _: PoolConfig) !void {

@@ -13,6 +13,27 @@ pub fn main(init: std.process.Init) !void {
     db.diagnostic = &diagnostic;
     const engine = init.environ_map.get("ORM_ENGINE") orelse return error.MissingEngine;
     if (std.mem.eql(u8, engine, "mariadb")) {
+        const Pair = struct {
+            pub const dialect = orm.Dialect.mariadb;
+            pub const sql = "SELECT ?, ?";
+            pub const Args = struct { first: []const u8, second: []const u8 };
+            pub const Row = struct { first: []const u8, second: []const u8 };
+        };
+        const Wrong = struct {
+            pub const dialect = Pair.dialect;
+            pub const sql = Pair.sql;
+            pub const Args = Pair.Args;
+            pub const Row = struct { first: []const u8 };
+        };
+        const args: Pair.Args = .{ .first = "한글'?", .second = "second" };
+        try std.testing.expectError(error.ColumnCount, db.query(Wrong, args));
+        {
+            var rows = try db.query(Pair, args);
+            defer rows.close();
+            const row = (try rows.next()).?;
+            try std.testing.expectEqualStrings(args.first, row.first);
+            try std.testing.expectEqualStrings(args.second, row.second);
+        }
         try @import("joins.zig").verify(db, .mariadb);
         try @import("server.zig").bench(init.io, db, .mariadb);
         if (init.environ_map.get("ORM_ITERATIONS") != null) try @import("load.zig").run(init, orm.MySql, config, .mariadb);

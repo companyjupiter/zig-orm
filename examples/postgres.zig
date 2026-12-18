@@ -8,6 +8,19 @@ const Create = struct {
 };
 pub fn main(init: std.process.Init) !void {
     const config: orm.Postgres.PoolConfig = "hostaddr=127.0.0.1 dbname=postgres user=postgres connect_timeout=3";
+    // Recreating the same temp table on one physical connection requires DISCARD ALL.
+    {
+        const Work = struct {
+            fn create(db: orm.Postgres, _: void) !void {
+                _ = try db.run(Create, .{});
+            }
+        };
+        var pool = try orm.Pool(orm.Postgres, 1).initManaged(init.io, config, 1000);
+        defer pool.deinit();
+        try pool.withConnection({}, Work.create);
+        try pool.withConnection({}, Work.create);
+        try std.testing.expectEqual(0, pool.stats().reconnects);
+    }
     try @import("server.zig").recovery(orm.Postgres, config);
     var db = try orm.Postgres.open(config);
     defer db.close();

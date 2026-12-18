@@ -22,7 +22,8 @@ extern fn mysql_stmt_close(*Statement) u8;
 extern fn mysql_stmt_field_count(*Statement) c_uint;
 extern fn mysql_stmt_affected_rows(*Statement) u64;
 const Param = extern struct { ptr: ?*const anyopaque, len: c_ulong, kind: enum(c_int) { nil, integer, real, boolean, text, unsigned32 } };
-extern fn orm_execute(*Statement, [*]const Param, usize) c_int;
+extern fn orm_mariadb_114(*Connection) c_int;
+extern fn orm_execute(*Statement, [*]const Param, usize, ?[*]const u8, usize) c_int;
 
 extern fn mysql_stmt_errno(*Statement) c_uint;
 extern fn mysql_stmt_error(*Statement) [*:0]const u8;
@@ -137,17 +138,40 @@ fn compile(self: Db, comptime P: type, comptime read: bool) !*Statement {
     } else if (mysql_stmt_field_count(stmt) != 0) return error.ExpectedWrite;
     return stmt;
 }
+// Only pipeline plain SELECTs with unambiguous placeholders. Keep functions,
+// quoted literals, comments and SELECT INTO on the prepare-first path.
+fn directRead(comptime P: type) bool {
+    @setEvalBranchQuota(50000);
+    if (P.sql.len > 512 or P.dialect != .mariadb or !std.mem.startsWith(u8, P.sql, "SELECT ")) return false;
+    const count = std.meta.fieldNames(P.Args).len;
+    if (count == 0 or std.mem.countScalar(u8, P.sql, '?') != count) return false;
+    for (P.sql) |ch| {
+        if (!std.ascii.isAlphanumeric(ch) and std.mem.findScalar(u8, " _.,?=<>*", ch) == null) return false;
+    }
+    var words = std.mem.tokenizeAny(u8, P.sql, " .,?=<>*");
+    while (words.next()) |word| if (std.ascii.eqlIgnoreCase(word, "into")) return false;
+    return true;
+}
 fn execute(self: Db, comptime P: type, args: P.Args, comptime read: bool) !*Statement {
+    if (comptime read and directRead(P)) {
+        if (orm_mariadb_114(self.handle) != 0) {
+            const stmt = mysql_stmt_init(self.handle) orelse return error.OutOfMemory;
+            errdefer _ = mysql_stmt_close(stmt);
+            try self.bindExecute(P, stmt, args, true);
+            if (mysql_stmt_field_count(stmt) != std.meta.fieldNames(P.Row).len) return error.ColumnCount;
+            return stmt;
+        }
+    }
     const stmt = try self.compile(P, read);
     errdefer _ = mysql_stmt_close(stmt);
-    try self.bindExecute(P, stmt, args);
+    try self.bindExecute(P, stmt, args, false);
     return stmt;
 }
-fn bindExecute(self: Db, comptime P: type, stmt: *Statement, args: P.Args) !void {
+fn bindExecute(self: Db, comptime P: type, stmt: *Statement, args: P.Args, comptime direct: bool) !void {
     const fields = comptime std.meta.fieldNames(P.Args);
     var params: [fields.len]Param = undefined;
     inline for (fields, 0..) |name, i| params[i] = param(&@field(args, name));
-    if (orm_execute(stmt, &params, params.len) != 0) return self.failure(stmt, error.ExecutionFailed);
+    if (orm_execute(stmt, &params, params.len, if (direct) P.sql.ptr else null, P.sql.len) != 0) return self.failure(stmt, error.ExecutionFailed);
 }
 pub fn run(self: Db, comptime P: type, args: P.Args) !u64 {
     var timer = Observer.begin(self.observer, P.dialect, P.sql);
@@ -358,7 +382,7 @@ pub fn PreparedRead(comptime P: type) type {
         fn queryImpl(self: *@This(), args: P.Args) !Cursor(P.Row) {
             if (self.active) return error.CursorActive;
             errdefer _ = mysql_stmt_free_result(self.stmt);
-            try self.db.bindExecute(P, self.stmt, args);
+            try self.db.bindExecute(P, self.stmt, args, false);
             const rows = try self.db.cursor(P, self.stmt, &self.active);
             self.active = true;
             return rows;

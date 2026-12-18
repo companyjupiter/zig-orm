@@ -257,7 +257,7 @@ Use the [server build instructions](#server-pool-load). For each tag, unpack its
 
 ## MySQL session reset
 
-With four connections and 16 workers, a slot stays busy through session cleanup. The previous implementation issued a reset, a database selection and a character set command on each return. On MySQL 8.0.11 through 8.x with a configured database, the new path checks the selected database, client, connection and result character sets and connection collation in one query after reset. A match saves one round trip. A mismatch or unsupported collation variable takes the original restoration path and costs an extra check. Other verification errors discard the slot. MariaDB keeps the existing restoration path.
+With four connections and 16 workers, a slot stays busy through session cleanup. The previous implementation issued a reset, a database selection and a character set command on each return. On MySQL 8.0.11 through 8.x with a configured database, the new path checks the selected database, client, connection and result character sets and connection collation in one query after reset. A match saves one round trip. A mismatch or unsupported collation variable takes the original restoration path and costs an extra check. Other verification errors discard the slot. MariaDB still used unconditional restoration in v1.0.3.
 
 연결 4개에 스레드 16개로 부하를 주면 세션 복구가 끝날 때까지 뒤의 요청이 기다립니다. 매번 세션을 초기화한 뒤 서버에서 DB, 문자셋과 정렬 규칙을 함께 확인합니다. 설정이 맞으면 서버 왕복이 한 번 줄고, 다르면 기존 복구 절차에 확인 비용이 추가됩니다. FIFO 대기 순서는 바뀌지 않습니다.
 
@@ -289,3 +289,30 @@ Use the [server build](#server-pool-load) and [focused harness](#reproduce-a-foc
 The final MySQL build completed a separate 210,000 timed reads (1, 4 and 16 workers, 10,000 per worker) without errors, pool rejections or reconnects. The 16-worker phase measured 8.62 ms p99 at 3,494 reads/s. The subsequent 100,000 single-connection reads left zero outstanding Zig result bytes after each read.
 
 별도 검사에서 최종 빌드는 21만 건을 오류, 진입 거절, 재연결 없이 처리했습니다. 16스레드 구간은 초당 3,494건, p99 8.62ms였습니다. 이후 단일 연결에서 10만 번 조회하며 매번 Zig 결과 할당기에 남은 메모리가 0바이트인지 확인했습니다.
+
+## PostgreSQL and MariaDB pool latency
+
+PostgreSQL used extended query messages even for fixed commands. The simple protocol reduces message processing for health probes and transaction control including session cleanup. It saves no network round trip. Bound reads still use the extended protocol. MariaDB 11.4.x now checks reset state using the MySQL strategy above with `COLLATION(_utf8mb4'')` for the default collation. A mismatch costs one extra query before explicit restoration. A failed reset discards the slot.
+
+4스레드에서는 연결 획득보다 조회와 반환 시간이 지연에 더 큰 영향을 줍니다. 16스레드에서는 초기화가 끝날 때까지 다음 대기자가 연결을 받을 수 없어 반환 비용이 FIFO 대기에도 영향을 줍니다. PostgreSQL은 고정 명령의 프로토콜 처리 비용을 줄였고 MariaDB는 설정이 일치할 때만 중복 복원을 생략합니다. 설정이 다르면 확인 쿼리 한 번이 추가됩니다.
+
+| Database | Workers | Build | End-to-end p99 by run (ms) | Checkout p99 (ms) | Read p99 (ms) | Return p99 (ms) |
+|---|---:|---|---|---:|---:|---:|
+| PostgreSQL 17.5 | 4 | v1.0.3 | 0.819, 0.838, 0.913, 0.657 | 0.00027 | 0.45960 | 0.43110 |
+| PostgreSQL 17.5 | 4 | main | 0.745, 0.761, 0.705, 0.610 | 0.00029 | 0.40717 | 0.37638 |
+| PostgreSQL 17.5 | 16 | v1.0.3 | 2.274, 2.236, 2.224, 2.330 | 1.71085 | 0.32208 | 0.30956 |
+| PostgreSQL 17.5 | 16 | main | 2.338, 2.135, 2.029, 2.254 | 1.67504 | 0.31577 | 0.29473 |
+| MariaDB 11.4.5 | 4 | v1.0.3 | 2.325, 1.825, 1.893, 2.026, 1.973, 1.821 | 0.00042 | 0.85498 | 1.16969 |
+| MariaDB 11.4.5 | 4 | main | 1.449, 1.327, 1.398, 1.006, 1.319, 1.194 | 0.00033 | 0.58462 | 0.86198 |
+| MariaDB 11.4.5 | 16 | v1.0.3 | 7.077, 6.838, 6.532, 7.952, 7.646, 7.321 | 5.31883 | 0.82798 | 1.10287 |
+| MariaDB 11.4.5 | 16 | main | 5.096, 4.872, 4.358, 4.349, 7.720, 8.097 | 3.68767 | 0.56719 | 0.84392 |
+
+A reset-only MariaDB prototype reduced return p99 in a separate 12-pair trial but overall p99 changed by −18.4% at four workers and +9.9% at 16. At 16 workers read p99 rose from 0.903 to 1.099 ms and checkout from 5.968 to 6.375 ms. We then used Connector/C direct execution for simple parameterized MariaDB SELECTs to avoid waiting for a separate prepare response. The table compares this combined implementation with a fresh v1.0.3 baseline.
+
+MariaDB 초기화만 개선한 별도 실험에서는 첫 4회 전체 P99가 4스레드에서 3.5%, 16스레드에서 11.9% 늘었습니다. 8회를 더 포함한 12회 중앙값 기준으로 4스레드는 18.4% 감소했지만 16스레드는 9.9% 증가했습니다. 조회와 연결 획득 지연이 늘어 단순 조회의 준비와 실행을 묶은 뒤 v1.0.3과 다시 비교했습니다.
+
+Phase values are medians of per-run percentiles and cannot be added. The runs overlap in some conditions, particularly PostgreSQL with 16 workers. These local samples cannot isolate every source of variation. README changes use unrounded medians.
+
+Use the [focused harness](#reproduce-a-focused-run) with Zig 0.17.1 ReleaseSafe, Connector/C 3.4.12 and the standard Docker fixtures on loopback (Apple M5 Pro, macOS 26.7.3, Docker Engine 29.4.0). In each fixture run both binaries before cleanup, preserving the script's connection variables. Use v1.0.3 as A and main as B in order AB, BA, AB, BA for PostgreSQL and AB, BA, AB, BA, AB, BA for MariaDB. Set `ORM_SOAK_CYCLES=100`, keep the 10 s wait limit and run `ORM_LOAD_WORKERS=4 ORM_ITERATIONS=4000` then `ORM_LOAD_WORKERS=16 ORM_ITERATIONS=2000`. Each build handled 480,000 timed calls.
+
+각 DB에서 동일 컨테이너를 유지하며 위 순서로 빌드를 교차 실행했습니다. 구간별 P99는 실행별 백분위수의 중앙값으로 서로 더할 수 없습니다. 특히 PostgreSQL 16스레드는 측정 범위가 겹치므로 매번 같은 개선폭을 기대하기 어렵습니다.

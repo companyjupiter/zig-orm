@@ -9,13 +9,22 @@ struct param {
     int kind;
 };
 
+int orm_mariadb_114(MYSQL *conn) {
+    unsigned long version = mysql_get_server_version(conn);
+    return version >= 110400 && version < 110500 && strstr(mysql_get_server_info(conn), "MariaDB");
+}
+
 // Let the installed Connector/C headers define the MYSQL_BIND layout.
-int orm_execute(MYSQL_STMT *stmt, const struct param *params, size_t n) {
+int orm_execute(MYSQL_STMT *stmt, const struct param *params, size_t n,
+                const char *sql, size_t len) {
     static const enum enum_field_types types[] = {
         MYSQL_TYPE_NULL, MYSQL_TYPE_LONGLONG, MYSQL_TYPE_DOUBLE,
         MYSQL_TYPE_TINY, MYSQL_TYPE_STRING, MYSQL_TYPE_LONG
     };
-    if (mysql_stmt_param_count(stmt) != n) return 1;
+    if (sql) {
+        unsigned int count = (unsigned int)n;
+        if (mysql_stmt_attr_set(stmt, STMT_ATTR_PREBIND_PARAMS, &count)) return 1;
+    } else if (mysql_stmt_param_count(stmt) != n) return 1;
     if (!n) return mysql_stmt_execute(stmt);
     MYSQL_BIND *binds = calloc(n, sizeof(*binds));
     if (!binds) return 1;
@@ -26,7 +35,8 @@ int orm_execute(MYSQL_STMT *stmt, const struct param *params, size_t n) {
         binds[i].buffer_length = params[i].len;
         binds[i].length = &binds[i].buffer_length;
     }
-    int failed = mysql_stmt_bind_param(stmt, binds) || mysql_stmt_execute(stmt);
+    int failed = mysql_stmt_bind_param(stmt, binds) ||
+        (sql ? mariadb_stmt_execute_direct(stmt, sql, len) : mysql_stmt_execute(stmt));
     free(binds);
     return failed;
 }
@@ -118,18 +128,26 @@ int orm_timeouts(MYSQL *conn, unsigned int connect_s, unsigned int io_s) {
            mysql_options(conn, MYSQL_OPT_WRITE_TIMEOUT, &io_s);
 }
 
-// MySQL 8 can retain both the database and utf8mb4 defaults across RESET.
+// MySQL 8 and MariaDB 11.4 can retain both the database and utf8mb4 defaults across RESET.
 // Verify actual server state in one round trip instead of trusting client caches.
 int orm_reset_defaults_match(MYSQL *conn, const char *database) {
-    static const char sql[] =
+    static const char mysql_sql[] =
         "SELECT DATABASE(), @@character_set_client, @@character_set_connection,"
         " @@character_set_results, @@collation_connection, @@default_collation_for_utf8mb4";
+    // Resolve the server default for SET NAMES utf8mb4 without MySQL's variable.
+    static const char maria_sql[] =
+        "SELECT DATABASE(), @@character_set_client, @@character_set_connection,"
+        " @@character_set_results, @@collation_connection, COLLATION(_utf8mb4'')";
     unsigned long version = mysql_get_server_version(conn);
-    if (version < 80011 || version >= 90000 ||
-        strcmp(mysql_character_set_name(conn), "utf8mb4") != 0)
+    if (strcmp(mysql_character_set_name(conn), "utf8mb4") != 0) return 0;
+    const char *sql;
+    if (orm_mariadb_114(conn))
+        sql = maria_sql;
+    else if (version >= 80011 && version < 90000)
+        sql = mysql_sql;
+    else
         return 0;
-    // Compatible servers may not expose the MySQL 8 collation variable.
-    if (mysql_real_query(conn, sql, sizeof(sql) - 1))
+    if (mysql_real_query(conn, sql, strlen(sql)))
         return mysql_errno(conn) == ER_UNKNOWN_SYSTEM_VARIABLE ? 0 : -1;
     MYSQL_RES *res = mysql_store_result(conn);
     if (!res) return -1;
