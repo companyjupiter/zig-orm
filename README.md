@@ -71,6 +71,8 @@ Use `try Users.exists(db, .sqlite, .{ .filters = &.{.{ .field = .id }} }, .{id})
 
 [Checked SELECT](examples/joins.zig) accepts `IN (?, ?)`, `BETWEEN ? AND ?` and `LIKE ?`. Use `NOT IN`, `NOT BETWEEN` or `NOT LIKE` to exclude matches, or set `.negate = true` on those filters. Include NULL rows explicitly with a clause such as `OR bio IS NULL`. Bind one value per placeholder from left to right. For example, `id IN (?, ?) AND name LIKE ?` takes `.{ 1, 2, "A%" }`.
 
+For [keyset pagination](examples/joins.zig), use `.bind_after = true` on find with an order and limit. Bind filter values, the last sort value, the last tie-breaker if present, then the optional runtime limit. Use non-nullable fields whose combination is unique. Omit bind_after on page one. Offset cannot be combined with a cursor.
+
 ## Database support
 
 | Engine | Driver | CI coverage |

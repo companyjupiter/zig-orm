@@ -826,3 +826,23 @@ test "negated filters preserve parameter order and SQL null semantics" {
     try t.expect(!try U.exists(db, .sqlite, .{ .filters = &.{.{ .field = .id, .op = .in_list, .list_size = 4, .negate = true }} }, .{ 1, 2, 3, 4 }));
     try t.expect(!try U.exists(db, .sqlite, .{ .filters = &.{.{ .field = .name, .op = .like, .negate = true }} }, .{"%"}));
 }
+
+test "cursor applies to the entire OR group and resumes inside duplicate sort keys" {
+    const options = U.Options{ .filters = &.{ .{ .field = .age, .op = .is_null }, .{ .field = .name } }, .combine = .any, .order_by = .name, .tie_breaker = .id, .direction = .desc, .bind_after = true, .bind_limit = true };
+    const Plan = U.find(.postgres, &.{.id}, options);
+    try t.expectEqualStrings("SELECT \"id\" FROM \"users\" WHERE (\"age\" IS NULL OR \"name\" = $1) AND (\"name\", \"id\") < ($2, $3) ORDER BY \"name\" DESC, \"id\" DESC LIMIT $4", Plan.sql);
+    try t.expect(Plan.Args == @Tuple(&.{ []const u8, []const u8, i64, u32 }));
+    try t.expect(U.count(.postgres, options).Args == @Tuple(&.{[]const u8}));
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    _ = try db.run(U.createTable(.sqlite, .{}), .{});
+    _ = try db.run(U.insertMany(.sqlite, 4), .{ 1, "a", null, 2, "b", 20, 3, "b", 20, 4, "c", null });
+    var page = try db.query(U.find(.sqlite, &.{.id}, options), .{ "b", "b", 3, 2 });
+    defer page.close();
+    try t.expectEqual(2, (try page.next()).?.id);
+    try t.expectEqual(1, (try page.next()).?.id);
+    try t.expect(try page.next() == null);
+    var last = try db.query(U.find(.sqlite, &.{.id}, .{ .order_by = .id, .limit = 1, .bind_after = true }), .{4});
+    defer last.close();
+    try t.expect(try last.next() == null);
+}

@@ -55,6 +55,13 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
         .{ .id = 11, .author_id = 2, .title = null },
     };
     try std.testing.expectEqual(2, try db.run(Books.insertMany(d, books.len), Books.batchArgs(books.len, &books)));
+    {
+        const Next = Books.find(d, &.{.id}, .{ .order_by = .author_id, .tie_breaker = .id, .bind_after = true, .bind_limit = true });
+        var page = try db.query(Next, .{ 1, 10, 1 });
+        defer page.close();
+        try std.testing.expectEqual(11, (try page.next()).?.id);
+        try std.testing.expect(try page.next() == null);
+    }
     const Move = Books.updateFields(d, &.{ .author_id, .title }, &.{ .id, .author_id });
     try std.testing.expectEqual(1, try db.run(Move, .{ 1, "Moved", 11, 2 }));
     try std.testing.expectEqual(0, try db.run(Move, .{ 2, null, 11, 2 }));
