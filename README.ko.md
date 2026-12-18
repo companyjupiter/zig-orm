@@ -74,6 +74,17 @@ sh check-types.sh
 zig build example
 ```
 
+## 로컬 Redis 프로토타입
+
+[키값 예제](examples/redis.zig)는 Redis 8.12.2와 Zig 0.17.1에서 검증했습니다. 스크립트는 TCP와 영구 저장을 끈 임시 서버를 전용 유닉스 소켓으로 실행합니다. 필요하면 REDIS_SERVER에 실행 파일 경로를 지정하세요.
+
+```sh
+zig build redis-example -Dsqlite=false
+sh examples/check-redis.sh
+```
+
+SET, GET, DEL마다 소켓을 새로 엽니다. 클라이언트를 사용하는 동안 소켓 경로 문자열을 유지하세요. GET은 전달한 버퍼에 결과를 쓰고 키가 없는 경우와 빈 값을 구분합니다. 인증, 원격 연결, 연결 풀은 아직 지원하지 않습니다.
+
 ## 라이선스
 
 [MIT](LICENSE) © 2026 companyjupiter

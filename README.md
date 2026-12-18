@@ -86,6 +86,17 @@ sh check-types.sh
 zig build example
 ```
 
+## Local Redis prototype
+
+Use the separate [key-value example](examples/redis.zig) with Redis 8.12.2 and Zig 0.17.1. The script starts a disposable server with a private Unix socket, no TCP listener and no persistence. Set REDIS_SERVER to the executable path if needed.
+
+```sh
+zig build redis-example -Dsqlite=false
+sh examples/check-redis.sh
+```
+
+Each SET, GET or DEL opens its own socket. Keep the socket path alive for the client lifetime. GET writes into your buffer and distinguishes missing keys from empty values. Authentication, remote connections and pooling are outside this prototype.
+
 ## License
 
 [MIT](LICENSE) © 2026 companyjupiter
