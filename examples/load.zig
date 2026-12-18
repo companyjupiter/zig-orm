@@ -6,6 +6,7 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect) type {
         const Worker = struct {
             pool: *Pool,
             times: []i64,
+            phases: ?[]Phase,
             errors: usize = 0,
             gate: *std.atomic.Value(bool),
 
@@ -13,6 +14,11 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect) type {
             read_ns: u64 = 0,
             after_ns: u64 = 0,
 
+            const Phase = struct {
+                checkout: i64,
+                read: i64,
+                release: i64,
+            };
             fn read(db: Driver, allocator: std.mem.Allocator) !void {
                 const Plan = struct {
                     pub const dialect = dialect_id;
@@ -38,15 +44,21 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect) type {
             fn run(self: *Worker) void {
                 const io = self.pool.io.?;
                 while (!self.gate.load(.acquire)) std.Thread.yield() catch {};
-                for (self.times) |*ns| {
+                for (self.times, 0..) |*ns, i| {
                     const start = std.Io.Timestamp.now(io, .awake);
                     var timing = Timing{ .io = io };
                     if (self.pool.withConnection(&timing, timedRead)) {
                         const end = std.Io.Timestamp.now(io, .awake);
                         ns.* = @intCast(start.durationTo(end).toNanoseconds());
-                        self.before_ns += @intCast(start.durationTo(timing.entered).toNanoseconds());
-                        self.read_ns += @intCast(timing.entered.durationTo(timing.finished).toNanoseconds());
-                        self.after_ns += @intCast(timing.finished.durationTo(end).toNanoseconds());
+                        const phase = Phase{
+                            .checkout = @intCast(start.durationTo(timing.entered).toNanoseconds()),
+                            .read = @intCast(timing.entered.durationTo(timing.finished).toNanoseconds()),
+                            .release = @intCast(timing.finished.durationTo(end).toNanoseconds()),
+                        };
+                        self.before_ns += @intCast(phase.checkout);
+                        self.read_ns += @intCast(phase.read);
+                        self.after_ns += @intCast(phase.release);
+                        if (self.phases) |data| data[i] = phase;
                     } else |err| {
                         if (self.errors == 0) std.debug.print("first worker error: {s}\n", .{@errorName(err)});
                         self.errors += 1;
@@ -55,11 +67,13 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect) type {
                 }
             }
         };
-        fn measure(io: std.Io, config: anytype, n: usize, iterations: usize, wait_ms: u32) !void {
+        fn measure(io: std.Io, config: anytype, n: usize, iterations: usize, wait_ms: u32, profile: bool) !void {
             var pool = try Pool.initManaged(io, config, wait_ms);
             defer pool.deinit();
             const samples = try std.heap.page_allocator.alloc(i64, n * iterations);
             defer std.heap.page_allocator.free(samples);
+            const phases = if (profile) try std.heap.page_allocator.alloc(Worker.Phase, samples.len) else null;
+            defer if (phases) |data| std.heap.page_allocator.free(data);
             var gate = std.atomic.Value(bool).init(false);
             var workers: [16]Worker = undefined;
             var threads: [16]std.Thread = undefined;
@@ -70,7 +84,7 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect) type {
                     for (threads[0..started]) |thread| thread.join();
                 }
                 for (0..n) |i| {
-                    workers[i] = .{ .pool = &pool, .times = samples[i * iterations ..][0..iterations], .gate = &gate };
+                    workers[i] = .{ .pool = &pool, .times = samples[i * iterations ..][0..iterations], .phases = if (phases) |data| data[i * iterations ..][0..iterations] else null, .gate = &gate };
                     threads[i] = try std.Thread.spawn(.{}, Worker.run, .{&workers[i]});
                     started += 1;
                 }
@@ -93,6 +107,14 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect) type {
             std.debug.print("workers={d} ops={d} ops/s={d} errors={d} p50/p95/p99 ns={d}/{d}/{d}\n", .{ n, samples.len, @divTrunc(@as(i96, samples.len) * 1_000_000_000, elapsed), errors, samples[(samples.len * 50 - 1) / 100], samples[(samples.len * 95 - 1) / 100], samples[(samples.len * 99 - 1) / 100] });
             std.debug.print("max_ns={d} rejected={d} failures={d} reconnects={d}\n", .{ samples[samples.len - 1], stats.rejected, stats.failures, stats.reconnects });
             if (errors != 0 or stats.acquired != samples.len or stats.active != 0 or stats.waiting != 0 or stats.failures != 0 or stats.rejected != 0) return error.InvalidStats;
+            if (phases) |data| {
+                // Reuse the latency buffer only after reporting the end-to-end distribution.
+                inline for (comptime std.meta.fieldNames(Worker.Phase)) |name| {
+                    for (data, samples) |phase, *ns| ns.* = @field(phase, name);
+                    std.mem.sort(i64, samples, {}, std.sort.asc(i64));
+                    std.debug.print("{s} p99_ns={d}\n", .{ name, samples[(samples.len * 99 - 1) / 100] });
+                }
+            }
         }
     };
 }
@@ -101,7 +123,13 @@ pub fn run(init: std.process.Init, comptime Driver: type, config: anytype, compt
     const iters = try std.fmt.parseInt(u32, init.environ_map.get("ORM_ITERATIONS") orelse "1000", 10);
     if (iters == 0 or iters > 1_000_000) return error.InvalidIterations;
     const wait_ms = try std.fmt.parseInt(u32, init.environ_map.get("ORM_WAIT_MS") orelse "10000", 10);
-    for ([_]usize{ 1, 4, 16 }) |n| try Test.measure(init.io, config, n, iters, wait_ms);
+    if (init.environ_map.get("ORM_LOAD_WORKERS")) |raw| {
+        const workers = try std.fmt.parseInt(usize, raw, 10);
+        if (workers == 0 or workers > 16) return error.InvalidWorkers;
+        try Test.measure(init.io, config, workers, iters, wait_ms, true);
+    } else {
+        for ([_]usize{ 1, 4, 16 }) |n| try Test.measure(init.io, config, n, iters, wait_ms, false);
+    }
     if (dialect == .sqlite) return;
     const cycles = try std.fmt.parseInt(u32, init.environ_map.get("ORM_SOAK_CYCLES") orelse "1000", 10);
     if (cycles == 0) return error.InvalidIterations;

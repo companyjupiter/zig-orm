@@ -91,9 +91,9 @@ The original failure under the 10-second deadline had no error name. This experi
 
 ## FIFO handoff latency
 
-The original semaphore let some workers repeatedly reacquire a connection. FIFO spreads queueing across borrowers. With 16 workers and four slots, a call may wait for several earlier calls. Each extra synchronous probe extends the time a slot is occupied. The updated pool uses a successful reset acknowledgement once on a direct handoff within 1 ms. It still checks the driver’s local state. See [pool recovery](usage.md#pool-recovery--연결-복구).
+The original semaphore let some workers repeatedly reacquire a connection. FIFO spreads queueing across borrowers. With 16 workers and four slots, a call may wait for several earlier calls. Each extra synchronous probe extends the time a slot is occupied. The v1.0.2 pool uses a successful reset acknowledgement once on a direct handoff within 1 ms. It still checks the driver’s local state. See [pool recovery](usage.md#pool-recovery--연결-복구).
 
-기존 세마포어에서는 일부 스레드가 연결을 연이어 얻을 수 있었습니다. FIFO에서는 대기를 여러 요청이 나누어 부담합니다. 연결 4개를 16개 스레드가 공유할 때 앞선 요청마다 서버에 상태 확인을 보내면 뒤쪽 요청도 그만큼 더 기다립니다. 수정본은 초기화 성공 응답 후 1ms 미만에 인계된 연결에서만 그 응답과 드라이버 상태를 한 번 사용합니다.
+기존 세마포어에서는 일부 스레드가 연결을 연이어 얻을 수 있었습니다. FIFO에서는 대기를 여러 요청이 나누어 부담합니다. 연결 4개를 16개 스레드가 공유할 때 앞선 요청마다 서버에 상태 확인을 보내면 뒤쪽 요청도 그만큼 더 기다립니다. v1.0.2는 초기화 성공 응답 후 1ms 미만에 인계된 연결에서만 그 응답과 드라이버 상태를 한 번 사용합니다.
 
 Apple M5 Pro, macOS 26.7.3, Docker Engine 29.4.0, Zig 0.17.1 ReleaseSafe. Both builds used the same instrumented `examples/load.zig`. A is v1.0.1 and B is v1.0.2. For each engine, run A/B, B/A, A/B on one local fixture. Each run starts fresh pools at 1, 4 and 16 workers, with 2,000 calls per worker and a 10 s admission deadline. Across both builds, all 756,000 timed calls completed without error. These are new measurements, independent of the historical release runs.
 
@@ -122,7 +122,7 @@ All time columns are milliseconds. The first three p99 columns are end-to-end va
 | MariaDB 11.4.5 | 16 | v1.0.1 | 18.78 | 17.56 | 18.82 | 18.78 | 5.60 | 0.62 | 0.86 | 2,259 | 61.16 |
 | MariaDB 11.4.5 | 16 | v1.0.2 | 9.46 | 10.11 | 10.25 | 10.11 | 4.33 | 0.60 | 0.83 | 2,776 | 42.36 |
 
-The direct handoff path requires a waiting caller. With four or fewer workers and four connections, no one needs to queue in this workload. Even then, run-to-run variation and instrumentation costs affect latency. One of the three MySQL pairs also showed a higher p99 at 16 workers.
+In v1.0.2 the direct handoff path requires a waiting caller. With four or fewer workers and four connections, no one needs to queue in this workload. Even then, run-to-run variation and instrumentation costs affect latency. One of the three MySQL pairs also showed a higher p99 at 16 workers.
 
 Use the [server build instructions](#server-pool-load) for both builds. To instrument the baseline, unpack `git archive v1.0.1` into a separate directory and copy the current `examples/load.zig` into it before building. For a single run per engine with fresh containers, use the following commands. To compare on a shared fixture as above, run both compiled binaries in the indicated order at the binary invocation inside each fixture script, before its cleanup trap runs. Preserve the script’s connection environment, including `ORM_ENGINE` for Connector/C.
 
@@ -149,3 +149,108 @@ A separate run of the updated pool with 10,000 calls per worker and the 10 s dea
 | PostgreSQL 17.5 | 7,184 | 3.76 | 25.05 |
 | MySQL 8.4.5 | 3,037 | 11.56 | 45.54 |
 | MariaDB 11.4.5 | 3,712 | 8.73 | 64.39 |
+
+## Immediate reuse and FIFO
+
+With four workers and four connections, the pool normally has no queue. Both v1.0.1 and v1.0.2 sent a server probe on every checkout in this case. v1.0.2 also recorded the reset timestamp and immediately cleared it if nobody was waiting. The earlier 0.11–0.18 ms increase came from three variable runs. Those runs cannot isolate the cost of that timestamp or establish a systematic regression.
+
+The new path retains the reset acknowledgement on the slot until its next checkout. It can replace one server probe only within the existing 1 ms awake-time limit. Local driver checks and session resets still run. An older acknowledgement expires even if the connection is idle. This change neither reorders queued callers nor retries a callback. A network failure after the acknowledgement can still surface on the first query.
+
+연결 4개와 스레드 4개인 검사에서는 대기자가 거의 없습니다. v1.0.1과 v1.0.2는 모두 이 경우 대여할 때마다 서버에 연결 상태를 확인했습니다. v1.0.2는 초기화 시각도 기록한 직후 버렸습니다. 이전 3회 측정에서 관찰한 0.11~0.18ms 차이가 시각 기록 때문인지는 확인할 수 없습니다. 수정본은 대기자 유무와 관계없이 1ms 미만인 초기화 응답을 한 번만 활용합니다. 연결 초기화와 FIFO 인계는 그대로 유지합니다.
+
+### Focused comparison
+
+Apple M5 Pro, macOS 26.7.3, Docker Engine 29.4.0, Zig 0.17.1 ReleaseSafe. All builds used the same instrumented `examples/load.zig`, one container per engine per experiment, four connections, a 10 s admission deadline and [the same bound read](#server-pool-load). Times are in ms. Each p99 uses the nearest rank. Columns after the list of runs are medians across runs. Phase percentiles describe separate distributions and cannot be added to obtain end-to-end p99.
+
+4스레드에서는 실행당 2만 건씩 각 빌드를 6번 측정했습니다. 16스레드에서는 실행당 32,000건씩 세 버전을 3번씩 실행한 뒤 v1.0.2와 수정본을 4번씩 추가 측정했습니다. 시간 단위는 ms입니다. 개별 실행 목록 오른쪽은 실행별 수치의 중앙값입니다. 획득, 조회, 반환 구간의 p99를 더해 전체 p99를 구할 수는 없습니다.
+
+**4 workers.** Each run made 20,000 calls. A = v1.0.2, B = main. Order AB, BA, AB, BA, AB, BA.
+
+| Engine | Build | Individual p99 values | p99 | Reads/s | Checkout p99 | Read p99 | Return p99 |
+|:---|:---|:---|---:|---:|---:|---:|---:|
+| PostgreSQL 17.5 | v1.0.2 | 1.085, 1.218, 1.103, 1.188, 1.431, 0.976 | 1.146 | 5,732 | 0.4286 | 0.4387 | 0.4182 |
+| PostgreSQL 17.5 | main | 0.819, 0.771, 0.808, 0.915, 0.956, 0.734 | 0.814 | 8,246 | 0.0003 | 0.4519 | 0.4220 |
+| MySQL 8.4.5 | v1.0.2 | 2.789, 2.015, 1.822, 1.862, 1.857, 3.249 | 1.938 | 3,328 | 0.3652 | 0.7281 | 1.0108 |
+| MySQL 8.4.5 | main | 2.528, 2.187, 1.777, 1.457, 1.568, 1.376 | 1.673 | 3,940 | 0.0002 | 0.7391 | 1.0220 |
+| MariaDB 11.4.5 | v1.0.2 | 2.574, 3.438, 3.122, 2.922, 3.039, 1.979 | 2.981 | 2,498 | 0.5139 | 1.0764 | 1.4367 |
+| MariaDB 11.4.5 | main | 1.807, 1.708, 1.746, 1.970, 2.018, 2.519 | 1.889 | 3,106 | 0.0004 | 0.8631 | 1.1491 |
+
+**16 workers.** Each run made 32,000 calls. C = v1.0.1, A = v1.0.2, B = main. First pass CAB, ABC, BCA. The v1.0.1 build provides historical context only.
+
+| Engine | Build | Individual p99 values | p99 | Reads/s | Checkout p99 | Read p99 | Return p99 |
+|:---|:---|:---|---:|---:|---:|---:|---:|
+| PostgreSQL 17.5 | v1.0.1 | 8.068, 7.588, 5.310 | 7.588 | 4,365 | 6.0663 | 0.6203 | 0.6111 |
+| PostgreSQL 17.5 | v1.0.2 | 3.298, 2.660, 6.740 | 3.298 | 7,242 | 2.4995 | 0.4964 | 0.4761 |
+| PostgreSQL 17.5 | main | 5.407, 3.780, 3.070 | 3.780 | 6,863 | 2.8935 | 0.5608 | 0.5303 |
+| MySQL 8.4.5 | v1.0.1 | 11.038, 13.796, 18.012 | 13.796 | 2,107 | 9.4454 | 1.0828 | 1.5061 |
+| MySQL 8.4.5 | v1.0.2 | 9.510, 8.318, 8.970 | 8.970 | 2,633 | 6.4633 | 1.0175 | 1.4108 |
+| MySQL 8.4.5 | main | 10.132, 9.435, 13.736 | 10.132 | 2,539 | 7.1694 | 1.0800 | 1.4885 |
+| MariaDB 11.4.5 | v1.0.1 | 19.166, 9.784, 11.894 | 11.894 | 2,361 | 8.5112 | 1.0179 | 1.3641 |
+| MariaDB 11.4.5 | v1.0.2 | 34.197, 20.912, 11.575 | 20.912 | 2,742 | 12.4705 | 1.2485 | 1.7030 |
+| MariaDB 11.4.5 | main | 18.392, 11.992, 8.569 | 11.992 | 2,869 | 7.9269 | 1.0895 | 1.4662 |
+
+For the final comparison, we repeated BA, AB, BA, AB on fresh fixtures. The next table includes all seven focused runs per build (three above and four repeats). The only pool change affects slots returned without a waiter. Direct handoff under sustained contention follows the v1.0.2 path. We excluded a separate experiment that skipped scans when waiters were present. That variant raised MySQL median p99 from 7.60 to 10.03 ms over four 64,000-call runs per build and was reverted.
+
+16스레드 최종 비교에는 첫 3회와 이후 4회를 모두 포함했습니다. 대기자가 있는 인계 경로는 v1.0.2와 같습니다. 대기열이 있을 때 슬롯 검색을 생략한 별도 실험은 MySQL p99 중앙값이 7.60ms에서 10.03ms로 늘어 변경을 되돌렸으며 이 표에 포함하지 않았습니다.
+
+| Engine | Build | Individual p99 values | p99 | Reads/s | Checkout p99 | Read p99 | Return p99 |
+|:---|:---|:---|---:|---:|---:|---:|---:|
+| PostgreSQL 17.5 | v1.0.2 | 3.298, 2.660, 6.740, 5.517, 2.744, 2.702, 2.740 | 2.744 | 7,504 | 2.0922 | 0.4139 | 0.4052 |
+| PostgreSQL 17.5 | main | 5.407, 3.780, 3.070, 2.621, 2.624, 2.655, 2.638 | 2.655 | 7,605 | 2.0234 | 0.4466 | 0.4095 |
+| MySQL 8.4.5 | v1.0.2 | 9.510, 8.318, 8.970, 8.211, 11.789, 15.730, 9.978 | 9.510 | 2,574 | 6.9787 | 1.0461 | 1.4365 |
+| MySQL 8.4.5 | main | 10.132, 9.435, 13.736, 8.041, 13.631, 13.741, 14.654 | 13.631 | 2,539 | 8.9097 | 1.2349 | 1.7202 |
+| MariaDB 11.4.5 | v1.0.2 | 34.197, 20.912, 11.575, 9.477, 12.648, 14.977, 14.468 | 14.468 | 2,698 | 9.3798 | 1.1933 | 1.6450 |
+| MariaDB 11.4.5 | main | 18.392, 11.992, 8.569, 7.706, 9.042, 12.695, 10.199 | 10.199 | 2,735 | 6.7176 | 0.9770 | 1.3291 |
+
+### MySQL follow-up
+
+With 16 workers, 1,000 calls per worker and the same four connections, we alternated AB and BA six times on a fresh MySQL fixture. Median end-to-end p99 was 8.0% higher on main. Checkout p99 was higher while read and return p99 were similar. The measurements do not establish why this difference persisted under contention. FIFO order is tested separately.
+
+별도 MySQL 컨테이너에서 스레드당 1,000건씩 AB, BA 순서를 6번 반복했습니다. 수정본의 전체 p99 중앙값은 8.0% 높았습니다. 획득 구간 p99가 늘었고 조회와 반환 구간 p99는 비슷했습니다. 이 결과만으로 차이가 발생한 원인을 확정할 수는 없습니다.
+
+| Engine | Build | Individual p99 values | p99 | Reads/s | Checkout p99 | Read p99 | Return p99 |
+|:---|:---|:---|---:|---:|---:|---:|---:|
+| MySQL 8.4.5 | v1.0.2 | 6.730, 8.458, 7.345, 6.685, 6.706, 6.644, 7.734, 6.343, 6.925, 7.225, 6.715, 6.646 | 6.723 | 3,100 | 5.0280 | 0.8251 | 1.1227 |
+| MySQL 8.4.5 | main | 7.257, 7.600, 6.495, 6.969, 6.652, 10.358, 7.262, 6.472, 6.783, 7.983, 8.030, 8.076 | 7.259 | 3,074 | 5.2248 | 0.8216 | 1.1169 |
+
+### Original mixed workload
+
+Before profiling individual phases we ran the unmodified v1.0.2 harness on both pools, in order AB, BA, AB, BA. Each run used 2,000 calls per worker, cycling through 1, 4 and 16 workers. The four-worker MariaDB p99 increased in this shorter sample despite faster checkout. Scheduling, query and reset times vary. The focused results above cannot guarantee lower p99 on every run.
+
+기존 검사에서도 같은 두 풀을 번갈아 실행했습니다. 4스레드 구간은 한 번에 8천 건으로, MariaDB의 연결 획득 시간은 줄었지만 전체 p99는 늘었습니다. 집중 검사 결과가 모든 환경에서 같은 개선을 보장하지는 않습니다.
+
+| Engine (4 workers) | Build | Individual p99 values | p99 | Reads/s |
+|:---|:---|:---|---:|---:|
+| PostgreSQL 17.5 | v1.0.2 | 1.044, 1.027, 1.021, 1.183 | 1.035 | 5,500 |
+| PostgreSQL 17.5 | main | 0.709, 0.767, 0.798, 0.773 | 0.770 | 7,584 |
+| MySQL 8.4.5 | v1.0.2 | 2.205, 3.860, 3.804, 2.144 | 3.004 | 2,320 |
+| MySQL 8.4.5 | main | 2.761, 3.298, 1.962, 2.483 | 2.622 | 2,630 |
+| MariaDB 11.4.5 | v1.0.2 | 3.030, 2.399, 2.405, 2.171 | 2.402 | 2,477 |
+| MariaDB 11.4.5 | main | 8.238, 4.975, 1.888, 4.106 | 4.541 | 2,820 |
+
+| Engine (16 workers) | Build | Individual p99 values | p99 | Reads/s |
+|:---|:---|:---|---:|---:|
+| PostgreSQL 17.5 | v1.0.2 | 2.828, 2.677, 2.626, 2.611 | 2.652 | 7,618 |
+| PostgreSQL 17.5 | main | 3.121, 2.605, 2.669, 3.228 | 2.895 | 7,587 |
+| MySQL 8.4.5 | v1.0.2 | 12.665, 13.311, 7.755, 6.844 | 10.210 | 2,614 |
+| MySQL 8.4.5 | main | 14.365, 10.831, 8.366, 16.631 | 12.598 | 2,675 |
+| MariaDB 11.4.5 | v1.0.2 | 14.962, 11.248, 11.469, 9.881 | 11.358 | 2,811 |
+| MariaDB 11.4.5 | main | 10.084, 12.304, 9.248, 10.868 | 10.476 | 2,856 |
+
+### Reproduce a focused run
+
+Use the [server build instructions](#server-pool-load). For each tag, unpack its Git archive into a separate directory and copy the current `examples/load.zig` into it before building. Set `ORM_LOAD_WORKERS` to 1–16 to select a single concurrency and record phase percentiles. Omitting it preserves the default sweep without extra phase arrays. To alternate binaries on a shared fixture, invoke them in the indicated order inside the fixture script before cleanup with the same connection environment.
+
+비교할 태그마다 별도 디렉터리에 소스를 풀고 현재 `examples/load.zig`를 복사한 뒤 빌드하세요. `ORM_LOAD_WORKERS`를 1~16으로 지정하면 해당 스레드 수에서 구간별 p99를 측정합니다. 생략하면 기존 1·4·16스레드 순회 검사가 실행됩니다. 같은 컨테이너에서 비교하려면 각 스크립트에서 정리 전에 동일한 연결 환경으로 빌드별 실행 파일을 위 순서대로 호출하세요.
+
+```sh
+(
+  set -e
+  export ORM_WAIT_MS=10000 ORM_SOAK_CYCLES=100
+  export ORM_LOAD_WORKERS=4 ORM_ITERATIONS=5000
+  # For 16 workers use ORM_LOAD_WORKERS=16 and ORM_ITERATIONS=2000.
+  sh examples/check-postgres.sh
+  sh examples/check-client.sh mysql
+  sh examples/check-client.sh mariadb
+)
+```

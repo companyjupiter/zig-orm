@@ -16,8 +16,8 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
 
             fn healthy(slot: *Slot, io: ?std.Io) bool {
                 const db = slot.db.?;
-                // Only a successful server reset handed straight to a queued
-                // borrower counts as a probe. Limit scheduler delay to 1 ms.
+                // A server-acknowledged reset is a one-use liveness check.
+                // Bound its age even when the slot was briefly unclaimed.
                 if (ResetProbe) {
                     if (slot.reset_at) |at| {
                         slot.reset_at = null;
@@ -88,7 +88,6 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
                 waiter.index = index;
                 waiter.ready.set(io);
             } else {
-                if (ResetProbe) self.slots[index].reset_at = null;
                 self.slots[index].busy.store(false, .release);
             }
         }
@@ -200,11 +199,11 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
     };
 }
 
-test "reset acknowledgement is single-use and only survives direct FIFO handoff" {
+test "managed pool reuses a fresh reset once with or without a FIFO waiter" {
     const t = std.testing;
     const Fake = struct {
         const Self = @This();
-        const Counts = struct { probes: usize = 0, local: usize = 0, fail: bool = false };
+        const Counts = struct { probes: usize = 0, local: usize = 0, invalid: bool = false, fail: bool = false };
         pub const PoolConfig = *Counts;
         counts: PoolConfig,
         pub fn open(c: PoolConfig) !Self {
@@ -217,7 +216,7 @@ test "reset acknowledgement is single-use and only survives direct FIFO handoff"
         }
         pub fn healthyAfterReset(db: Self) bool {
             db.counts.local += 1;
-            return true;
+            return !db.counts.invalid;
         }
         pub fn resetSession(db: Self, _: PoolConfig) !void {
             if (db.counts.fail) return error.ResetFailed;
@@ -229,28 +228,42 @@ test "reset acknowledgement is single-use and only survives direct FIFO handoff"
     };
     const P = Pool(Fake, 1);
     var counts: Fake.Counts = .{};
-    var pool = try P.initManaged(t.io, &counts, 1000);
+    var clock = t.io.vtable.*;
+    clock.now = Fake.now;
+    var frozen = t.io;
+    frozen.vtable = &clock;
+    var pool = try P.initManaged(frozen, &counts, 1000);
     defer pool.deinit();
     const slot = &pool.slots[0];
+    // No queued borrower. The next immediate checkout should still avoid a ping.
     try pool.withConnection({}, Fake.work);
-    try t.expect(slot.reset_at == null);
+    try pool.withConnection({}, Fake.work);
+    try t.expectEqual(1, counts.probes);
+    try t.expectEqual(1, counts.local);
+    slot.reset_at = std.Io.Timestamp.zero.subDuration(.fromMilliseconds(1));
     try pool.withConnection({}, Fake.work);
     try t.expectEqual(2, counts.probes);
+    try t.expectEqual(1, counts.local);
+    counts = .{};
 
     // Emulate a parked waiter so we can inspect the slot before it wakes.
     var waiter: P.Waiter = .{};
-    pool.queue.append(&waiter.node);
-    try pool.withConnection({}, Fake.work);
+    const Park = struct {
+        pool: *P,
+        waiter: *P.Waiter,
+        fn duringLease(_: Fake, ctx: @This()) !void {
+            ctx.pool.queue.append(&ctx.waiter.node);
+        }
+    };
+    try pool.withConnection(Park{ .pool = &pool, .waiter = &waiter }, Park.duringLease);
     try t.expect(waiter.ready.isSet());
     try t.expectEqual(0, waiter.index);
     try t.expect(slot.reset_at != null);
-    var clock = t.io.vtable.*;
-    clock.now = Fake.now;
-    const frozen: std.Io = .{ .userdata = null, .vtable = &clock };
     slot.reset_at = std.Io.Timestamp.zero.subDuration(.fromMilliseconds(1));
     try t.expect(slot.healthy(frozen));
-    try t.expectEqual(4, counts.probes);
-    try t.expectEqual(0, counts.local);
+    try t.expectEqual(1, counts.probes);
+    try t.expectEqual(1, counts.local);
+    counts = .{};
     try t.expect(slot.reset_at == null);
     slot.reset_at = .zero;
     try t.expect(slot.healthy(frozen));
@@ -260,6 +273,12 @@ test "reset acknowledgement is single-use and only survives direct FIFO handoff"
     try t.expectEqual(1, counts.local);
     pool.release(waiter.index);
 
+    // Even a fresh acknowledgement cannot override a bad local driver state.
+    try pool.withConnection({}, Fake.work);
+    counts.invalid = true;
+    try pool.withConnection({}, Fake.work);
+    try t.expectEqual(1, pool.stats().reconnects);
+    counts.invalid = false;
     counts.fail = true;
     try t.expectError(error.ResetFailed, pool.withConnection({}, Fake.work));
     try t.expect(slot.db == null and slot.reset_at == null);

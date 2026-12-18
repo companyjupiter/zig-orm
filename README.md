@@ -86,6 +86,23 @@ sh check-types.sh
 zig build example
 ```
 
+## Pool latency on main
+
+With four workers and four connections, the queue is usually empty. In v1.0.2 the pool then discarded the server’s reset acknowledgement and probed again on the next checkout. The pool now checks local driver state and reuses an acknowledgement once if it is less than 1 ms old, even without a waiter. FIFO handoff, session reset and probing after 1 ms are unchanged.
+
+**Four workers.** Medians of six local Docker runs per build, 20,000 reads per run. End-to-end latency includes queueing through connection return.
+
+| Engine | v1.0.2 p99 (ms) | main p99 (ms) | Reduction | v1.0.2 reads/s | main reads/s |
+|:---|---:|---:|---:|---:|---:|
+| PostgreSQL 17.5 | 1.146 | 0.814 | 29.0% | 5,732 | 8,246 |
+| MySQL 8.4.5 | 1.938 | 1.673 | 13.7% | 3,328 | 3,940 |
+| MariaDB 11.4.5 | 2.981 | 1.889 | 36.6% | 2,498 | 3,106 |
+
+**Sixteen workers.** Across seven runs of 32,000 reads per build, median p99 went from 2.744 to 2.655 ms on PostgreSQL, 9.51 to 13.63 ms on MySQL and 14.47 to 10.20 ms on MariaDB. In a separate 12-run check per build, MySQL p99 also rose from 6.72 to 7.26 ms. The shorter mixed sweep also showed a higher four-worker p99 on MariaDB. [Individual runs, phase percentiles and reproduction steps](docs/performance.md#immediate-reuse-and-fifo)
+
+<details>
+<summary>Historical release measurements</summary>
+
 ## FIFO pool latency in v1.0.2
 
 With 16 workers sharing four connections, each extra server probe delays callers further down the queue. When a queued caller receives a connection less than 1 ms after a successful session reset, the pool checks local driver state and avoids one redundant round trip. FIFO ordering and session resets remain in place. Idle connections and handoffs taking 1 ms or longer still get a server probe.
@@ -99,9 +116,6 @@ With 16 workers sharing four connections, each extra server probe delays callers
 Medians of three runs per version on local Docker, with 32,000 calls per run. Latency includes queueing through connection return. Reductions use unrounded values. At four workers, median p99 increased by 0.11–0.18 ms across the three engines. [Individual measurements and reproduction steps](docs/performance.md#fifo-handoff-latency)
 
 A separate load test completed 210,000 reads without errors and 100,000 result-allocation checks per server engine.
-
-<details>
-<summary>Historical release measurements</summary>
 
 ## v1.0.0 stability and performance
 

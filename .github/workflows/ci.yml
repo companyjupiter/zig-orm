@@ -56,6 +56,7 @@ jobs:
           zig build example
           zig build bench -Doptimize=ReleaseFast
           zig build load soak -Doptimize=ReleaseSafe
+          ORM_LOAD_WORKERS=4 zig build load -Doptimize=ReleaseSafe
           (cd examples/quickstart && zig build run)
           archive=$(python3 .github/package.py "$RUNNER_TEMP/package")
           (cd "$RUNNER_TEMP/package" && sha256sum -c SHA256SUMS)
