@@ -604,28 +604,45 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         }
         pub fn updateFields(comptime d: Dialect, comptime cols: []const Field, comptime keys: []const Field) type {
             if (cols.len == 0) @compileError("empty update field list");
-            return writePlan(d, cols, keys);
+            return writePlan(d, cols, keys, null);
         }
         pub fn delete(comptime d: Dialect, comptime key: Field) type {
             return deleteBy(d, &.{key});
         }
         pub fn deleteBy(comptime d: Dialect, comptime keys: []const Field) type {
-            return writePlan(d, &.{}, keys);
+            return writePlan(d, &.{}, keys, null);
         }
-        fn writePlan(comptime d: Dialect, comptime cols: []const Field, comptime keys: []const Field) type {
+        /// Bind changed values, then key values, then the expected revision.
+        pub fn updateVersioned(comptime d: Dialect, comptime cols: []const Field, comptime keys: []const Field, comptime revision: Field) type {
+            if (cols.len == 0) @compileError("empty update field list");
+            if (@FieldType(T, @tagName(revision)) != i64) @compileError("revision requires a non-nullable i64");
+            for (cols) |col| if (col == revision) @compileError("revision is updated automatically");
+            for (keys) |key| if (key == revision) @compileError("revision cannot replace a write key");
+            return writePlan(d, cols, keys, revision);
+        }
+        fn writePlan(comptime d: Dialect, comptime cols: []const Field, comptime keys: []const Field, comptime revision: ?Field) type {
             if (keys.len == 0) @compileError("write requires at least one condition");
             @setEvalBranchQuota(4000 + 1500 * (cols.len + keys.len));
-            var types: [cols.len + keys.len]type = undefined;
+            var types: [cols.len + keys.len + @as(usize, @intFromBool(revision != null))]type = undefined;
             var sql: []const u8 = (if (cols.len == 0) "DELETE FROM " else "UPDATE ") ++ d.quote(table);
             for (cols, 0..) |col, i| {
                 for (cols[0..i]) |prev| if (prev == col) @compileError("duplicate update field");
                 types[i] = @FieldType(T, @tagName(col));
                 sql = sql ++ (if (i == 0) " SET " else ", ") ++ d.quote(@tagName(col)) ++ " = " ++ d.param(i + 1);
             }
+            if (revision) |field| {
+                const name = d.quote(@tagName(field));
+                sql = sql ++ ", " ++ name ++ " = " ++ name ++ " + 1";
+            }
             for (keys, 0..) |key, i| {
                 for (keys[0..i]) |prev| if (prev == key) @compileError("duplicate write condition");
                 types[cols.len + i] = Key(key);
                 sql = sql ++ (if (i == 0) " WHERE " else " AND ") ++ d.quote(@tagName(key)) ++ " = " ++ d.param(cols.len + i + 1);
+            }
+            if (revision) |field| {
+                const name = d.quote(@tagName(field));
+                types[types.len - 1] = i64;
+                sql = sql ++ " AND " ++ name ++ " = " ++ d.param(types.len) ++ " AND " ++ name ++ " < 9223372036854775807";
             }
             return Plan(sql ++ "", @Tuple(&types), void, d);
         }

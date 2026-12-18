@@ -864,3 +864,24 @@ test "SQLite DDL never inherits affected rows and triggers stay excluded" {
     try t.expectEqual(0, try ddl.run(.{}));
     try t.expectEqual(0, try write.run(.{ 22, 99 }));
 }
+
+test "versioned updates guard composite keys and never overflow the revision" {
+    const Docs = orm.Model("docs", struct { tenant: i64, id: i64, label: []const u8, note: ?i64, rev: i64 });
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    _ = try db.run(Docs.createTable(.sqlite, .{ .primary_key = &.{ .tenant, .id } }), .{});
+    const max = std.math.maxInt(i64);
+    _ = try db.run(Docs.insertMany(.sqlite, 2), .{ 1, 7, "first", 10, max - 1, 2, 7, "second", 20, max - 1 });
+    const Save = Docs.updateVersioned(.sqlite, &.{ .label, .note }, &.{ .tenant, .id }, .rev);
+    try t.expectEqual(1, try db.run(Save, .{ "new", null, 1, 7, max - 1 }));
+    try t.expectEqual(0, try db.run(Save, .{ "overflow", 42, 1, 7, max }));
+    try t.expectEqual(0, try db.run(Save, .{ "missing", 42, 3, 7, max - 1 }));
+    var rows = try db.query(Docs.find(.sqlite, &.{ .label, .note, .rev }, .{ .order_by = .tenant }), .{});
+    defer rows.close();
+    const first = (try rows.next()).?;
+    try t.expect(first.rev == max and first.note == null);
+    try t.expectEqualStrings("new", first.label);
+    const second = (try rows.next()).?;
+    try t.expect(second.rev == max - 1 and second.note == 20);
+    try t.expectEqualStrings("second", second.label);
+}
