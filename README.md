@@ -250,6 +250,8 @@ Use `try client.setWith(key, value, .{ .condition = .if_absent, .expiry = .{ .mi
 
 Use `try client.getMany(&keys, &values, &storage)` for one MGET round trip. Supply one `?[]const u8` slot per key and enough bytes for all values, including duplicates. Results follow key order and borrow storage. Missing keys and non-string values yield null. Empty strings remain present. Discard both buffers on error. An empty key list makes no request.
 
+For one atomic batch, pass a nonempty slice of `orm.Redis.Entry` to `try client.setMany(entries, .if_absent)`. MSETNX returns false and writes nothing if any key exists. Use `.always` for unconditional MSET. Successful writes replace values and clear previous deadlines. Neither mode sets a new expiry.
+
 ## License
 
 [MIT](LICENSE) © 2026 companyjupiter

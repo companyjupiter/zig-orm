@@ -238,6 +238,8 @@ SET, GET, DEL마다 소켓을 새로 엽니다. 클라이언트를 사용하는 
 
 `try client.getMany(&keys, &values, &storage)`로 여러 키를 한 번의 MGET 요청으로 조회합니다. 키마다 `?[]const u8` 슬롯 하나와 중복 값을 포함한 전체 바이트를 담을 버퍼를 준비하세요. 결과는 입력 순서대로 저장되며 storage를 참조합니다. 키가 없거나 문자열이 아니면 null이고 빈 문자열은 유지됩니다. 오류 시 두 버퍼의 결과를 버리세요. 빈 키 목록은 요청을 보내지 않습니다.
 
+`try client.setMany(entries, .if_absent)`에 비어 있지 않은 `orm.Redis.Entry` 슬라이스를 전달하면 MSETNX로 한 번에 저장합니다. 하나라도 이미 존재하면 아무 키도 변경하지 않고 false를 반환합니다. 조건 없이 덮어쓰려면 `.always`를 사용하세요. 저장에 성공하면 기존 만료 시각이 해제되며 새 만료 시각은 지정하지 않습니다.
+
 ## 라이선스
 
 [MIT](LICENSE) © 2026 companyjupiter
