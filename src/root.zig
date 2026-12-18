@@ -349,12 +349,14 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             offset: u32 = 0,
             bind_limit: bool = false,
             bind_offset: bool = false,
+            /// Bind the last order key and optional tie-breaker after filters.
+            bind_after: bool = false,
         };
         /// Runtime optional predicates. Null skips a predicate. Use one argument per filter.
         pub fn search(db: anytype, allocator: std.mem.Allocator, comptime d: Dialect, comptime cols: []const Field, comptime options: Options, values: anytype) !@import("owned.zig").Result(find(d, cols, .{}).Row) {
             const n = options.filters.len;
             if (n > 6 or values.len != n) @compileError("search requires one optional argument per filter, at most six");
-            if (options.bind_limit or options.bind_offset) @compileError("search requires static pagination");
+            if (options.bind_limit or options.bind_offset or options.bind_after) @compileError("search requires static pagination");
             var mask: usize = 0;
             inline for (options.filters, 0..) |f, i| {
                 if (f.connector != null or f.open_groups != 0 or f.close_groups != 0 or f.op == .in_list or f.op == .between or f.op == .is_null or f.op == .is_not_null) @compileError("search needs simple single-value predicates");
@@ -416,9 +418,14 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         pub fn count(comptime d: Dialect, comptime options: Options) type {
             return readPlan(d, "COUNT(*) AS " ++ d.quote("total"), struct { total: i64 }, .{ .filters = options.filters, .combine = options.combine });
         }
+        fn cursorType(comptime field: Field) type {
+            const F = @FieldType(T, @tagName(field));
+            if (@typeInfo(F) == .optional) @compileError("cursor fields must be non-nullable");
+            return F;
+        }
         fn readPlan(comptime d: Dialect, comptime names: []const u8, comptime R: type, comptime options: Options) type {
             var sql: []const u8 = "SELECT " ++ names ++ " FROM " ++ d.quote(table);
-            var capacity: usize = 2;
+            var capacity: usize = if (options.bind_after) 3 else 2;
             for (options.filters) |f| {
                 if ((f.op == .in_list) != (f.list_size != 0)) @compileError("IN requires a positive list_size only");
                 capacity += switch (f.op) {
@@ -438,7 +445,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 depth += filter.open_groups;
                 if (filter.close_groups > depth) @compileError("unexpected closing parenthesis");
                 depth -= filter.close_groups;
-                const separator = if (i == 0) " WHERE " else if ((filter.connector orelse options.combine) == .all) " AND " else " OR ";
+                const separator = if (i == 0) (if (options.bind_after) " WHERE (" else " WHERE ") else if ((filter.connector orelse options.combine) == .all) " AND " else " OR ";
                 if (filter.negate and filter.op != .between and filter.op != .in_list and filter.op != .like) @compileError("negate requires IN, BETWEEN or LIKE");
                 const operator = switch (filter.op) {
                     .between => " BETWEEN ",
@@ -475,6 +482,21 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             if (options.bind_limit and options.limit != null) @compileError("limit cannot be both bound and constant");
             if (options.bind_offset and options.offset != 0) @compileError("offset cannot be both bound and constant");
             if ((options.offset != 0 or options.bind_offset) and ((options.limit == null and !options.bind_limit) or options.order_by == null)) @compileError("offset requires limit and order_by");
+            if (options.bind_after) {
+                const field = options.order_by orelse @compileError("cursor requires order_by");
+                if (options.offset != 0 or options.bind_offset) @compileError("cursor cannot be combined with offset");
+                if (options.limit == null and !options.bind_limit) @compileError("cursor requires limit");
+                const comparison = if (options.direction == .asc) " > " else " < ";
+                sql = sql ++ (if (options.filters.len == 0) " WHERE " else ") AND ");
+                const name = d.quote(@tagName(field));
+                args[bound] = cursorType(field);
+                bound += 1;
+                if (options.tie_breaker) |key| {
+                    args[bound] = cursorType(key);
+                    sql = sql ++ "(" ++ name ++ ", " ++ d.quote(@tagName(key)) ++ ")" ++ comparison ++ "(" ++ d.param(bound) ++ ", " ++ d.param(bound + 1) ++ ")";
+                    bound += 1;
+                } else sql = sql ++ name ++ comparison ++ d.param(bound);
+            }
             const direction = if (options.direction == .asc) " ASC" else " DESC";
             if (options.order_by) |col| sql = sql ++ " ORDER BY " ++ d.quote(@tagName(col)) ++ direction;
             if (options.tie_breaker) |key| {

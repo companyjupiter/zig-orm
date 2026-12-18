@@ -61,6 +61,8 @@ SQLite 사용자 정의 쿼리에는 문장 하나만 넣으세요. 이전에는
 
 [checkedSelect 예제](examples/joins.zig)에서 `IN (?, ?)`, `BETWEEN ? AND ?`, `LIKE ?`를 조합할 수 있습니다. 제외 조건은 `NOT IN`, `NOT BETWEEN`, `NOT LIKE` 또는 필터의 `.negate = true`로 지정합니다. NULL인 행도 포함하려면 `OR bio IS NULL`처럼 명시하세요. 물음표마다 왼쪽부터 값을 하나씩 전달하세요. 예를 들어 `id IN (?, ?) AND name LIKE ?`에는 `.{ 1, 2, "A%" }`을 전달합니다.
 
+[커서 페이지 조회](examples/joins.zig)는 find에 정렬과 개수 제한을 설정하고 두 번째 페이지부터 `.bind_after = true`를 지정합니다. 필터 값, 이전 페이지의 마지막 정렬값, 보조 정렬값이 있다면 그 값, 실행 시 지정하는 개수 제한 순으로 전달하세요. NULL을 허용하지 않고 조합이 고유한 정렬 키를 선택하세요. offset과 함께 사용할 수 없습니다.
+
 ## 지원 범위와 테스트
 
 | DB | 연결 방식 | CI 검사 |
