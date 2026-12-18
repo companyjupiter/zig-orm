@@ -399,6 +399,18 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             const R = @Struct(.auto, null, &field_names, &types, &@splat(.{}));
             return readPlan(d, names, R, options);
         }
+        fn existencePlan(comptime d: Dialect, comptime options: Options) type {
+            // A text marker has a consistent wire type on every supported driver.
+            return readPlan(d, "'1'", struct { marker: []const u8 }, .{ .filters = options.filters, .combine = options.combine, .limit = 1 });
+        }
+
+        /// Test for a matching row without loading model fields or applying pagination.
+        pub fn exists(db: anytype, comptime d: Dialect, comptime options: Options, args: existencePlan(d, options).Args) !bool {
+            var rows = try db.query(existencePlan(d, options), args);
+            defer rows.close();
+            return try rows.next() != null;
+        }
+
         /// Count all matching rows without applying the page's ordering or limit.
         pub fn count(comptime d: Dialect, comptime options: Options) type {
             return readPlan(d, "COUNT(*) AS " ++ d.quote("total"), struct { total: i64 }, .{ .filters = options.filters, .combine = options.combine });

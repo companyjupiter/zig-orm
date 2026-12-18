@@ -67,6 +67,8 @@ SQLite custom plans accept one statement. An extra command returns `error.Multip
 - The model describes the expected schema. Call `db.checkColumns(Users)` to compare live column names, declared types and nullability. This does not verify keys, indexes or uniqueness.
 - SQLite rejects ambiguous double-quoted strings. Use single quotes for SQL literals. See [error handling and compatibility changes](docs/errors.md).
 
+Use `try Users.exists(db, .sqlite, .{ .filters = &.{.{ .field = .id }} }, .{id})` to check for a matching row. The [shared example](examples/joins.zig) combines a nullable field with an ID. Like count, exists ignores ordering and pagination. It selects a constant with LIMIT 1 and closes its cursor before returning. A separate write still needs its own constraint or transaction.
+
 ## Database support
 
 | Engine | Driver | CI coverage |
