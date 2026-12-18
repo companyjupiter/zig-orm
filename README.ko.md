@@ -1,6 +1,6 @@
 # zig-orm
 
-[변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
+[v1.0.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
 
 [결과 소유권과 DB 운영](docs/usage.md) · [성능 측정](docs/performance.md) · [마이그레이션](docs/migrations.md) · [개발 도구](docs/developer.md) · [관측과 부하 검사](docs/observability.md)
 
@@ -73,6 +73,20 @@ zig build test
 sh check-types.sh
 zig build example
 ```
+
+## v1.0.0 안정성 및 성능
+
+메모리 SQLite에서 **210만 건을 오류 없이 조회**했습니다. 별도의 반복 검사 100만 회에서는 매회 종료 시 결과용 메모리 할당과 열린 SQLite 구문이 모두 0개였습니다.
+
+| 작업 스레드 | 조회 건수 | 오류 | 초당 조회 건수 | p50 (µs) | p95 (µs) | p99 (µs) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 100,000 | 0 | 399,355 | 2.21 | 3.63 | 5.75 |
+| 4 | 400,000 | 0 | 415,998 | 4.88 | 41.08 | 62.04 |
+| 16 | 1,600,000 | 0 | 143,166 | 66.38 | 365.25 | 599.92 |
+
+Apple M5 Pro, macOS 26.7.3, Zig 0.17.1, ReleaseSafe 환경에서 다른 빌드와 테스트가 진행되는 동안 한 차례 측정했습니다. 스레드마다 연결 4개를 공유하는 풀에서 `SELECT ?`를 10만 번 실행하고 반환값을 확인했습니다. 디스크와 네트워크 입출력은 제외했습니다.
+
+Debug 테스트 48개와 SQLite 텍스트 바인딩 퍼징 10,005회에서 실패가 없었습니다. [측정 재현 방법](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.0) · [릴리스 검증 및 발행 8개 작업 통과](https://github.com/companyjupiter/zig-orm/actions/runs/50196040974)
 
 ## 로컬 Redis 프로토타입
 

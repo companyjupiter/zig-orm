@@ -1,6 +1,6 @@
 # zig-orm
 
-[Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[v1.0.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 [Owned results and operations](docs/usage.md) · [Benchmarks](docs/performance.md) · [Migrations](docs/migrations.md) · [Developer tools](docs/developer.md) · [Observability](docs/observability.md)
 
@@ -85,6 +85,20 @@ zig build test
 sh check-types.sh
 zig build example
 ```
+
+## v1.0.0 stability and performance
+
+**2,100,000 reads completed without errors** on in-memory SQLite. A separate test ran 1,000,000 cycles. After each cycle, the test found zero outstanding result allocations and zero open SQLite statements.
+
+| Workers | Reads | Errors | Reads/s | p50 (µs) | p95 (µs) | p99 (µs) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 100,000 | 0 | 399,355 | 2.21 | 3.63 | 5.75 |
+| 4 | 400,000 | 0 | 415,998 | 4.88 | 41.08 | 62.04 |
+| 16 | 1,600,000 | 0 | 143,166 | 66.38 | 365.25 | 599.92 |
+
+One run on Apple M5 Pro, macOS 26.7.3, Zig 0.17.1, ReleaseSafe, with other builds and tests running concurrently. Each worker executed 100,000 `SELECT ?` queries through a shared four-connection pool and checked each result. Measurements exclude disk and network I/O.
+
+All 48 Debug tests passed. The SQLite text binding fuzz target completed 10,005 runs without failure. [Reproduce the measurements](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.0) · [All 8 release jobs passed](https://github.com/companyjupiter/zig-orm/actions/runs/50196040974)
 
 ## Local Redis prototype
 
