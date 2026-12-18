@@ -1,10 +1,12 @@
 # zig-orm
 
+[Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
 [Owned results and operations](docs/usage.md) · [Benchmarks](docs/performance.md) · [Migrations](docs/migrations.md) · [Developer tools](docs/developer.md) · [Observability](docs/observability.md)
 
 [한국어](README.ko.md) · [Query and driver guide](docs/guide.md) · [Errors](docs/errors.md) · [Design](docs/design.md) · [Roadmap](docs/roadmap.md)
 
-Build SQL from Zig structs at compile time. Each query defines its SQL, argument tuple and projected row type. The driver binds values at runtime. The API is in development.
+Build SQL from Zig structs at compile time. Each query defines its SQL, argument tuple and projected row type. The driver binds values at runtime. See the [1.x compatibility and upgrade policy](docs/compatibility.md).
 
 ## Run your first query
 

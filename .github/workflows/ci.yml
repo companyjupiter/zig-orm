@@ -1,5 +1,10 @@
 name: CI
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -50,17 +55,19 @@ jobs:
           sh examples/check-dev.sh
           zig build example
           zig build bench -Doptimize=ReleaseFast
-          zig build load -Doptimize=ReleaseSafe
-          zig build test --fuzz=10000
+          zig build load soak -Doptimize=ReleaseSafe
           (cd examples/quickstart && zig build run)
-          git archive --prefix=zig-orm/ --format=tar.gz HEAD > "$RUNNER_TEMP/orm.tar.gz"
+          archive=$(python3 .github/package.py "$RUNNER_TEMP/package")
+          (cd "$RUNNER_TEMP/package" && sha256sum -c SHA256SUMS)
+          if python3 .github/package.py "$RUNNER_TEMP/invalid" --tag v0.0.0 2>/dev/null; then exit 1; fi
           mkdir "$RUNNER_TEMP/consumer"
           cd "$RUNNER_TEMP/consumer"
           zig init
-          zig fetch --save=zig_orm ../orm.tar.gz
+          zig fetch --save=zig_orm "$archive"
           cp "$GITHUB_WORKSPACE/examples/quickstart/build.zig" .
           cp "$GITHUB_WORKSPACE/examples/quickstart/src/main.zig" src/
-          zig build run
+          cp "$GITHUB_WORKSPACE/examples/quickstart/src/compat.zig" src/
+          zig build run test
       - name: Test PostgreSQL with libpq
         if: matrix.suite == 'postgres'
         run: |

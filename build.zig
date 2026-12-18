@@ -49,6 +49,9 @@ pub fn build(b: *std.Build) void {
     redis.root_module.addImport("orm", orm);
     b.step("redis-example", "Build the local Redis example").dependOn(&b.addInstallArtifact(redis, .{}).step);
     if (!sqlite) return;
+    const soak = b.addExecutable(.{ .name = "orm-soak", .root_module = b.createModule(.{ .root_source_file = b.path("examples/soak.zig"), .target = target, .optimize = optimize }) });
+    soak.root_module.addImport("orm", orm);
+    b.step("soak", "Check SQLite resource cleanup").dependOn(&b.addRunArtifact(soak).step);
     const load = b.addExecutable(.{ .name = "orm-load", .root_module = b.createModule(.{ .root_source_file = b.path("examples/load.zig"), .target = target, .optimize = optimize }) });
     load.root_module.addImport("orm", orm);
     b.step("load", "Measure contention and soak SQLite reads").dependOn(&b.addRunArtifact(load).step);

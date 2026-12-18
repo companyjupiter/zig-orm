@@ -35,3 +35,7 @@ Local Apple M5 Pro, macOS 26.7.3, Zig 0.17.1 ReleaseSafe, 100,000 calls per work
 | 16 | 146227 | 0 | 66.42 | 357.54 | 568.17 |
 
 This is a bounded stress test. It does not measure server DB concurrency, disk contention or prove the absence of leaks over long periods.
+
+## Resource lifetime checks
+
+`ORM_SOAK_CYCLES=1000000 zig build soak -Doptimize=ReleaseSafe` repeats owned reads and prepared reads against one long-lived SQLite connection. After each cycle it checks the debug allocator's live bytes and SQLite's outstanding statements. The harness keeps no timing array. The local one-million-cycle run completed without leaked result allocations or open statements. CI runs 10,000 cycles. For longer runs increase ORM_SOAK_CYCLES and monitor RSS separately. This check does not account for arbitrary allocations in other client libraries.

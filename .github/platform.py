@@ -37,3 +37,7 @@ if windows:
         src = z.extract("sqlite-amalgamation-3500400/sqlite3.c", tmp)
     flags.append("-Dsqlite-source=" + src)
 subprocess.run([str(zig), "build", "test", "example", "--summary", "all", *flags], check=True)
+# Zig 0.17.1's Linux x86_64 runner can produce an empty coverage map.
+# Run the full mutation budget on Darwin and keep corpus tests on every host.
+if not windows:
+    subprocess.run([str(zig), "build", "test", "--fuzz=10000"], check=True)
