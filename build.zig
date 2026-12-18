@@ -41,6 +41,9 @@ pub fn build(b: *std.Build) void {
         duck.root_module.addImport("orm", orm);
         b.step("duckdb", "Run in-memory DuckDB checks").dependOn(&b.addRunArtifact(duck).step);
     }
+    const redis = b.addExecutable(.{ .name = "redis-example", .root_module = b.createModule(.{ .root_source_file = b.path("examples/redis.zig"), .target = target, .optimize = optimize }) });
+    redis.root_module.addImport("orm", orm);
+    b.step("redis-example", "Build the local Redis example").dependOn(&b.addInstallArtifact(redis, .{}).step);
     if (!sqlite) return;
     const bench = b.addExecutable(.{ .name = "bench", .root_module = b.createModule(.{ .root_source_file = b.path("examples/bench.zig"), .target = target, .optimize = optimize }) });
     bench.root_module.addImport("orm", orm);
