@@ -793,3 +793,19 @@ test "exists uses only filter arguments and propagates missing table errors" {
     try t.expect(!try U.exists(db, .sqlite, options, .{ "Grace", 18, 24 }));
     try t.expect(try U.exists(db, .sqlite, .{ .limit = 0 }, .{}));
 }
+
+test "checked list parentheses and BETWEEN do not consume logical grouping" {
+    const P = U.checkedSelect(.postgres, "SELECT id FROM users WHERE (id in (?,?) OR age BETWEEN ? AND ?) AND name LIKE ? LIMIT ?");
+    try t.expectEqualStrings("SELECT \"id\" FROM \"users\" WHERE (\"id\" IN ($1, $2) OR \"age\" BETWEEN $3 AND $4) AND \"name\" LIKE $5 LIMIT $6", P.sql);
+    try t.expect(P.Args == @Tuple(&.{ i64, i64, i64, i64, []const u8, u32 }));
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    _ = try db.run(U.createTable(.sqlite, .{}), .{});
+    _ = try db.run(U.insertMany(.sqlite, 3), .{ 1, "Ada", null, 2, "Amy", 30, 3, "Bob", 20 });
+    const Q = U.checkedSelect(.sqlite, "SELECT id FROM users WHERE (age BETWEEN ? AND ? OR id IN (?)) AND name LIKE ? ORDER BY id");
+    var rows = try db.query(Q, .{ 20, 30, 1, "A%" });
+    defer rows.close();
+    try t.expectEqual(1, (try rows.next()).?.id);
+    try t.expectEqual(2, (try rows.next()).?.id);
+    try t.expect(try rows.next() == null);
+}

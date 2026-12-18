@@ -81,3 +81,8 @@ check '_ = U.whereIn(&.{.name},.id,U.find(.sqlite,&.{.name},.{}),.cte);' 'incomp
 check '_ = orm.Relation(U,.name,U,.id,.many);' 'eager loading requires i64 keys'
 check '_ = orm.ManyToMany(U,.id,U,.id,.id,U,.id);' 'distinct link keys required'
 check 'const db: orm.Db = undefined; _ = try U.exists(db,.sqlite,.{.filters=&.{.{.field=.id}}},.{"bad"});' "expected type 'i64'"
+check '_ = U.checkedSelect(.sqlite,"SELECT id FROM users WHERE id IN ()");' 'expected SQL parameter ?'
+check '_ = U.checkedSelect(.postgres,"SELECT id FROM users WHERE id IN (?,2)");' 'expected SQL parameter ?'
+check '_ = U.checkedSelect(.mysql,"SELECT id FROM users WHERE id BETWEEN ? OR ?");' 'expected SQL keyword AND'
+check '_ = U.checkedSelect(.duckdb,"SELECT id FROM users WHERE id LIKE ?");' 'LIKE requires text'
+check '_ = U.checkedSelect(.mariadb,"SELECT id FROM users WHERE id IN (?,?");' 'expected closing parenthesis after IN list'
