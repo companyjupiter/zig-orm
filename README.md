@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.0.2 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.2) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[v1.0.3 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.3) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 [Owned results and operations](docs/usage.md) · [Benchmarks](docs/performance.md) · [Migrations](docs/migrations.md) · [Developer tools](docs/developer.md) · [Observability](docs/observability.md)
 
@@ -86,11 +86,11 @@ sh check-types.sh
 zig build example
 ```
 
-## MySQL pool latency on main
+## MySQL pool latency in v1.0.3
 
 The pool still resets every MySQL 8 session. One check now verifies the database, character sets and collation together. The pool restores settings when they differ. FIFO admission and the single-use rule for reset acknowledgements under 1 ms are unchanged.
 
-| Workers | v1.0.2 p99 | Previous p99 | main p99 | Reduction vs previous | Previous reads/s | main reads/s |
+| Workers | v1.0.2 p99 | Previous p99 | v1.0.3 p99 | Reduction vs previous | Previous reads/s | v1.0.3 reads/s |
 |---:|---:|---:|---:|---:|---:|---:|
 | 4 | 3.06 ms | 2.66 ms | 1.69 ms | 36.3% | 2,836 | 3,678 |
 | 16 | 9.60 ms | 9.33 ms | 7.95 ms | 14.8% | 2,934 | 3,552 |

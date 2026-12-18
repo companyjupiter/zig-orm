@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.3
+
+### Lower MySQL pool latency
+
+Managed pools can reuse a successful reset acknowledgement once within 1 ms, even without a queued waiter. FIFO admission and session cleanup remain in place. On MySQL 8.0.11 through 8.x with a configured database, the driver checks the database, character sets and collation together after reset. Matching settings save a round trip. Mismatches require the original restoration commands after the check.
+
+| Workers | v1.0.2 p99 | 191b1a9 p99 | v1.0.3 p99 | Reduction vs v1.0.2 | v1.0.2 reads/s | v1.0.3 reads/s |
+|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 3.059 ms | 2.658 ms | 1.692 ms | 44.7% | 2,482 | 3,678 |
+| 16 | 9.596 ms | 9.327 ms | 7.951 ms | 17.1% | 2,929 | 3,552 |
+
+Compared with the intermediate build `191b1a9`, p99 fell 36.3% at four workers and 14.8% at sixteen. At sixteen workers the updated driver beat that build in four of six rounds. The earlier slowdown against v1.0.2 did not reproduce consistently.
+
+Medians of six runs per build and worker count, with four pooled connections to MySQL 8.4.5 on local Docker (tmpfs), Apple M5 Pro, Zig 0.17.1 ReleaseSafe. Each round used 16,000 or 32,000 parameterized reads respectively. Percentages use unrounded values. These local measurements include checkout and session return.
+
+The comparison completed 864,000 calls without errors or pool rejections. A separate run completed 210,000 reads without errors and 100,000 result-allocation checks. Regression tests cover FIFO order, session isolation and reset acknowledgement expiry.
+
+[Individual runs and methodology](https://github.com/companyjupiter/zig-orm/blob/v1.0.3/docs/performance.md#mysql-session-reset) · [한국어 성능 결과](https://github.com/companyjupiter/zig-orm/blob/v1.0.3/README.ko.md)
+
 ## 1.0.2
 
 ### Lower p99 latency under FIFO pool contention

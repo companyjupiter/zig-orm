@@ -269,10 +269,10 @@ Apple M5 Pro, macOS 26.7.3, Docker Engine 29.4.0, MariaDB Connector/C 3.4.12, Zi
 |---:|:---|:---|---:|---:|---:|---:|---:|
 | 4 | v1.0.2 | 3.169, 2.496, 2.950, 4.419, 3.841, 2.230 | 3.059 | 0.5478 | 1.136 | 1.573 | 2,482 |
 | 4 | 191b1a9 | 3.236, 2.234, 2.083, 2.538, 2.778, 3.205 | 2.658 | 0.0004 | 1.157 | 1.582 | 2,836 |
-| 4 | main | 2.307, 1.909, 1.677, 1.585, 1.708, 1.568 | 1.692 | 0.0003 | 0.906 | 0.901 | 3,678 |
+| 4 | v1.0.3 | 2.307, 1.909, 1.677, 1.585, 1.708, 1.568 | 1.692 | 0.0003 | 0.906 | 0.901 | 3,678 |
 | 16 | v1.0.2 | 14.101, 8.023, 11.016, 8.214, 7.920, 10.977 | 9.596 | 7.0226 | 1.012 | 1.415 | 2,929 |
 | 16 | 191b1a9 | 7.706, 12.821, 8.189, 7.931, 10.466, 10.779 | 9.327 | 6.7466 | 0.987 | 1.352 | 2,934 |
-| 16 | main | 6.554, 9.009, 8.763, 5.588, 11.031, 7.139 | 7.951 | 5.7467 | 1.005 | 1.007 | 3,552 |
+| 16 | v1.0.3 | 6.554, 9.009, 8.763, 5.588, 11.031, 7.139 | 7.951 | 5.7467 | 1.005 | 1.007 | 3,552 |
 
 The earlier 16-worker regression against v1.0.2 did not repeat consistently. In this comparison 191b1a9 already had a slightly lower median than v1.0.2. We isolated an avoidable round trip during return. At 16 workers, the median of mean return times fell from 0.796 to 0.555 ms and checkout p99 fell from 6.75 to 5.75 ms. The updated build had a lower end-to-end p99 than 191b1a9 in four of six 16-worker rounds. The measurements do not establish the cause of every historical spike.
 
@@ -280,7 +280,7 @@ The earlier 16-worker regression against v1.0.2 did not repeat consistently. In 
 
 ### Repeat the comparison
 
-Use the [server build](#server-pool-load) and [focused harness](#reproduce-a-focused-run) with the current `examples/load.zig` copied to both older builds. Set `ORM_WAIT_MS=10000` and `ORM_SOAK_CYCLES=100`. Run 16 workers first with 2,000 calls per worker, then four workers with 4,000 calls each. For the shared fixture add `--tmpfs /var/lib/mysql:rw,size=1g` to the Docker command in `examples/check-client.sh`. Before cleanup, run the three binaries in each order ABC, BCA, CAB, CBA, BAC and ACB with the script’s connection variables. A is v1.0.2, B is 191b1a9, C is the updated MySQL driver on main. Logs use nanoseconds.
+Use the [server build](#server-pool-load) and [focused harness](#reproduce-a-focused-run) with the current `examples/load.zig` copied to both older builds. Set `ORM_WAIT_MS=10000` and `ORM_SOAK_CYCLES=100`. Run 16 workers first with 2,000 calls per worker, then four workers with 4,000 calls each. For the shared fixture add `--tmpfs /var/lib/mysql:rw,size=1g` to the Docker command in `examples/check-client.sh`. Before cleanup, run the three binaries in each order ABC, BCA, CAB, CBA, BAC and ACB with the script’s connection variables. A is v1.0.2, B is 191b1a9, C is the updated MySQL driver in v1.0.3. Logs use nanoseconds.
 
 세 빌드에 같은 측정 코드를 사용하고 위 순서로 교차 실행했습니다. 실행당 16스레드는 32,000건, 4스레드는 16,000건이며, 36회 총 864,000건에서 오류와 풀 진입 거절은 없었습니다. 임시 메모리 디렉터리를 쓴 로컬 측정으로 운영 DB의 디스크 부하를 포함하지 않습니다.
 

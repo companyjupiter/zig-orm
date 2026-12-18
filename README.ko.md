@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.0.2 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.2) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
+[v1.0.3 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.3) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
 
 [결과 소유권과 DB 운영](docs/usage.md) · [성능 측정](docs/performance.md) · [마이그레이션](docs/migrations.md) · [개발 도구](docs/developer.md) · [관측과 부하 검사](docs/observability.md)
 
@@ -74,11 +74,11 @@ sh check-types.sh
 zig build example
 ```
 
-## MySQL 연결 풀 성능 (main)
+## MySQL 연결 풀 성능 (v1.0.3)
 
 MySQL 8에서는 연결을 반환할 때 세션을 매번 초기화합니다. 이후 데이터베이스, 문자셋, 정렬 규칙을 한 번에 확인하고 설정이 다를 때만 복구합니다. FIFO 대기 순서와 1ms 미만의 초기화 응답을 한 번 활용하는 규칙은 유지했습니다.
 
-| 스레드 | v1.0.2 p99 | 직전 커밋 p99 | main p99 | 직전 대비 감소율 | 직전 조회/초 | main 조회/초 |
+| 스레드 | v1.0.2 p99 | 직전 커밋 p99 | v1.0.3 p99 | 직전 대비 감소율 | 직전 조회/초 | v1.0.3 조회/초 |
 |---:|---:|---:|---:|---:|---:|---:|
 | 4 | 3.06ms | 2.66ms | 1.69ms | 36.3% | 2,836 | 3,678 |
 | 16 | 9.60ms | 9.33ms | 7.95ms | 14.8% | 2,934 | 3,552 |
