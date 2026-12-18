@@ -100,3 +100,4 @@ check '_ = U.updateVersioned(.duckdb,&.{.name},&.{},.id);' 'write requires at le
 check '_ = U.deleteVersioned(.postgres,&.{},.id);' 'write requires at least one condition'
 check '_ = U.deleteVersioned(.sqlite,&.{.id},.id);' 'revision cannot replace a write key'
 check '_ = U.deleteVersioned(.mysql,&.{.id},.name);' 'revision requires a non-nullable i64'
+check 'const db: orm.Db = undefined; const W=struct{fn run(_:orm.Db,_:void)!void{}}; try db.savepoint("bad;name",{},W.run);' 'invalid SQL identifier'

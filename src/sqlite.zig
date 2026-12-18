@@ -489,3 +489,9 @@ pub fn PreparedRead(comptime P: type) type {
         }
     };
 }
+
+/// Roll back only this callback on failure. Use distinct names within a transaction.
+pub fn savepoint(self: Db, comptime name: []const u8, context: anytype, comptime callback: anytype) !void {
+    if (sqlite3_get_autocommit(self.handle) != 0) return error.TransactionRequired;
+    return @import("savepoint.zig").run(self, .sqlite, exec, name, context, callback);
+}

@@ -79,6 +79,8 @@ For [keyset pagination](examples/joins.zig), use `.bind_after = true` on find wi
 
 For a guarded delete, use `Docs.deleteVersioned(d, &.{.id}, .revision)` with `.{ id, expected_revision }`. The [example](examples/versioned.zig) rejects a stale delete and removes the current revision. A zero count means the key or version no longer matches. Do not reuse key and revision pairs across different records.
 
+Use `try tx.savepoint("optional_step", context, callback)` inside a SQLite, PostgreSQL, MySQL or MariaDB transaction. The [example](examples/savepoints.zig) handles a failed step and commits the surrounding changes. A successful savepoint still rolls back with its outer transaction. Use distinct names, avoid implicit commits and propagate cleanup errors.
+
 ## Database support
 
 | Engine | Driver | CI coverage |

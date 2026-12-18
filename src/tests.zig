@@ -901,3 +901,21 @@ test "versioned delete scopes composite keys and accepts the last possible revis
     try t.expectEqual(1, try db.run(Remove, .{ "a", 7, max }));
     try t.expect(try Docs.exists(db, .sqlite, .{ .filters = &.{.{ .field = .tenant }} }, .{"b"}));
 }
+
+test "outer rollback undoes released SQLite savepoints" {
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    _ = try db.run(U.createTable(.sqlite, .{}), .{});
+    const Work = struct {
+        fn inner(tx: orm.Db, _: void) !void {
+            _ = try tx.run(U.insert(.sqlite), .{ 1, "Ada", null });
+        }
+        fn outer(tx: orm.Db, _: void) !void {
+            try tx.savepoint("select", {}, inner);
+            try t.expect(try U.exists(tx, .sqlite, .{}, .{}));
+            return error.Cancelled;
+        }
+    };
+    try t.expectError(error.Cancelled, db.transaction({}, Work.outer));
+    try t.expect(!try U.exists(db, .sqlite, .{}, .{}));
+}

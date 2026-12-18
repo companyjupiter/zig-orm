@@ -391,3 +391,9 @@ pub fn PreparedRead(comptime P: type) type {
         }
     };
 }
+
+/// Roll back only this callback on failure. Use distinct names within a transaction.
+pub fn savepoint(self: Db, comptime name: []const u8, context: anytype, comptime callback: anytype) !void {
+    if (orm_in_transaction(self.handle) == 0) return error.TransactionRequired;
+    return @import("savepoint.zig").run(self, .mysql, exec, name, context, callback);
+}
