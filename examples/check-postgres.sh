@@ -9,6 +9,14 @@ for i in $(seq 1 45); do
         PGPORT=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "5432/tcp") 0).HostPort}}' "$container")
         test -n "$PGPORT"
         export PGPORT
+        if [ -n "${ORM_PG_POINT:-}" ]; then
+            docker exec -i -e PGPASSWORD="$password" "$container" psql -h127.0.0.1 -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+CREATE TABLE public.orm_load (id text PRIMARY KEY, value text NOT NULL);
+INSERT INTO public.orm_load SELECT i::text, md5(i::text) FROM generate_series(1,10000) AS i;
+INSERT INTO public.orm_load VALUES ('stress', 'stress');
+ANALYZE public.orm_load;
+SQL
+        fi
         ./zig-out/bin/pg-example
         if [ "${CHECK_MIGRATIONS:-0}" = 1 ]; then
             PGHOST=127.0.0.1 PGUSER=postgres python3 -B tools/test_migrate.py postgres

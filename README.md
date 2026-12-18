@@ -92,6 +92,19 @@ sh check-types.sh
 zig build example
 ```
 
+## PostgreSQL single-read callbacks on main
+
+Declare the first `withConnection` callback argument as [`*Pool.SingleRead`](docs/usage.md#single-read-callbacks) to pipeline one bound SELECT and session cleanup with libpq 14+. FIFO admission and confirmed reset still apply. Existing `orm.Postgres` callbacks keep their multi-command behavior.
+
+| Workload | Workers | End-to-end p99 (ms) regular → SingleRead | Reduction | Pairs faster | Median paired saving (ms) | Reads/s |
+|---|---:|---:|---:|---:|---:|---:|
+| Bound echo | 4 | 0.757 → 0.482 | 36.3% | 12/12 | 0.284 | 7,875 → 12,900 |
+| Bound echo | 16 | 2.823 → 1.769 | 37.3% | 11/12 | 1.115 | 7,574 → 12,711 |
+| Primary key | 4 | 0.831 → 0.573 | 31.0% | 12/12 | 0.254 | 7,330 → 11,776 |
+| Primary key | 16 | 3.109 → 1.819 | 41.5% | 12/12 | 1.212 | 7,164 → 11,677 |
+
+Medians of 12 alternating pairs on local PostgreSQL 17.5 with four connections. Echo uses v1.0.6 as the regular baseline. Both primary-key paths use the same build and repeatedly read one hot key from 10,001 rows. All 2,304,000 calls completed without errors, rejections or reconnects. See [individual runs and reproduction steps](docs/performance.md#single-read-callback-comparison).
+
 ## PostgreSQL checkout in v1.0.6
 
 Managed `withConnection` calls can claim an idle connection directly when nobody is waiting. FIFO handoff and session cleanup still apply. With four workers, **checkout p99 fell 33.3% from 375 to 250 ns**.

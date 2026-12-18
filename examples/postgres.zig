@@ -50,6 +50,26 @@ pub fn main(init: std.process.Init) !void {
         try std.testing.expectError(error.ExecutionFailed, pool.fetchAll(allocator, Bad, .{}));
         try pool.withConnection({}, Work.create);
         try std.testing.expectEqual(1, pool.stats().failures);
+        const Single = struct {
+            fn change(db: *orm.Pool(orm.Postgres, 1).SingleRead, _: void) !void {
+                var result = try db.fetchAll(allocator, Change, .{"callback-only"});
+                defer result.deinit();
+                try std.testing.expectEqualStrings("callback-only", result.rows[0].value);
+                try std.testing.expectError(error.ReadAlreadyUsed, db.fetchAll(allocator, Check, .{}));
+                return error.CallbackFailed;
+            }
+            fn fail(db: *orm.Pool(orm.Postgres, 1).SingleRead, _: void) !void {
+                var result = try db.fetchAll(allocator, Bad, .{});
+                defer result.deinit();
+            }
+        };
+        try std.testing.expectError(error.CallbackFailed, pool.withConnection({}, Single.change));
+        var restored = try pool.fetchAll(allocator, Check, .{});
+        defer restored.deinit();
+        try std.testing.expectEqualStrings(before.rows[0].value, restored.rows[0].value);
+        try std.testing.expectError(error.ExecutionFailed, pool.withConnection({}, Single.fail));
+        try pool.withConnection({}, Work.create);
+        try std.testing.expectEqual(3, pool.stats().failures);
         try std.testing.expectEqual(0, pool.stats().reconnects);
     }
     try @import("server.zig").recovery(orm.Postgres, config);

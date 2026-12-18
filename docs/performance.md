@@ -420,3 +420,36 @@ zig build-exe -OReleaseSafe --dep pool -Mroot=examples/pool_checkout.zig -Mpool=
 ```
 
 DB 통신과 세션 초기화를 제외한 풀 단독 측정에서 4스레드가 각각 빈 콜백을 10만 번 호출했습니다. 획득부터 반환까지 P99 중앙값은 17.250µs에서 10.125µs로 41.3% 감소했습니다. 실제 DB 조회보다 잠금 경합이 강한 조건입니다.
+
+## Single-read callback comparison
+
+The previous [checkout experiment](#managed-callback-checkout) reduced local work. In all seven slower four-worker pairs, checkout p99 did not increase while return p99 rose in seven and read p99 rose in six. In all seven slower sixteen-worker pairs, all three phases rose. A regular callback can issue another command, so it waits for the read before sending DISCARD ALL. Busy slots also delay FIFO waiters. These observations identify avoidable serialization but cannot explain every individual outlier.
+
+A [SingleRead callback](usage.md#single-read-callbacks) lets the driver send the read and DISCARD ALL in separate pipeline segments without waiting between them. It checks both responses before reuse. The read phase now includes the reset, so compare **end-to-end p99** across paths. Phase percentiles cannot be added. The one slower echo pair at 16 workers (round 3) saw checkout p99 rise from 2.080 to 2.552 ms. The primary-key workload improved in 24 of 24 pairs, with a smallest paired saving of 0.125 ms.
+
+이전 4스레드 실험에서 전체 P99가 늘어난 7쌍 모두 반환 P99도 늘었습니다. 16스레드에서는 조회와 반환이 길어질 때 대기 시간도 함께 늘었습니다. 단일 조회 콜백은 조회와 초기화 사이의 응답 대기를 줄이고 두 응답을 확인합니다. 초기화 시간이 조회 구간에 포함되므로 전체 P99를 기준으로 비교하세요.
+
+| Workload | Workers | Callback | End-to-end p99 in round order (ms) | Checkout p99 (ns) | Read p99 (ns) | Return p99 (ns) |
+|---|---:|---|---|---:|---:|---:|
+| echo | 4 | Postgres | 0.930, 0.709, 0.799, 0.719, 0.677, 0.755, 0.711, 0.844, 0.759, 0.778, 0.817, 0.749 | 229.5 | 419,354.5 | 396,667.0 |
+| echo | 4 | SingleRead | 0.499, 0.483, 0.470, 0.475, 0.490, 0.475, 0.468, 0.482, 0.468, 0.489, 0.503, 0.495 | 208.0 | 475,771.0 | 334.0 |
+| echo | 16 | Postgres | 3.117, 3.392, 2.739, 2.939, 2.812, 2.725, 2.767, 4.706, 2.834, 2.888, 2.695, 2.711 | 2,138,500.0 | 436,937.5 | 410,166.5 |
+| echo | 16 | SingleRead | 1.923, 1.530, 3.191, 1.805, 1.831, 1.559, 1.692, 1.546, 1.739, 1.873, 1.479, 1.799 | 1,332,333.0 | 480,771.5 | 16,958.5 |
+| point | 4 | Postgres | 1.072, 0.910, 0.855, 0.634, 0.827, 0.729, 0.759, 0.783, 0.834, 1.053, 0.990, 0.822 | 292.0 | 496,250.0 | 413,979.0 |
+| point | 4 | SingleRead | 0.780, 0.664, 0.570, 0.509, 0.587, 0.595, 0.515, 0.534, 0.576, 0.658, 0.506, 0.503 | 208.5 | 563,249.5 | 375.0 |
+| point | 16 | Postgres | 3.127, 3.462, 2.656, 3.036, 3.021, 2.858, 2.690, 3.876, 3.559, 3.091, 3.294, 4.020 | 2,372,521.0 | 522,499.5 | 437,604.0 |
+| point | 16 | SingleRead | 2.126, 2.090, 1.470, 1.667, 1.709, 2.371, 1.682, 2.913, 3.129, 1.852, 1.613, 1.786 | 1,379,917.0 | 531,125.0 | 16,229.5 |
+
+### Repeat the paired runs
+
+Use the [server build](#server-pool-load) with Zig 0.17.1 ReleaseSafe, libpq 16 and PostgreSQL 17.5 on local Docker over loopback (Apple M5 Pro). Both paths call `withConnection` on a four-slot pool with a 10 s wait limit and verify the same bound result. Echo runs `SELECT $1::text` against v1.0.6 and main. Point uses main for both paths because the new fixture adds a table with 10,001 rows. It runs `SELECT value FROM public.orm_load WHERE id = $1` with the key `stress`. This hot-key test does not cover cold storage or mixed writes.
+
+```sh
+export ORM_SOAK_CYCLES=100 ORM_LOAD_WORKERS=4 ORM_ITERATIONS=4000
+ORM_PG_POINT=1 sh examples/check-postgres.sh
+ORM_PG_POINT=1 ORM_PG_SINGLE_READ=1 sh examples/check-postgres.sh
+```
+
+Unset ORM_PG_POINT for echo and set ORM_PG_SINGLE_READ only on the new path. For 16 workers set ORM_LOAD_WORKERS=16 and ORM_ITERATIONS=2000. The commands above start separate fixtures. For the reported comparison, start the point fixture once and loop over the two binaries before its cleanup, retaining PGPORT and PGPASSWORD. Run point 4, echo 16, point 16, echo 4 for 12 rounds. Use regular first on odd rounds and SingleRead first on even rounds. No rounds were excluded. README reductions use unrounded per-path medians. Paired savings are the median of regular minus SingleRead in each round.
+
+기본 키 실험은 같은 빌드에서 콜백 타입만 바꿨습니다. 매개변수 반환 실험은 v1.0.6과 현재 빌드를 비교했습니다. 단일 키를 반복한 로컬 결과로 운영 환경의 성능을 보장하지 않습니다.

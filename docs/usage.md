@@ -117,6 +117,26 @@ Use a trusted plan starting with `SELECT `. The prefix check cannot guarantee th
 
 PostgreSQL 풀의 단일 SELECT에만 적용됩니다. 결과는 연결 반환 후에도 유효하며 호출자가 `deinit()`으로 해제합니다. 초기화 확인에 실패하면 연결을 폐기하며 쿼리를 재실행하지 않습니다.
 
+### Single-read callbacks
+
+Use the `Echo` plan above with a four-slot PostgreSQL pool. The callback signature opts in to the same libpq 14+ pipeline as `pool.fetchAll`. The pool type must match the pool you created.
+
+```zig
+const Pool = orm.Pool(orm.Postgres, 4);
+const Work = struct {
+    fn read(db: *Pool.SingleRead, a: std.mem.Allocator) !void {
+        var result = try db.fetchAll(a, Echo, .{"hello"});
+        defer result.deinit();
+        if (result.rows.len != 1) return error.UnexpectedCount;
+    }
+};
+try pool.withConnection(allocator, Work.read);
+```
+
+The borrowed handle is valid only inside this callback. Do not share it across threads. One attempt consumes it even on error. A second call returns `error.ReadAlreadyUsed`. The pool keeps the slot until the callback returns and discards it if cleanup is unconfirmed. A callback without a read gets normal cleanup. The one-use health acknowledgement ages from before sending the query, so slow callbacks cannot refresh it. Use `orm.Postgres` for transactions, raw handles or multiple commands.
+
+콜백 매개변수를 `*Pool.SingleRead`로 지정해야 단일 조회 경로를 사용합니다. 첫 시도가 실패해도 다시 조회할 수 없습니다. 콜백 밖으로 핸들을 넘기지 마세요. 트랜잭션이나 여러 명령에는 기존 `orm.Postgres`를 사용하세요.
+
 ## 0.5 · Connection and batch controls
 
 - `try Pool.initManaged(io, config, 250)` enables FIFO handoff to queued callers with a 250 ms admission timeout (`error.Timeout`). Connection and statement time are separate. Failed opens back off per slot from 100 ms to 5 s. `Pool.init` retains immediate admission and no backoff.

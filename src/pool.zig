@@ -158,6 +158,34 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
             return request.result;
         }
 
+        const ReadState = struct {
+            db: Driver,
+            io: ?std.Io,
+            used: bool = false,
+            clean: bool = false,
+            reset_at: ?std.Io.Timestamp = null,
+        };
+
+        /// Borrowed only for the callback. No raw connection access or second query.
+        pub const SingleRead = opaque {
+            pub fn fetchAll(self: *SingleRead, allocator: std.mem.Allocator, comptime P: type, args: P.Args) !@import("owned.zig").Result(P.Row) {
+                const state: *ReadState = @ptrCast(@alignCast(self));
+                if (state.used) return error.ReadAlreadyUsed;
+                state.used = true;
+                // Conservative age bound, including the query and any callback work.
+                if (state.io) |io| state.reset_at = std.Io.Timestamp.now(io, .awake);
+                return state.db.fetchAndReset(allocator, P, args, &state.clean);
+            }
+        };
+
+        fn singleReadCallback(comptime F: type) bool {
+            return switch (@typeInfo(F)) {
+                .@"fn" => |f| f.param_types.len == 2 and f.param_types[0] == *SingleRead,
+                .pointer => |ptr| singleReadCallback(ptr.child),
+                else => false,
+            };
+        }
+
         /// The callback must close all cursors and finish transactions before returning.
         pub fn withConnection(self: *Self, context: anytype, comptime callback: anytype) !void {
             return self.lease(context, callback, false);
@@ -218,10 +246,14 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
                 _ = self.active.fetchAdd(1, .monotonic);
                 defer _ = self.active.fetchSub(1, .monotonic);
                 errdefer _ = self.failures.fetchAdd(1, .monotonic);
-                const result = callback(slot.db.?, context);
+                const single = comptime !combined and singleReadCallback(@TypeOf(callback));
+                if (single and !@hasDecl(Driver, "fetchAndReset")) @compileError("SingleRead requires PostgreSQL");
+                var state: if (single) ReadState else void = if (single) .{ .db = slot.db.?, .io = self.io } else {};
+                const result = if (single) callback(@as(*SingleRead, @ptrCast(&state)), context) else callback(slot.db.?, context);
                 if (@hasDecl(Driver, "resetSession")) {
-                    if (combined) {
-                        if (!context.clean) {
+                    if (combined or (single and state.used)) {
+                        const clean = if (combined) context.clean else if (single) state.clean else unreachable;
+                        if (!clean) {
                             slot.db.?.close();
                             slot.db = null;
                             try result;
@@ -234,7 +266,7 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
                         return err;
                     };
                     if (ResetProbe) {
-                        if (self.io) |io| slot.reset_at = std.Io.Timestamp.now(io, .awake);
+                        if (self.io) |io| slot.reset_at = if (single and state.used) state.reset_at else std.Io.Timestamp.now(io, .awake);
                     }
                 }
                 return result;
@@ -342,6 +374,20 @@ test "managed pool reuses a fresh reset once with or without a FIFO waiter" {
     try t.expect(slot.db == null and slot.reset_at == null);
     try pool.withConnection({}, Fake.work);
     try t.expectEqual(3, pool.stats().reconnects);
+
+    const Callback = struct {
+        fn swallow(db: *P.SingleRead, _: void) !void {
+            try t.expectError(error.PipelineFailed, db.fetchAll(t.allocator, Read, .{}));
+            try t.expectError(error.ReadAlreadyUsed, db.fetchAll(t.allocator, Read, .{}));
+        }
+        fn empty(_: *P.SingleRead, _: void) !void {}
+    };
+    // Even a callback that handles the query error cannot suppress failed cleanup.
+    try t.expectError(error.ResetFailed, pool.withConnection({}, Callback.swallow));
+    try t.expect(slot.db == null and slot.reset_at == null);
+    counts.fail = true;
+    try t.expectError(error.ResetFailed, pool.withConnection({}, Callback.empty));
+    try t.expect(slot.db == null and slot.reset_at == null);
 }
 
 test "managed pool immediate checkout skips clock and never takes reserved slots" {

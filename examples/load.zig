@@ -1,7 +1,8 @@
 const std = @import("std");
 const orm = @import("orm");
-fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect, comptime pipeline: bool, comptime inject: bool) type {
+fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect, comptime mode: enum { callback, pipeline, single, point, single_point }, comptime inject: bool) type {
     return struct {
+        const pipeline = mode == .pipeline;
         const Pool = orm.Pool(Driver, 4);
         const Worker = struct {
             pool: *Pool,
@@ -22,7 +23,7 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect, comptime pipeli
             };
             const Plan = struct {
                 pub const dialect = dialect_id;
-                pub const sql: [:0]const u8 = if (dialect == .postgres) "SELECT $1::text" else "SELECT ?";
+                pub const sql: [:0]const u8 = if (mode == .point or mode == .single_point) "SELECT value FROM public.orm_load WHERE id = $1" else if (dialect == .postgres) "SELECT $1::text" else "SELECT ?";
                 pub const Args = @Tuple(&.{[]const u8});
                 pub const Row = struct { value: []const u8 };
             };
@@ -31,7 +32,7 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect, comptime pipeli
                 defer result.deinit();
                 if (result.rows.len != 1 or !std.mem.eql(u8, result.rows[0].value, "stress")) return error.WrongResult;
             }
-            fn read(db: Driver, allocator: std.mem.Allocator) !void {
+            fn read(db: anytype, allocator: std.mem.Allocator) !void {
                 var result = try db.fetchAll(allocator, Plan, .{"stress"});
                 defer result.deinit();
                 if (result.rows.len != 1 or !std.mem.eql(u8, result.rows[0].value, "stress")) return error.WrongResult;
@@ -41,7 +42,7 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect, comptime pipeli
                 entered: std.Io.Timestamp = undefined,
                 finished: std.Io.Timestamp = undefined,
             };
-            fn timedRead(db: Driver, timing: *Timing) !void {
+            fn timedRead(db: if (mode == .single or mode == .single_point) *Pool.SingleRead else Driver, timing: *Timing) !void {
                 timing.entered = std.Io.Timestamp.now(timing.io, .awake);
                 try read(db, std.heap.page_allocator);
                 timing.finished = std.Io.Timestamp.now(timing.io, .awake);
@@ -144,15 +145,18 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect, comptime pipeli
     };
 }
 pub fn run(init: std.process.Init, comptime Driver: type, config: anytype, comptime dialect: orm.Dialect) !void {
-    const Test = Load(Driver, dialect, false, false);
+    const Test = Load(Driver, dialect, .callback, false);
     const iters = try std.fmt.parseInt(u32, init.environ_map.get("ORM_ITERATIONS") orelse "1000", 10);
     if (iters == 0 or iters > 1_000_000) return error.InvalidIterations;
+    const single = init.environ_map.get("ORM_PG_SINGLE_READ") != null;
+    const point = init.environ_map.get("ORM_PG_POINT") != null;
+    if ((single or point) and (dialect != .postgres or init.environ_map.get("ORM_LOAD_WORKERS") == null or init.environ_map.get("ORM_PG_PIPELINE") != null)) return error.InvalidSingleRead;
     const wait_ms = try std.fmt.parseInt(u32, init.environ_map.get("ORM_WAIT_MS") orelse "10000", 10);
     if (dialect != .sqlite and init.environ_map.get("ORM_DISCONNECT_SWEEP") != null) {
         if (iters % 100 != 0 or init.environ_map.get("ORM_LOAD_WORKERS") != null or init.environ_map.get("ORM_PG_PIPELINE") != null) return error.InvalidDisconnectSweep;
         inline for (.{ false, true }) |inject| {
             std.debug.print("{s} disconnects={}\n", .{ @tagName(dialect), inject });
-            for ([_]usize{ 1, 4, 16 }) |n| try Load(Driver, dialect, false, inject).measure(init.io, config, n, iters, wait_ms, false);
+            for ([_]usize{ 1, 4, 16 }) |n| try Load(Driver, dialect, .callback, inject).measure(init.io, config, n, iters, wait_ms, false);
         }
         return;
     }
@@ -161,7 +165,16 @@ pub fn run(init: std.process.Init, comptime Driver: type, config: anytype, compt
         if (workers == 0 or workers > 16) return error.InvalidWorkers;
         if (dialect == .postgres and init.environ_map.get("ORM_PG_PIPELINE") != null) {
             std.debug.print("PostgreSQL pool.fetchAll\n", .{});
-            try Load(Driver, dialect, true, false).measure(init.io, config, workers, iters, wait_ms, false);
+            try Load(Driver, dialect, .pipeline, false).measure(init.io, config, workers, iters, wait_ms, false);
+        } else if (dialect == .postgres and point) {
+            std.debug.print("PostgreSQL primary key lookup\n", .{});
+            if (single) {
+                std.debug.print("PostgreSQL withConnection SingleRead\n", .{});
+                try Load(Driver, dialect, .single_point, false).measure(init.io, config, workers, iters, wait_ms, true);
+            } else try Load(Driver, dialect, .point, false).measure(init.io, config, workers, iters, wait_ms, true);
+        } else if (dialect == .postgres and single) {
+            std.debug.print("PostgreSQL withConnection SingleRead\n", .{});
+            try Load(Driver, dialect, .single, false).measure(init.io, config, workers, iters, wait_ms, true);
         } else try Test.measure(init.io, config, workers, iters, wait_ms, true);
     } else {
         for ([_]usize{ 1, 4, 16 }) |n| try Test.measure(init.io, config, n, iters, wait_ms, false);
