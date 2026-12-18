@@ -75,6 +75,8 @@ Use `try Users.exists(db, .sqlite, .{ .filters = &.{.{ .field = .id }} }, .{id})
 
 For [keyset pagination](examples/joins.zig), use `.bind_after = true` on find with an order and limit. Bind filter values, the last sort value, the last tie-breaker if present, then the optional runtime limit. Use non-nullable fields whose combination is unique. Omit bind_after on page one. Offset cannot be combined with a cursor.
 
+[Optimistic updates](examples/versioned.zig) use `Docs.updateVersioned(d, &.{.title}, &.{.id}, .revision)`. Bind the new title, ID and expected i64 revision. The same statement increments the revision on a match. Use a unique key. Zero affected rows can mean a missing row, a stale revision or an exhausted i64 counter. All writers must follow the same revision protocol.
+
 ## Database support
 
 | Engine | Driver | CI coverage |

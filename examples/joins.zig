@@ -6,6 +6,7 @@ const Books = orm.Model("books", struct { id: i64, author_id: i64, title: ?[]con
 
 pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
     try @import("relations.zig").verify(db, d);
+    try @import("versioned.zig").verify(db, d);
     const Auto = orm.Model("auto_people", struct { id: i64, name: []const u8 });
     if (d != .duckdb) {
         _ = try db.run(Auto.createTable(d, .{ .temporary = true, .identity = .id }), .{});

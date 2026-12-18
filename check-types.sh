@@ -93,3 +93,7 @@ check '_ = U.find(.sqlite,&.{.id},.{.limit=5,.bind_after=true});' 'cursor requir
 check '_ = U.find(.mysql,&.{.id},.{.order_by=.id,.bind_limit=true,.bind_after=true,.bind_offset=true});' 'cursor cannot be combined with offset'
 check '_ = orm.Model("x",struct{id:?i64}).find(.postgres,&.{.id},.{.order_by=.id,.limit=5,.bind_after=true});' 'cursor fields must be non-nullable'
 check '_ = U.find(.duckdb,&.{.id},.{.order_by=.id,.bind_after=true});' 'cursor requires limit'
+check '_ = U.updateVersioned(.postgres,&.{.id},&.{.id},.name);' 'revision requires a non-nullable i64'
+check '_ = U.updateVersioned(.sqlite,&.{.id},&.{.name},.id);' 'revision is updated automatically'
+check '_ = U.updateVersioned(.mysql,&.{.name},&.{.id},.id);' 'revision cannot replace a write key'
+check '_ = U.updateVersioned(.duckdb,&.{.name},&.{},.id);' 'write requires at least one condition'
