@@ -780,3 +780,16 @@ test "SQLite rejects a second statement before stepping a custom plan" {
     try t.expectEqual(1, (try rows.next()).?.id);
     try t.expect(try rows.next() == null);
 }
+
+test "exists uses only filter arguments and propagates missing table errors" {
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    const options = U.Options{ .filters = &.{ .{ .field = .name }, .{ .field = .age, .op = .between } }, .combine = .any, .order_by = .id, .bind_limit = true, .bind_offset = true };
+    try t.expectError(error.SchemaMismatch, U.exists(db, .sqlite, options, .{ "Ada", 18, 24 }));
+    _ = try db.run(U.createTable(.sqlite, .{}), .{});
+    try t.expect(!try U.exists(db, .sqlite, .{}, .{}));
+    _ = try db.run(U.insert(.sqlite), .{ 1, "Ada", null });
+    try t.expect(try U.exists(db, .sqlite, options, .{ "Ada", 18, 24 }));
+    try t.expect(!try U.exists(db, .sqlite, options, .{ "Grace", 18, 24 }));
+    try t.expect(try U.exists(db, .sqlite, .{ .limit = 0 }, .{}));
+}

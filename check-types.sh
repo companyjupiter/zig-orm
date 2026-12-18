@@ -80,3 +80,4 @@ check '_ = U.summarize(.postgres,.name,null,false);' 'expected a numeric aggrega
 check '_ = U.whereIn(&.{.name},.id,U.find(.sqlite,&.{.name},.{}),.cte);' 'incompatible subquery key'
 check '_ = orm.Relation(U,.name,U,.id,.many);' 'eager loading requires i64 keys'
 check '_ = orm.ManyToMany(U,.id,U,.id,.id,U,.id);' 'distinct link keys required'
+check 'const db: orm.Db = undefined; _ = try U.exists(db,.sqlite,.{.filters=&.{.{.field=.id}}},.{"bad"});' "expected type 'i64'"

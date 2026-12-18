@@ -22,6 +22,7 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
     try @import("upsert.zig").verify(db, d);
     const ByAuthor = Books.createIndex(d, "books_by_author", &.{ .{ .field = .author_id }, .{ .field = .id, .direction = .desc } }, .{});
     _ = try db.run(ByAuthor, .{});
+    try std.testing.expect(!try Original.exists(db, d, .{}, .{}));
     _ = try db.run(Original.insert(d), .{1});
     try db.checkColumns(Original);
     try std.testing.expectError(error.MissingColumn, db.checkColumns(Authors));
@@ -46,6 +47,9 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
     var authors = try db.fetchAll(std.heap.page_allocator, Authors.find(d, &.{.bio}, .{}), .{});
     defer authors.deinit();
     try std.testing.expectEqual(2, authors.rows.len);
+    const missingBio = Authors.Options{ .filters = &.{ .{ .field = .bio, .op = .is_null }, .{ .field = .id } } };
+    try std.testing.expect(try Authors.exists(db, d, missingBio, .{1}));
+    try std.testing.expect(!try Authors.exists(db, d, missingBio, .{2}));
     const books = [_]Books.Row{
         .{ .id = 10, .author_id = 1, .title = "Zig" },
         .{ .id = 11, .author_id = 2, .title = null },
