@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.0.5 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.5) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[v1.0.6 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.6) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 [Owned results and operations](docs/usage.md) · [Benchmarks](docs/performance.md) · [Migrations](docs/migrations.md) · [Developer tools](docs/developer.md) · [Observability](docs/observability.md)
 
@@ -88,11 +88,11 @@ sh check-types.sh
 zig build example
 ```
 
-## PostgreSQL checkout on main
+## PostgreSQL checkout in v1.0.6
 
 Managed `withConnection` calls can claim an idle connection directly when nobody is waiting. FIFO handoff and session cleanup still apply. With four workers, **checkout p99 fell 33.3% from 375 to 250 ns**.
 
-| API | Workers | End-to-end p99 (ms) v1.0.5 → main | Change | Reads/s |
+| API | Workers | End-to-end p99 (ms) v1.0.5 → v1.0.6 | Change | Reads/s |
 |---|---:|---:|---:|---:|
 | `withConnection` | 4 | 0.895 → 0.886 | -1.0% | 7,366 → 7,424 |
 | `withConnection` | 16 | 3.359 → 3.179 | -5.3% | 7,284 → 7,490 |

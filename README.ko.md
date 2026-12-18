@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.0.5 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.5) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
+[v1.0.6 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.6) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
 
 [결과 소유권과 DB 운영](docs/usage.md) · [성능 측정](docs/performance.md) · [마이그레이션](docs/migrations.md) · [개발 도구](docs/developer.md) · [관측과 부하 검사](docs/observability.md)
 
@@ -76,11 +76,11 @@ sh check-types.sh
 zig build example
 ```
 
-## PostgreSQL 연결 획득 성능 (main)
+## PostgreSQL 연결 획득 성능 (v1.0.6)
 
 관리형 풀의 `withConnection`은 대기자가 없으면 빈 연결을 먼저 확보합니다. FIFO 인계와 세션 초기화는 유지합니다. 4스레드에서 연결 획득 P99는 **375ns에서 250ns로 33.3% 감소**했습니다.
 
-| API | 스레드 | 전체 P99 (ms) v1.0.5 → main | 변화율 | 초당 조회 수 |
+| API | 스레드 | 전체 P99 (ms) v1.0.5 → v1.0.6 | 변화율 | 초당 조회 수 |
 |---|---:|---:|---:|---:|
 | `withConnection` | 4 | 0.895 → 0.886 | -1.0% | 7,366 → 7,424 |
 | `withConnection` | 16 | 3.359 → 3.179 | -5.3% | 7,284 → 7,490 |

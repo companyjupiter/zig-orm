@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.0.6
+
+### Faster checkout for managed callbacks
+
+When no one is waiting, `withConnection` can claim an idle slot atomically without taking the queue lock or computing a deadline. Contended calls still use FIFO admission. Session cleanup and the `pool.fetchAll` checkout path are unchanged.
+
+- PostgreSQL 17.5 with four workers and four connections saw checkout p99 fall **33.3%**, from 375 to 250 ns.
+- In a separate four-worker test with empty callbacks, pool p99 fell **41.3%**, from 17.250 to 10.125 µs. All 12 pairs improved. This test excludes SQL, network and session reset.
+
+| API | Workers | End-to-end p99 (ms) v1.0.5 → v1.0.6 | Change | Reads/s |
+|---|---:|---:|---:|---:|
+| `withConnection` | 4 | 0.895 → 0.886 | -1.0% | 7,366 → 7,424 |
+| `withConnection` | 16 | 3.359 → 3.179 | -5.3% | 7,284 → 7,490 |
+| `pool.fetchAll` | 4 | 0.556 → 0.515 | -7.4% | 12,336 → 12,714 |
+| `pool.fetchAll` | 16 | 1.893 → 1.728 | -8.7% | 12,118 → 12,140 |
+
+These are medians of 12 alternating runs per build and condition on local Docker (Apple M5 Pro, Zig 0.17.1 ReleaseSafe). All 2,304,000 reads completed without errors, rejections or reconnects. A separate recovery test restored all 210 deliberately interrupted connections.
+
+End-to-end callback p99 improved in only 5 of 12 pairs at each worker count. The unchanged pipeline also varied. The medians do not establish a consistent end-to-end speedup.
+
+### 연결 풀 성능과 검증 결과
+
+대기자가 없을 때 `withConnection`이 빈 연결을 바로 확보하도록 개선했습니다. FIFO 순서와 세션 격리는 유지합니다. PostgreSQL 4스레드에서 연결 획득 P99는 33.3%, DB 통신을 제외한 풀 단독 P99는 41.3% 줄었습니다.
+
+실제 조회 전체 P99 중앙값은 4스레드에서 1.0%, 16스레드에서 5.3% 낮아졌습니다. 두 조건 모두 12쌍 중 5쌍에서만 개선됐으며 변경하지 않은 `pool.fetchAll`도 편차가 있었습니다.
+
+[Individual runs and methodology](https://github.com/companyjupiter/zig-orm/blob/v1.0.6/docs/performance.md#managed-callback-checkout) · [한국어 성능 결과](https://github.com/companyjupiter/zig-orm/blob/v1.0.6/README.ko.md)
+
 ## 1.0.5
 
 ### Faster single reads in PostgreSQL pools
