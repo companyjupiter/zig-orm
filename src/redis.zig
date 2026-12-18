@@ -9,19 +9,39 @@ pub fn init(io: std.Io, path: []const u8) !Redis {
     if (path.len == 0 or std.mem.findScalar(u8, path, 0) != null) return error.InvalidSocketPath;
     return .{ .io = io, .address = try .init(path) };
 }
+pub const Entry = struct { key: []const u8, value: []const u8 };
+const Payload = union(enum) { args: []const []const u8, entries: []const Entry };
+
+fn bulk(w: *std.Io.Writer, bytes: []const u8) !void {
+    try w.print("${d}\r\n", .{bytes.len});
+    try w.writeAll(bytes);
+    try w.writeAll("\r\n");
+}
+fn encode(w: *std.Io.Writer, command: []const u8, payload: Payload) !void {
+    const count = switch (payload) {
+        .args => |args| args.len,
+        .entries => |entries| entries.len * 2,
+    };
+    try w.print("*{d}\r\n", .{count + 1});
+    try bulk(w, command);
+    switch (payload) {
+        .args => |args| for (args) |arg| try bulk(w, arg),
+        .entries => |entries| for (entries) |entry| {
+            try bulk(w, entry.key);
+            try bulk(w, entry.value);
+        },
+    }
+}
 fn send(self: Redis, comptime command: []const u8, args: []const []const u8) !std.Io.net.Stream {
+    return self.request(command, .{ .args = args });
+}
+fn request(self: Redis, command: []const u8, payload: Payload) !std.Io.net.Stream {
     const stream = try self.address.connect(self.io);
     errdefer stream.close(self.io);
     var buf: [512]u8 = undefined;
     var out = stream.writer(self.io, &buf);
-    const w = &out.interface;
-    try w.print("*{d}\r\n${d}\r\n{s}\r\n", .{ args.len + 1, command.len, command });
-    for (args) |arg| {
-        try w.print("${d}\r\n", .{arg.len});
-        try w.writeAll(arg);
-        try w.writeAll("\r\n");
-    }
-    try w.flush();
+    try encode(&out.interface, command, payload);
+    try out.interface.flush();
     return stream;
 }
 fn header(reader: *std.Io.Reader) ![]const u8 {
@@ -169,4 +189,24 @@ test "MGET preserves binary values and validates count and aggregate capacity" {
     try std.testing.expectError(error.ResultCountMismatch, readMany(&r, values[0..1], &buf));
     r = std.Io.Reader.fixed("*-1\r\n");
     try std.testing.expectError(error.InvalidResponse, readMany(&r, &values, &buf));
+}
+
+/// One atomic MSET or MSETNX. In if_absent mode every key must be absent.
+pub fn setMany(self: Redis, entries: []const Entry, mode: enum { always, if_absent }) !bool {
+    if (entries.len == 0) return error.EmptyBatch;
+    const stream = try self.request(if (mode == .always) "MSET" else "MSETNX", .{ .entries = entries });
+    defer stream.close(self.io);
+    var buf: [512]u8 = undefined;
+    var input = stream.reader(self.io, &buf);
+    const reply = try header(&input.interface);
+    if (std.mem.eql(u8, reply, if (mode == .always) "+OK" else ":1")) return true;
+    if (mode == .if_absent and std.mem.eql(u8, reply, ":0")) return false;
+    return error.InvalidResponse;
+}
+
+test "MSET uses byte lengths for binary keys, empty values and embedded CRLF" {
+    var buffer: [128]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&buffer);
+    try encode(&writer, "MSET", .{ .entries = &.{ .{ .key = "k\x00", .value = "" }, .{ .key = "별", .value = "a\r\nb" } } });
+    try std.testing.expectEqualStrings("*5\r\n$4\r\nMSET\r\n$2\r\nk\x00\r\n$0\r\n\r\n$3\r\n별\r\n$4\r\na\r\nb\r\n", writer.buffered());
 }

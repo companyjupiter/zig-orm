@@ -21,10 +21,20 @@ pub fn main(init: std.process.Init) !void {
     try std.testing.expectEqualStrings("", (try client.get(key, &buf)).?);
     var bytes: [4096]u8 = undefined;
     for (&bytes, 0..) |*b, i| b.* = @truncate(i);
-    try client.set(key, &bytes);
+    try std.testing.expectError(error.EmptyBatch, client.setMany(&.{}, .always));
+    const batch = [_]orm.Redis.Entry{ .{ .key = key, .value = &bytes }, .{ .key = "empty", .value = "" } };
+    try std.testing.expect(!try client.setMany(&batch, .if_absent));
+    try std.testing.expect(try client.get("empty", &buf) == null);
+    try std.testing.expectEqualStrings("", (try client.get(key, &buf)).?);
+    try std.testing.expect(try client.delete(key));
+    try std.testing.expect(try client.setMany(&batch, .if_absent));
+    try std.testing.expectEqualSlices(u8, &bytes, (try client.get(key, &buf)).?);
+    try std.testing.expect(try client.setWith("empty", "replace", .{ .expiry = .{ .milliseconds = 60000 } }));
+    try std.testing.expect(try client.setMany(&batch, .always));
+    try std.testing.expect(try client.ttl("empty") == .persistent);
     try std.testing.expectError(error.BufferTooSmall, client.get(key, buf[0..8]));
     try std.testing.expectEqualSlices(u8, &bytes, (try client.get(key, &buf)).?);
-    try client.set("empty", "");
+
     const keys = [_][]const u8{ key, "absent", "empty", key };
     var values: [keys.len]?[]const u8 = undefined;
     var storage: [8192]u8 = undefined;
@@ -37,5 +47,5 @@ pub fn main(init: std.process.Init) !void {
     try std.testing.expectEqualSlices(u8, &bytes, values[3].?);
     try std.testing.expect(try client.delete(key));
     try std.testing.expect(!try client.delete(key));
-    std.debug.print("Redis binary SET, GET, MGET and DEL passed\n", .{});
+    std.debug.print("Redis binary SET, GET, MSET, MSETNX, MGET and DEL passed\n", .{});
 }
