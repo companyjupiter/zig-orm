@@ -30,12 +30,67 @@ fn header(reader: *std.Io.Reader) ![]const u8 {
     if (line[0] == '-') return error.RedisError;
     return line[0 .. line.len - 2];
 }
+pub const SetOptions = struct {
+    condition: enum { always, if_absent, if_present } = .always,
+    expiry: union(enum) { persistent, keep, milliseconds: u32 } = .persistent,
+};
+
 pub fn set(self: Redis, key: []const u8, value: []const u8) !void {
-    const stream = try self.send(&.{ "SET", key, value });
+    _ = try self.setWith(key, value, .{});
+}
+
+/// One atomic SET. False means the key condition was not satisfied.
+pub fn setWith(self: Redis, key: []const u8, value: []const u8, options: SetOptions) !bool {
+    var args = [_][]const u8{ "SET", key, value, undefined, undefined, undefined };
+    var n: usize = 3;
+    if (options.condition != .always) {
+        args[n] = if (options.condition == .if_absent) "NX" else "XX";
+        n += 1;
+    }
+    var digits: [10]u8 = undefined;
+    switch (options.expiry) {
+        .persistent => {},
+        .keep => {
+            args[n] = "KEEPTTL";
+            n += 1;
+        },
+        .milliseconds => |ms| {
+            if (ms == 0) return error.InvalidExpiry;
+            args[n] = "PX";
+            args[n + 1] = try std.fmt.bufPrint(&digits, "{d}", .{ms});
+            n += 2;
+        },
+    }
+    const stream = try self.send(args[0..n]);
     defer stream.close(self.io);
     var buf: [512]u8 = undefined;
     var input = stream.reader(self.io, &buf);
-    if (!std.mem.eql(u8, try header(&input.interface), "+OK")) return error.InvalidResponse;
+    const reply = try header(&input.interface);
+    if (std.mem.eql(u8, reply, "+OK")) return true;
+    if (options.condition != .always and std.mem.eql(u8, reply, "$-1")) return false;
+    return error.InvalidResponse;
+}
+
+pub const Lifetime = union(enum) { missing, persistent, milliseconds: u64 };
+fn parseLifetime(line: []const u8) !Lifetime {
+    if (std.mem.eql(u8, line, ":-2")) return .missing;
+    if (std.mem.eql(u8, line, ":-1")) return .persistent;
+    if (line.len < 2 or line[0] != ':') return error.InvalidResponse;
+    for (line[1..]) |c| if (!std.ascii.isDigit(c)) return error.InvalidResponse;
+    return .{ .milliseconds = std.fmt.parseInt(u63, line[1..], 10) catch return error.InvalidResponse };
+}
+pub fn ttl(self: Redis, key: []const u8) !Lifetime {
+    const stream = try self.send(&.{ "PTTL", key });
+    defer stream.close(self.io);
+    var buf: [512]u8 = undefined;
+    var input = stream.reader(self.io, &buf);
+    return parseLifetime(try header(&input.interface));
+}
+test "PTTL distinguishes zero remaining from missing and persistent" {
+    try std.testing.expect((try parseLifetime(":-2")) == .missing);
+    try std.testing.expect((try parseLifetime(":-1")) == .persistent);
+    try std.testing.expectEqual(0, (try parseLifetime(":0")).milliseconds);
+    for ([_][]const u8{ ":-3", ":1_2", "$5", ":", ":9223372036854775808" }) |line| try std.testing.expectError(error.InvalidResponse, parseLifetime(line));
 }
 fn readBulk(reader: *std.Io.Reader, storage: []u8) !?[]const u8 {
     const line = try header(reader);
