@@ -33,12 +33,20 @@ jobs:
           echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
           sudo apt-get update -qq
           sudo apt-get install -y libsqlite3-dev
+      - name: Install migration test adapters
+        if: matrix.suite == 'mysql' || matrix.suite == 'mariadb' || matrix.suite == 'postgres'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mig"
+          "$RUNNER_TEMP/mig/bin/pip" install -r tools/requirements.txt
+          echo "$RUNNER_TEMP/mig/bin" >> "$GITHUB_PATH"
+          echo "CHECK_MIGRATIONS=1" >> "$GITHUB_ENV"
       - name: Test SQLite and consume the package
         if: matrix.suite == 'sqlite'
         run: |
           zig fmt --check build.zig build.zig.zon src examples
           zig build test --summary all
           sh check-types.sh
+          python3 -B tools/test_migrate.py
           zig build example
           zig build bench -Doptimize=ReleaseFast
           (cd examples/quickstart && zig build run)

@@ -1,0 +1,4 @@
+{
+  "up": ["CREATE TABLE users (id BIGINT NOT NULL PRIMARY KEY, name TEXT NOT NULL)"],
+  "down": ["DROP TABLE users"]
+}

@@ -14,6 +14,9 @@ for i in $(seq 1 90); do
         ORM_PORT=$(docker inspect -f '{{(index (index .NetworkSettings.Ports "3306/tcp") 0).HostPort}}' "$container")
         export ORM_PORT
         ORM_ENGINE="$1" ./zig-out/bin/mysql-client
+        if [ "${CHECK_MIGRATIONS:-0}" = 1 ]; then
+            ORM_USER=fixture python3 -B tools/test_migrate.py "$1"
+        fi
         exit 0
     fi
     sleep 1

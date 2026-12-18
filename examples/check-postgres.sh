@@ -10,6 +10,9 @@ for i in $(seq 1 45); do
         test -n "$PGPORT"
         export PGPORT
         ./zig-out/bin/pg-example
+        if [ "${CHECK_MIGRATIONS:-0}" = 1 ]; then
+            PGHOST=127.0.0.1 PGUSER=postgres python3 -B tools/test_migrate.py postgres
+        fi
         exit 0
     fi
     sleep 1
