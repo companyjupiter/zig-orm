@@ -30,6 +30,9 @@ const Parser = struct {
         p.rest = tail;
         return true;
     }
+    fn parameter(p: *Parser) void {
+        if (!p.take("?")) @compileError("expected SQL parameter ?");
+    }
     fn pageNumber(p: *Parser) u32 {
         const digits = p.word();
         for (digits) |c| if (!std.ascii.isDigit(c)) @compileError("expected unsigned decimal page value");
@@ -71,8 +74,25 @@ pub fn select(comptime M: type, comptime d: Dialect, comptime sql: []const u8) t
             const col = p.field(M.Field);
             p.space();
             const Op = @FieldType(M.Filter, "op");
-            const op: Op = if (p.rest.len > 0 and std.ascii.isAlphabetic(p.rest[0])) blk: {
-                p.keyword("IS");
+            var list_size: usize = 0;
+            const op: Op = if (p.accept("IN")) blk: {
+                if (!p.take("(")) @compileError("expected opening parenthesis after IN");
+                while (true) {
+                    p.parameter();
+                    list_size += 1;
+                    if (!p.take(",")) break;
+                }
+                if (!p.take(")")) @compileError("expected closing parenthesis after IN list");
+                break :blk .in_list;
+            } else if (p.accept("BETWEEN")) blk: {
+                p.parameter();
+                p.keyword("AND");
+                p.parameter();
+                break :blk .between;
+            } else if (p.accept("LIKE")) blk: {
+                p.parameter();
+                break :blk .like;
+            } else if (p.accept("IS")) blk: {
                 const token = p.word();
                 if (std.ascii.eqlIgnoreCase(token, "NULL")) break :blk .is_null;
                 if (!std.ascii.eqlIgnoreCase(token, "NOT")) @compileError("expected NULL or NOT NULL");
@@ -80,12 +100,12 @@ pub fn select(comptime M: type, comptime d: Dialect, comptime sql: []const u8) t
                 break :blk .is_not_null;
             } else blk: {
                 const cmp: Op = if (p.take(">=")) .gte else if (p.take("<=")) .lte else if (p.take("<>")) .ne else if (p.take("=")) .eq else if (p.take(">")) .gt else if (p.take("<")) .lt else @compileError("unsupported SQL comparison");
-                if (!p.take("?")) @compileError("expected SQL parameter ?");
+                p.parameter();
                 break :blk cmp;
             };
             var closes: usize = 0;
             while (p.take(")")) closes += 1;
-            filters[used] = .{ .field = col, .op = op, .connector = connector, .open_groups = opens, .close_groups = closes };
+            filters[used] = .{ .field = col, .op = op, .list_size = list_size, .connector = connector, .open_groups = opens, .close_groups = closes };
             used += 1;
             p.space();
             if (p.rest.len == 0) break;

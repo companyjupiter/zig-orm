@@ -62,8 +62,8 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
     try std.testing.expectEqual(0, try db.run(Remove, .{ 11, 2 }));
     try std.testing.expectEqual(1, try db.run(Remove, .{ 11, 1 }));
     {
-        const Find = Books.checkedSelect(d, "SELECT title, id FROM books WHERE author_id = ? AND id >= ?");
-        var matches = try db.query(Find, .{ 1, 10 });
+        const Find = Books.checkedSelect(d, "SELECT title, id FROM books WHERE author_id IN (?, ?) AND id BETWEEN ? AND ? AND title LIKE ?");
+        var matches = try db.query(Find, .{ 99, 1, 10, 12, "Zi%" });
         defer matches.close();
         const book = (try matches.next()).?;
         try std.testing.expectEqualStrings("Zig", book.title.?);
