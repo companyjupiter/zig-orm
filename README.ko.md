@@ -67,6 +67,8 @@ SQLite 사용자 정의 쿼리에는 문장 하나만 넣으세요. 이전에는
 
 [낙관적 잠금 예제](examples/versioned.zig)의 `Docs.updateVersioned(d, &.{.title}, &.{.id}, .revision)`에 새 제목, ID, 예상 버전을 순서대로 전달하세요. 일치하면 같은 SQL 문장에서 i64 버전을 1 증가시킵니다. 고유 키를 사용하고 모든 쓰기 경로에서 동일한 버전 규칙을 따르세요. 변경 행이 0개이면 행이 없거나 버전이 다르거나 i64 최댓값에 도달한 경우입니다.
 
+삭제 시에도 버전을 확인하려면 `Docs.deleteVersioned(d, &.{.id}, .revision)`에 `.{ id, expected_revision }`을 전달하세요. [예제](examples/versioned.zig)는 이전 버전의 삭제 요청을 거부하고 현재 버전만 삭제합니다. 변경 행이 0개이면 키 또는 버전이 일치하지 않은 경우입니다. 다른 레코드에 같은 키와 버전 조합을 재사용하지 마세요.
+
 ## 지원 범위와 테스트
 
 | DB | 연결 방식 | CI 검사 |

@@ -77,6 +77,8 @@ For [keyset pagination](examples/joins.zig), use `.bind_after = true` on find wi
 
 [Optimistic updates](examples/versioned.zig) use `Docs.updateVersioned(d, &.{.title}, &.{.id}, .revision)`. Bind the new title, ID and expected i64 revision. The same statement increments the revision on a match. Use a unique key. Zero affected rows can mean a missing row, a stale revision or an exhausted i64 counter. All writers must follow the same revision protocol.
 
+For a guarded delete, use `Docs.deleteVersioned(d, &.{.id}, .revision)` with `.{ id, expected_revision }`. The [example](examples/versioned.zig) rejects a stale delete and removes the current revision. A zero count means the key or version no longer matches. Do not reuse key and revision pairs across different records.
+
 ## Database support
 
 | Engine | Driver | CI coverage |

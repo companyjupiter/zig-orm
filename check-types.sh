@@ -97,3 +97,6 @@ check '_ = U.updateVersioned(.postgres,&.{.id},&.{.id},.name);' 'revision requir
 check '_ = U.updateVersioned(.sqlite,&.{.id},&.{.name},.id);' 'revision is updated automatically'
 check '_ = U.updateVersioned(.mysql,&.{.name},&.{.id},.id);' 'revision cannot replace a write key'
 check '_ = U.updateVersioned(.duckdb,&.{.name},&.{},.id);' 'write requires at least one condition'
+check '_ = U.deleteVersioned(.postgres,&.{},.id);' 'write requires at least one condition'
+check '_ = U.deleteVersioned(.sqlite,&.{.id},.id);' 'revision cannot replace a write key'
+check '_ = U.deleteVersioned(.mysql,&.{.id},.name);' 'revision requires a non-nullable i64'
