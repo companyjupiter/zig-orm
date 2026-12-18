@@ -227,6 +227,8 @@ Each SET, GET or DEL opens its own socket. Keep the socket path alive for the cl
 
 Use `try client.setWith(key, value, .{ .condition = .if_absent, .expiry = .{ .milliseconds = 60000 } })` to create a key with a 60-second expiry in one SET. A failed condition returns false without changing the value or expiry. For an existing key use `.if_present` and `.expiry = .keep` to retain its deadline. Plain set clears the expiry. `try client.ttl(key)` distinguishes missing, persistent and remaining milliseconds.
 
+Use `try client.getMany(&keys, &values, &storage)` for one MGET round trip. Supply one `?[]const u8` slot per key and enough bytes for all values, including duplicates. Results follow key order and borrow storage. Missing keys and non-string values yield null. Empty strings remain present. Discard both buffers on error. An empty key list makes no request.
+
 ## License
 
 [MIT](LICENSE) © 2026 companyjupiter

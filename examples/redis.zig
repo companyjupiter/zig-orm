@@ -24,7 +24,18 @@ pub fn main(init: std.process.Init) !void {
     try client.set(key, &bytes);
     try std.testing.expectError(error.BufferTooSmall, client.get(key, buf[0..8]));
     try std.testing.expectEqualSlices(u8, &bytes, (try client.get(key, &buf)).?);
+    try client.set("empty", "");
+    const keys = [_][]const u8{ key, "absent", "empty", key };
+    var values: [keys.len]?[]const u8 = undefined;
+    var storage: [8192]u8 = undefined;
+    try std.testing.expectError(error.ResultCountMismatch, client.getMany(&keys, values[0..3], &storage));
+    try std.testing.expectError(error.BufferTooSmall, client.getMany(&keys, &values, storage[0..8191]));
+    try client.getMany(&keys, &values, &storage);
+    try std.testing.expectEqualSlices(u8, &bytes, values[0].?);
+    try std.testing.expect(values[1] == null);
+    try std.testing.expectEqualStrings("", values[2].?);
+    try std.testing.expectEqualSlices(u8, &bytes, values[3].?);
     try std.testing.expect(try client.delete(key));
     try std.testing.expect(!try client.delete(key));
-    std.debug.print("Redis binary SET, GET and DEL passed\n", .{});
+    std.debug.print("Redis binary SET, GET, MGET and DEL passed\n", .{});
 }

@@ -215,6 +215,8 @@ SET, GET, DEL마다 소켓을 새로 엽니다. 클라이언트를 사용하는 
 
 `try client.setWith(key, value, .{ .condition = .if_absent, .expiry = .{ .milliseconds = 60000 } })`은 키가 없을 때만 60초 만료와 함께 한 번에 저장합니다. 조건이 맞지 않으면 값과 만료 시각을 유지하고 false를 반환합니다. 기존 키의 만료 시각을 유지하며 갱신하려면 `.if_present`와 `.expiry = .keep`을 사용하세요. 기본 set은 만료를 해제합니다. `try client.ttl(key)`로 키 없음, 만료 없음, 남은 밀리초를 구분합니다.
 
+`try client.getMany(&keys, &values, &storage)`로 여러 키를 한 번의 MGET 요청으로 조회합니다. 키마다 `?[]const u8` 슬롯 하나와 중복 값을 포함한 전체 바이트를 담을 버퍼를 준비하세요. 결과는 입력 순서대로 저장되며 storage를 참조합니다. 키가 없거나 문자열이 아니면 null이고 빈 문자열은 유지됩니다. 오류 시 두 버퍼의 결과를 버리세요. 빈 키 목록은 요청을 보내지 않습니다.
+
 ## 라이선스
 
 [MIT](LICENSE) © 2026 companyjupiter
