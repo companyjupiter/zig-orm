@@ -2,8 +2,10 @@ const types = @import("types.zig");
 const std = @import("std");
 const c = @import("c.zig");
 const Db = @This();
+const Observer = @import("telemetry.zig");
 const Diagnostic = @import("diagnostic.zig");
 handle: *c.sqlite3,
+observer: ?*const Observer = null,
 diagnostic: ?*Diagnostic = null,
 /// SQL templates only. Raw exec SQL can contain literals.
 trace: ?*const fn ([]const u8) void = null,
@@ -117,6 +119,14 @@ fn bind(stmt: *c.sqlite3_stmt, i: c_int, value: anytype) !void {
 }
 
 pub fn run(self: Db, comptime Plan: type, args: Plan.Args) !usize {
+    var timer = Observer.begin(self.observer, .sqlite, Plan.sql);
+    defer Observer.Timer.finish(timer);
+    errdefer if (timer) |*watch| {
+        watch.failed = true;
+    };
+    return self.runImpl(Plan, args);
+}
+fn runImpl(self: Db, comptime Plan: type, args: Plan.Args) !usize {
     const stmt = try self.prepare(Plan, args);
     defer _ = c.sqlite3_finalize(stmt);
     if (c.sqlite3_column_count(stmt) != 0) return error.ExpectedWrite;
@@ -125,6 +135,16 @@ pub fn run(self: Db, comptime Plan: type, args: Plan.Args) !usize {
 }
 
 pub fn query(self: Db, comptime Plan: type, args: Plan.Args) !Cursor(Plan.Row) {
+    var timer = Observer.begin(self.observer, .sqlite, Plan.sql);
+    errdefer {
+        if (timer) |*watch| watch.failed = true;
+        Observer.Timer.finish(timer);
+    }
+    var rows = try self.queryImpl(Plan, args);
+    rows.timer = timer;
+    return rows;
+}
+fn queryImpl(self: Db, comptime Plan: type, args: Plan.Args) !Cursor(Plan.Row) {
     const stmt = try self.prepare(Plan, args);
     errdefer _ = c.sqlite3_finalize(stmt);
     if (c.sqlite3_column_count(stmt) != std.meta.fieldNames(Plan.Row).len) return error.ColumnCount;
@@ -171,12 +191,14 @@ pub fn fetchInto(self: Db, comptime Plan: type, args: Plan.Args, rows: []Plan.Ro
 
 pub fn Cursor(comptime Row: type) type {
     return struct {
+        timer: ?Observer.Timer = null,
         db: Db,
         stmt: *c.sqlite3_stmt,
         active: ?*bool = null,
         done: bool = false,
 
         pub fn close(self: @This()) void {
+            defer Observer.Timer.finish(self.timer);
             if (self.active) |active| {
                 _ = c.sqlite3_reset(self.stmt);
                 _ = c.sqlite3_clear_bindings(self.stmt);
@@ -186,6 +208,9 @@ pub fn Cursor(comptime Row: type) type {
 
         /// Text slices are borrowed until the next step or close.
         pub fn next(self: *@This()) !?Row {
+            errdefer if (self.timer) |*timer| {
+                timer.failed = true;
+            };
             if (self.done) return null;
             self.done = true;
             switch (c.sqlite3_step(self.stmt)) {
@@ -354,6 +379,14 @@ pub fn PreparedWrite(comptime P: type) type {
             _ = c.sqlite3_finalize(self.stmt);
         }
         pub fn run(self: @This(), args: P.Args) !usize {
+            var timer = Observer.begin(self.db.observer, .sqlite, P.sql);
+            defer Observer.Timer.finish(timer);
+            errdefer if (timer) |*watch| {
+                watch.failed = true;
+            };
+            return self.runImpl(args);
+        }
+        fn runImpl(self: @This(), args: P.Args) !usize {
             defer {
                 _ = c.sqlite3_reset(self.stmt);
                 _ = c.sqlite3_clear_bindings(self.stmt);
@@ -412,6 +445,16 @@ pub fn PreparedRead(comptime P: type) type {
             self.* = undefined;
         }
         pub fn query(self: *@This(), args: P.Args) !Cursor(P.Row) {
+            var timer = Observer.begin(self.db.observer, .sqlite, P.sql);
+            errdefer {
+                if (timer) |*watch| watch.failed = true;
+                Observer.Timer.finish(timer);
+            }
+            var rows = try self.queryImpl(args);
+            rows.timer = timer;
+            return rows;
+        }
+        fn queryImpl(self: *@This(), args: P.Args) !Cursor(P.Row) {
             if (self.active) return error.CursorActive;
             errdefer _ = c.sqlite3_clear_bindings(self.stmt);
             try self.db.bindArgs(P, self.stmt, args);

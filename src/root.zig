@@ -609,3 +609,4 @@ pub const Pool = @import("pool.zig").Pool;
 
 pub const Relation = @import("relation.zig").Relation;
 pub const ManyToMany = @import("relation.zig").ManyToMany;
+pub const Observer = @import("telemetry.zig");

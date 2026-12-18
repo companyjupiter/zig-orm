@@ -12,6 +12,7 @@ These are development targets. The package remains 0.1.0-dev until a release is 
 | 0.6 | [Migration CLI](migrations.md), schema diff, up and down, checksum history | Concurrent runners, history tampering and failed DDL on four databases |
 | 0.7 | [Relations, filters, lifecycle and grouping](usage.md) | One-query eager loading, duplicate child detection, CTEs, aggregates and restoration on five drivers |
 | 0.8 | [Model generation, seed, search, API docs and REST](developer.md) | Compile generated Zig and query real SQLite data through HTTP |
+| 0.9 | [OTLP spans, slow logging, pool metrics, load and fuzz tests](observability.md) | Linux integrations plus native macOS and Windows SQLite |
 
 The [server benchmarks](performance.md) cover PostgreSQL, MariaDB and MySQL. [Reusable reads and pool recovery](usage.md) are exercised in the driver examples. See [migration CLI](migrations.md) for server history and locking. Experimental engines remain outside the stable compatibility promise.
 

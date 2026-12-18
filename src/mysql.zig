@@ -1,9 +1,11 @@
 // Shared MySQL and MariaDB adapter using MariaDB Connector/C.
 const std = @import("std");
 const Db = @This();
+const Observer = @import("telemetry.zig");
 const Diagnostic = @import("diagnostic.zig");
 const Connection = opaque {};
 const Statement = opaque {};
+observer: ?*const Observer = null,
 diagnostic: ?*Diagnostic = null,
 handle: *Connection,
 extern fn mysql_init(?*Connection) ?*Connection;
@@ -136,6 +138,14 @@ fn bindExecute(self: Db, comptime P: type, stmt: *Statement, args: P.Args) !void
     if (orm_execute(stmt, &params, params.len) != 0) return self.failure(stmt, error.ExecutionFailed);
 }
 pub fn run(self: Db, comptime P: type, args: P.Args) !u64 {
+    var timer = Observer.begin(self.observer, P.dialect, P.sql);
+    defer Observer.Timer.finish(timer);
+    errdefer if (timer) |*watch| {
+        watch.failed = true;
+    };
+    return self.runImpl(P, args);
+}
+fn runImpl(self: Db, comptime P: type, args: P.Args) !u64 {
     const stmt = try self.execute(P, args, false);
     defer _ = mysql_stmt_close(stmt);
     return mysql_stmt_affected_rows(stmt);
@@ -152,6 +162,16 @@ fn base(comptime T: type) type {
     return if (@typeInfo(T) == .optional) @typeInfo(T).optional.child else T;
 }
 pub fn query(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
+    var timer = Observer.begin(self.observer, P.dialect, P.sql);
+    errdefer {
+        if (timer) |*watch| watch.failed = true;
+        Observer.Timer.finish(timer);
+    }
+    var rows = try self.queryImpl(P, args);
+    rows.timer = timer;
+    return rows;
+}
+fn queryImpl(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
     const stmt = try self.execute(P, args, true);
     errdefer _ = mysql_stmt_close(stmt);
     return self.cursor(P, stmt, null);
@@ -176,12 +196,14 @@ fn cursor(self: Db, comptime P: type, stmt: *Statement, active: ?*bool) !Cursor(
 }
 pub fn Cursor(comptime Row: type) type {
     return struct {
+        timer: ?Observer.Timer = null,
         db: Db,
         stmt: *Statement,
         cols: *Columns,
         active: ?*bool,
         done: bool = false,
         pub fn close(self: @This()) void {
+            defer Observer.Timer.finish(self.timer);
             if (self.active) |flag| {
                 _ = mysql_stmt_free_result(self.stmt);
                 flag.* = false;
@@ -190,6 +212,9 @@ pub fn Cursor(comptime Row: type) type {
         }
         /// Text borrows the current row until the next fetch or close.
         pub fn next(self: *@This()) !?Row {
+            errdefer if (self.timer) |*timer| {
+                timer.failed = true;
+            };
             if (self.done) return null;
             self.done = true;
             switch (mysql_stmt_fetch(self.stmt)) {
@@ -309,6 +334,16 @@ pub fn PreparedRead(comptime P: type) type {
             self.* = undefined;
         }
         pub fn query(self: *@This(), args: P.Args) !Cursor(P.Row) {
+            var timer = Observer.begin(self.db.observer, P.dialect, P.sql);
+            errdefer {
+                if (timer) |*watch| watch.failed = true;
+                Observer.Timer.finish(timer);
+            }
+            var rows = try self.queryImpl(args);
+            rows.timer = timer;
+            return rows;
+        }
+        fn queryImpl(self: *@This(), args: P.Args) !Cursor(P.Row) {
             if (self.active) return error.CursorActive;
             errdefer _ = mysql_stmt_free_result(self.stmt);
             try self.db.bindExecute(P, self.stmt, args);
