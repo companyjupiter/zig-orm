@@ -106,6 +106,7 @@ pub fn close(self: Db) void {
 }
 /// Execute trusted schema SQL only.
 pub fn exec(self: Db, sql: []const u8) !void {
+    if (std.mem.findScalar(u8, sql, 0) != null) return error.InvalidSql;
     if (mysql_real_query(self.handle, sql.ptr, @intCast(sql.len)) != 0) return self.failure(null, error.ExecutionFailed);
     if (mysql_field_count(self.handle) != 0) {
         const result = mysql_store_result(self.handle) orelse return self.failure(null, error.ExecutionFailed);
@@ -130,6 +131,7 @@ fn param(ptr: anytype) Param {
 }
 fn compile(self: Db, comptime P: type, comptime read: bool) !*Statement {
     if (P.dialect != .mysql and P.dialect != .mariadb) @compileError("expected MySQL or MariaDB plan");
+    if (comptime std.mem.findScalar(u8, P.sql, 0) != null) return error.InvalidSql;
     const stmt = mysql_stmt_init(self.handle) orelse return error.OutOfMemory;
     errdefer _ = mysql_stmt_close(stmt);
     if (mysql_stmt_prepare(stmt, P.sql.ptr, P.sql.len) != 0) return self.failure(stmt, error.PrepareFailed);
