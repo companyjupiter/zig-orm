@@ -61,3 +61,30 @@ zig build -Doptimize=ReleaseSafe -Dsqlite=false -Dpostgres=true -Dmariadb-prefix
 Each worker checks one bound string per call (`SELECT $1::text` or `SELECT ?`). The timer includes pool wait, connection checks, query execution, result validation and session reset. Pool creation and sorting are outside the timer. Percentiles use the nearest rank across all workers in each run. A separate single-connection loop checks the Zig result allocator after each read. It cannot detect leaks inside native clients or servers. CI runs 50 reads per worker and 100 allocator checks per engine without speed thresholds.
 
 각 스레드는 매번 문자열 하나를 바인딩하고 반환값을 검사합니다. 풀 대기, 연결 확인, 쿼리 실행, 결과 검증, 세션 초기화 시간을 포함하며 풀 생성과 표본 정렬은 제외합니다. 백분위수는 각 실행의 모든 스레드 표본을 합쳐 계산합니다. 별도 연결에서 매회 조회 후 Zig 결과 할당기를 검사합니다. 이 검사는 C 클라이언트나 서버 내부의 메모리 누수까지 감지하지는 않습니다. CI에서는 속도 기준 없이 스레드당 50회 조회와 DB별 100회 할당 검사를 실행합니다.
+
+## Pool contention regression
+
+`Pool.initManaged` used to signal a shared semaphore. A caller returning a slot could acquire the permit again while a queued caller was still waking up. The current implementation reserves the slot for the oldest queued waiter. Only assignment is FIFO. Callbacks on different slots can still finish out of order.
+
+기존 풀은 연결을 돌려준 스레드가 깨어나는 대기자보다 먼저 연결을 다시 얻을 수 있었습니다. 이제 대기열의 첫 요청에 슬롯을 예약합니다. 여러 연결에서 실행되는 쿼리의 완료 순서는 달라질 수 있습니다.
+
+After building the server examples as above, run the following from the repository root. The first command checks ordering without a throughput threshold. The MariaDB stress run shortens **only** the pool admission deadline from 10 seconds to 100 ms. The SQLite command repeats the larger release workload.
+
+위의 서버 예제를 빌드한 뒤 저장소 루트에서 실행하세요. 첫 명령은 속도 기준 없이 대기 순서를 확인합니다. MariaDB 재현 검사는 풀 진입 제한만 10초에서 100ms로 줄입니다. 마지막 명령은 SQLite 릴리스와 같은 횟수로 부하를 줍니다.
+
+```sh
+zig test src/root.zig -lc -lsqlite3 --test-filter 'managed pool hands'
+ORM_WAIT_MS=100 ORM_ITERATIONS=1000 ORM_SOAK_CYCLES=100 sh examples/check-client.sh mariadb
+ORM_ITERATIONS=100000 zig build load -Doptimize=ReleaseSafe
+```
+
+MariaDB 11.4.5, 16 workers, four slots, 16,000 attempts per run. Latencies cover the whole pool call including rejected calls. The old run used the pool from `ebbb073` with the same configurable deadline added to the harness.
+
+| Pool | Rejected | Post-admission errors | p99 (ms) | Max (ms) |
+|---|---:|---:|---:|---:|
+| Shared semaphore | 391 | 0 | 100.22 | 101.03 |
+| FIFO | 0 | 0 | 11.04 | 36.79 |
+
+The original failure under the 10-second deadline had no error name. This experiment reproduces a pool admission failure but cannot identify that historical error. Results vary with host scheduling. The short deadline is a stress setting, not a recommended production value.
+
+기존 10초 제한에서 발생한 첫 실패에는 오류 이름이 기록되지 않았습니다. 이 실험으로 풀 진입 실패를 재현했지만 과거 실패의 원인까지 확정할 수는 없습니다. 스케줄링에 따라 결과는 달라지며 100ms는 재현 실험용 설정입니다.

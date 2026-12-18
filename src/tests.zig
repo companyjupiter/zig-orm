@@ -599,7 +599,10 @@ test "bounded queue times out and SQLite pool rolls back leaked transactions" {
         }
     };
     try pool.withConnection(&pool, Work.first);
+    try t.expectEqual(0, pool.stats().waiting);
+    try t.expectEqual(1, pool.stats().rejected);
     try pool.withConnection({}, Work.second);
+    try t.expectEqual(2, pool.stats().acquired);
 }
 
 test "batch respects the live limit and rolls back earlier chunks" {
@@ -704,4 +707,48 @@ test "fuzz SQLite text binding round trips arbitrary bytes" {
         }
     };
     try t.fuzz({}, Work.check, .{ .corpus = &.{ "", "\x00a\xff", "' OR 1=1 --", "한글" } });
+}
+
+test "managed pool hands a released slot to queued workers before a repeat borrower" {
+    const Pool = orm.Pool(orm.Db, 1);
+    const Race = struct {
+        const Self = @This();
+        pool: *Pool,
+        threads: [3]std.Thread = undefined,
+        started: usize = 0,
+        order: [4]usize = @splat(99),
+        next: std.atomic.Value(usize) = .init(0),
+
+        const Request = struct { race: *Self, id: usize };
+        fn record(_: orm.Db, req: Request) !void {
+            const i = req.race.next.fetchAdd(1, .monotonic);
+            req.race.order[i] = req.id;
+        }
+        fn worker(req: Request) void {
+            req.race.pool.withConnection(req, record) catch return;
+        }
+        fn hold(_: orm.Db, self: *Self) !void {
+            for (&self.threads, 0..) |*thread, i| {
+                thread.* = try std.Thread.spawn(.{}, worker, .{Request{ .race = self, .id = i }});
+                self.started += 1;
+                const start = std.Io.Timestamp.now(t.io, .awake);
+                while (self.pool.stats().waiting != self.started) {
+                    if (start.durationTo(std.Io.Timestamp.now(t.io, .awake)).toMilliseconds() > 3000) return error.QueueStalled;
+                    std.Thread.yield() catch {};
+                }
+            }
+        }
+    };
+    var pool = try Pool.initManaged(t.io, ":memory:", 5000);
+    defer pool.deinit();
+    var race: Race = .{ .pool = &pool };
+    {
+        defer for (race.threads[0..race.started]) |thread| thread.join();
+        try pool.withConnection(&race, Race.hold);
+        try pool.withConnection(Race.Request{ .race = &race, .id = 3 }, Race.record);
+    }
+    try t.expectEqualSlices(usize, &.{ 0, 1, 2, 3 }, &race.order);
+    try t.expectEqual(0, pool.stats().waiting);
+    try t.expectEqual(0, pool.stats().rejected);
+    try t.expectEqual(5, pool.stats().acquired);
 }

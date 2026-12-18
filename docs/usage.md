@@ -100,7 +100,7 @@ Direct connections and embedded databases have no automatic replacement. The [in
 
 ## 0.5 · Connection and batch controls
 
-- `try Pool.initManaged(io, config, 250)` enables a semaphore queue with a 250 ms admission timeout (`error.Timeout`). Connection and statement time are separate. Failed opens back off per slot from 100 ms to 5 s. `Pool.init` retains immediate admission and no backoff.
+- `try Pool.initManaged(io, config, 250)` enables FIFO handoff to queued callers with a 250 ms admission timeout (`error.Timeout`). Connection and statement time are separate. Failed opens back off per slot from 100 ms to 5 s. `Pool.init` retains immediate admission and no backoff.
 - Set PostgreSQL `connect_timeout` in libpq conninfo and call `try db.statementTimeout(ms)`. For Connector/C set `connect_seconds` and `io_seconds` (defaults 5 and 30) and call `try db.statementTimeout(.mysql, ms)` or use `.mariadb`. MySQL MAX_EXECUTION_TIME applies to eligible SELECTs. These controls do not impose a wall-clock deadline on an entire callback.
 - PostgreSQL rolls back and runs DISCARD ALL on return. Connector/C resets the session and restores utf8mb4. SQLite rolls back open transactions but retains connection-local settings and temporary objects. Close cursors before returning. A failed reset discards the slot. Never infer that a write failed from a cleanup error.
 - PostgreSQL and MySQL/MariaDB `transactionRetry(attempts, context, callback)` retry deadlocks only after successful rollback. PostgreSQL also supports serialization failures. Propagate errors, use transactional tables and keep external side effects outside retryable callbacks.

@@ -100,27 +100,32 @@ One run on Apple M5 Pro, macOS 26.7.3, Zig 0.17.1, ReleaseSafe, with other build
 
 All 48 Debug tests passed. The SQLite text binding fuzz target completed 10,005 runs without failure. [Reproduce the measurements](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.0) · [All 8 release jobs passed](https://github.com/companyjupiter/zig-orm/actions/runs/50196040974)
 
-## Server database stability and performance
+## Connection pool results on main
 
-PostgreSQL, MySQL and MariaDB each completed **210,000 reads with zero errors** in the runs shown. In a separate 100,000-read loop per engine, the Zig result allocator returned to zero outstanding bytes after each read. All three pools recovered on the next checkout after a forced disconnect without replaying interrupted work.
+The pool now reserves returned connections for the oldest queued caller. In a 16-worker MariaDB stress test with a 100 ms admission deadline, **rejections fell from 391 to zero in 16,000 attempts**. End-to-end p99 fell from 100.22 ms to 11.04 ms. The earlier failure under the 10-second deadline had no recorded error type, so its cause remains unknown.
 
-| Database | Workers | Reads/s | p50 (µs) | p95 (µs) | p99 (µs) |
-|:---|---:|---:|---:|---:|---:|
-| PostgreSQL 17.5 | 1 | 1,430 | 645.75 | 1,059.00 | 1,638.00 |
-| PostgreSQL 17.5 | 4 | 4,876 | 783.38 | 1,087.08 | 1,483.75 |
-| PostgreSQL 17.5 | 16 | 5,095 | 732.67 | 1,053.08 | 2,240.08 |
-| MySQL 8.4.5 | 1 | 946 | 975.17 | 1,564.67 | 2,229.46 |
-| MySQL 8.4.5 | 4 | 2,599 | 1,471.92 | 1,930.58 | 2,364.50 |
-| MySQL 8.4.5 | 16 | 2,402 | 1,530.46 | 2,249.58 | 3,813.21 |
-| MariaDB 11.4.5 | 1 | 798 | 1,001.29 | 2,323.96 | 3,625.33 |
-| MariaDB 11.4.5 | 4 | 3,095 | 1,188.63 | 1,819.46 | 2,502.25 |
-| MariaDB 11.4.5 | 16 | 2,893 | 1,206.21 | 2,093.88 | 3,235.71 |
+At the normal 10-second deadline with 16 MariaDB workers, maximum latency fell from 7.50 seconds to 42.17 ms while p99 increased from 3.24 ms to 10.34 ms.
 
-The first MariaDB run had one failed call in 160,000 attempts at 16 workers. The original counter did not capture the error type, so the cause is unknown. The table shows the repeat run with error logging enabled under the same conditions. Maximum latency reached 7.50 seconds at 16 workers in the repeat run.
+The separate runs below used the default benchmark deadline of 10 seconds. All 2,100,000 SQLite reads and 210,000 reads per server engine succeeded. Each server also passed 100,000 additional reads with zero outstanding Zig result bytes after each read. All three recovered on the next checkout after a forced disconnect without replaying interrupted work.
 
-Each worker ran 10,000 queries returning one bound parameter and verified each result. Four pooled connections served all workers. Latency includes pool wait, local TCP traffic and session reset. This workload excludes table scans and disk reads.
+| Database | Workers | Reads/s | p50 (µs) | p95 (µs) | p99 (µs) | Max (ms) |
+|:---|---:|---:|---:|---:|---:|---:|
+| SQLite | 1 | 426,032 | 2.13 | 3.13 | 5.50 | 0.11 |
+| SQLite | 4 | 465,887 | 4.67 | 38.46 | 58.83 | 1.35 |
+| SQLite | 16 | 140,957 | 107.54 | 165.50 | 204.58 | 14.07 |
+| PostgreSQL 17.5 | 1 | 1,700 | 548.00 | 827.00 | 1,475.96 | 18.13 |
+| PostgreSQL 17.5 | 4 | 5,392 | 708.88 | 922.38 | 1,198.67 | 9.18 |
+| PostgreSQL 17.5 | 16 | 4,890 | 3,102.46 | 3,948.38 | 6,277.71 | 81.58 |
+| MySQL 8.4.5 | 1 | 1,085 | 825.29 | 1,359.00 | 2,157.67 | 15.69 |
+| MySQL 8.4.5 | 4 | 2,244 | 1,722.96 | 2,346.00 | 3,447.29 | 20.69 |
+| MySQL 8.4.5 | 16 | 2,144 | 7,101.46 | 9,601.50 | 17,541.50 | 51.24 |
+| MariaDB 11.4.5 | 1 | 721 | 1,216.75 | 2,388.04 | 3,986.46 | 25.19 |
+| MariaDB 11.4.5 | 4 | 2,476 | 1,506.96 | 2,064.17 | 2,772.63 | 36.51 |
+| MariaDB 11.4.5 | 16 | 3,040 | 4,859.92 | 7,235.79 | 10,336.25 | 42.17 |
 
-Apple M5 Pro · macOS 26.7.3 · Docker Engine 29.4.0 · Zig 0.17.1 ReleaseSafe · one run each for PostgreSQL and MySQL, two for MariaDB. [Reproduce the server checks](docs/performance.md#server-pool-load)
+Four pooled connections served queries returning one bound parameter. Each worker ran 100,000 reads on in-memory SQLite or 10,000 on a server. Latencies include pool wait and result validation. Server timings also include local TCP traffic and session reset. FIFO handoff can reduce extreme waits while increasing latency for other callers.
+
+Apple M5 Pro · macOS 26.7.3 · Docker Engine 29.4.0 · Zig 0.17.1 ReleaseSafe · one run per configuration. [Server methodology](docs/performance.md#server-pool-load) · [Reproduce contention](docs/performance.md#pool-contention-regression)
 
 ## Local Redis prototype
 

@@ -33,8 +33,8 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect) type {
                 }
             }
         };
-        fn measure(io: std.Io, config: anytype, n: usize, iterations: usize) !void {
-            var pool = try Pool.initManaged(io, config, 10000);
+        fn measure(io: std.Io, config: anytype, n: usize, iterations: usize, wait_ms: u32) !void {
+            var pool = try Pool.initManaged(io, config, wait_ms);
             defer pool.deinit();
             const samples = try std.heap.page_allocator.alloc(i64, n * iterations);
             defer std.heap.page_allocator.free(samples);
@@ -69,7 +69,8 @@ pub fn run(init: std.process.Init, comptime Driver: type, config: anytype, compt
     const Test = Load(Driver, dialect);
     const iters = try std.fmt.parseInt(u32, init.environ_map.get("ORM_ITERATIONS") orelse "1000", 10);
     if (iters == 0 or iters > 1_000_000) return error.InvalidIterations;
-    for ([_]usize{ 1, 4, 16 }) |n| try Test.measure(init.io, config, n, iters);
+    const wait_ms = try std.fmt.parseInt(u32, init.environ_map.get("ORM_WAIT_MS") orelse "10000", 10);
+    for ([_]usize{ 1, 4, 16 }) |n| try Test.measure(init.io, config, n, iters, wait_ms);
     if (dialect == .sqlite) return;
     const cycles = try std.fmt.parseInt(u32, init.environ_map.get("ORM_SOAK_CYCLES") orelse "1000", 10);
     if (cycles == 0) return error.InvalidIterations;

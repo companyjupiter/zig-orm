@@ -8,11 +8,17 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
         const Counter = std.atomic.Value(usize);
         const Slot = struct { busy: std.atomic.Value(bool) = .init(false), db: ?Driver, retry_at: i64 = 0, delay_ms: u32 = 100 };
         const Network = @hasDecl(Driver, "PoolConfig");
+        const Waiter = struct {
+            node: std.DoublyLinkedList.Node = .{},
+            ready: std.Io.Event = .unset,
+            index: usize = undefined,
+        };
         // Network configuration strings are borrowed for the lifetime of the pool.
         config: if (Network) Driver.PoolConfig else void,
         slots: [size]Slot,
         io: ?std.Io = null,
-        permits: std.Io.Semaphore = .{ .permits = size },
+        mutex: std.Io.Mutex = .init,
+        queue: std.DoublyLinkedList = .{},
         wait_ms: u32 = 0,
         active: Counter = .init(0),
         waiting: Counter = .init(0),
@@ -53,22 +59,65 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
             }
             self.* = undefined;
         }
+        // Managed slots stay busy across a handoff. A new caller cannot take
+        // a released connection while the oldest waiter is waking up.
+        fn handoff(self: *Self, io: std.Io, index: usize) void {
+            if (self.queue.popFirst()) |node| {
+                const waiter: *Waiter = @fieldParentPtr("node", node);
+                waiter.index = index;
+                waiter.ready.set(io);
+            } else self.slots[index].busy.store(false, .release);
+        }
+
+        fn checkout(self: *Self, io: std.Io) !usize {
+            const timeout: std.Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(self.wait_ms) } };
+            const deadline = timeout.toDeadline(io);
+            try self.mutex.lock(io);
+            defer self.mutex.unlock(io);
+            for (&self.slots, 0..) |*slot, index| {
+                if (slot.busy.cmpxchgStrong(false, true, .acquire, .monotonic) == null) return index;
+            }
+            var waiter: Waiter = .{};
+            self.queue.append(&waiter.node);
+            _ = self.waiting.fetchAdd(1, .monotonic);
+            defer _ = self.waiting.fetchSub(1, .monotonic);
+            self.mutex.unlock(io);
+            const result = waiter.ready.waitTimeout(io, deadline);
+            // Synchronize with set() before destroying the stack waiter, even
+            // if cancellation or a deadline raced with the handoff.
+            self.mutex.lockUncancelable(io);
+            result catch |err| {
+                if (waiter.ready.isSet()) {
+                    self.handoff(io, waiter.index);
+                } else self.queue.remove(&waiter.node);
+                return err;
+            };
+            return waiter.index;
+        }
+
+        fn release(self: *Self, index: usize) void {
+            if (self.io) |io| {
+                self.mutex.lockUncancelable(io);
+                defer self.mutex.unlock(io);
+                self.handoff(io, index);
+            } else self.slots[index].busy.store(false, .release);
+        }
+
         /// The callback must close all cursors and finish transactions before returning.
         pub fn withConnection(self: *Self, context: anytype, comptime callback: anytype) !void {
             var admitted = false;
             errdefer if (!admitted) {
                 _ = self.rejected.fetchAdd(1, .monotonic);
             };
-            if (self.io) |io| {
-                _ = self.waiting.fetchAdd(1, .monotonic);
-                defer _ = self.waiting.fetchSub(1, .monotonic);
-                try self.permits.waitTimeout(io, .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(self.wait_ms) } });
-            }
-            defer if (self.io) |io| self.permits.post(io);
+            const reserved = if (self.io) |io| try self.checkout(io) else null;
             var unavailable = false;
-            for (&self.slots) |*slot| {
-                if (slot.busy.cmpxchgStrong(false, true, .acquire, .monotonic) != null) continue;
-                defer slot.busy.store(false, .release);
+            for (0..size) |offset| {
+                const index = ((reserved orelse 0) + offset) % size;
+                const slot = &self.slots[index];
+                if (index != reserved) {
+                    if (slot.busy.cmpxchgStrong(false, true, .acquire, .monotonic) != null) continue;
+                }
+                defer self.release(index);
                 if (Network) {
                     // A failed session may still hold locks and count toward the
                     // server connection limit. Retire it before opening another.
