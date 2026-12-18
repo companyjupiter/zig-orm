@@ -48,6 +48,8 @@ exe.root_module.addImport("orm", dep.module("orm"));
 
 ## 데이터를 다루기 전에
 
+PostgreSQL과 DuckDB에서 사용자 정의 SQL 문장에 NUL 바이트가 포함되면 `error.InvalidSql`을 반환합니다. [회귀 예제](examples/plan_text.zig)는 DELETE의 WHERE 조건이 잘려 전체 행이 삭제되는 문제를 검증합니다. 이 검사는 SQL 문장에 적용되며 데이터는 매개변수로 전달하세요.
+
 SQLite 사용자 정의 쿼리에는 문장 하나만 넣으세요. 이전에는 첫 문장만 실행하고 뒤의 명령을 무시할 수 있었습니다. 이제 추가 명령이 있으면 첫 문장을 실행하기 전에 `error.MultipleStatements`를 반환합니다. 관련 쓰기 작업은 트랜잭션 안에서 각각 바인딩하고, `db.exec`는 신뢰할 수 있는 스크립트에만 사용하세요. [SQLite 예제](examples/users.zig)에서 확인할 수 있습니다.
 
 - 모델은 `i64`, `f64`, `bool`, `[]const u8`와 각 타입의 옵셔널을 지원합니다. 삽입은 필드 선언 순서대로, 수정은 새 값 다음에 조건 값을 전달합니다. 조건에 맞는 모든 행이 수정·삭제될 수 있습니다.

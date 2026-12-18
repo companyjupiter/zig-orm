@@ -66,6 +66,7 @@ fn oid(comptime T: type) c_uint {
 }
 fn execute(self: Db, comptime P: type, args: P.Args, expected: c_int, prepared: ?[*:0]const u8, comptime pipeline: bool) !*Result {
     if (P.dialect != .postgres) @compileError("expected PostgreSQL plan");
+    if (comptime std.mem.findScalar(u8, P.sql, 0) != null) return error.InvalidSql;
     const fields = comptime std.meta.fieldNames(P.Args);
     const n = fields.len;
     var storage: [n][8]u8 = undefined;
@@ -345,6 +346,7 @@ var serial = std.atomic.Value(u64).init(0);
 
 pub fn prepareRead(self: Db, comptime P: type) !PreparedRead(P) {
     if (comptime P.dialect != .postgres or !std.mem.startsWith(u8, P.sql, "SELECT ")) @compileError("expected PostgreSQL SELECT");
+    if (comptime std.mem.findScalar(u8, P.sql, 0) != null) return error.InvalidSql;
     const fields = comptime std.meta.fieldNames(P.Args);
     var types: [fields.len]c_uint = undefined;
     inline for (fields, 0..) |field, i| {
