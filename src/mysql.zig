@@ -26,7 +26,7 @@ extern fn mysql_stmt_errno(*Statement) c_uint;
 extern fn mysql_stmt_error(*Statement) [*:0]const u8;
 extern fn mysql_error(*Connection) [*:0]const u8;
 
-const Failure = error{ PrepareFailed, ExecutionFailed, ResultFailed, FetchFailed, UniqueViolation, ForeignKeyViolation, NotNullViolation, CheckViolation, SchemaMismatch, DatabaseBusy, ConnectionLost, InvalidSql };
+const Failure = error{ PrepareFailed, ExecutionFailed, ResultFailed, FetchFailed, UniqueViolation, ForeignKeyViolation, NotNullViolation, CheckViolation, SchemaMismatch, DatabaseBusy, Deadlock, QueryTimeout, ConnectionLost, InvalidSql };
 fn failure(self: Db, stmt: ?*Statement, fallback: Failure) Failure {
     const code = if (stmt) |st| mysql_stmt_errno(st) else mysql_errno(self.handle);
     const msg = if (stmt) |st| mysql_stmt_error(st) else mysql_error(self.handle);
@@ -37,6 +37,8 @@ fn failure(self: Db, stmt: ?*Statement, fallback: Failure) Failure {
         1048 => error.NotNullViolation,
         3819, 4025 => error.CheckViolation,
         1054, 1146 => error.SchemaMismatch,
+        1213 => error.Deadlock,
+        3024, 1969 => error.QueryTimeout,
         1205 => error.DatabaseBusy,
         2006, 2013 => error.ConnectionLost,
         1064 => error.InvalidSql,
@@ -44,9 +46,11 @@ fn failure(self: Db, stmt: ?*Statement, fallback: Failure) Failure {
     };
 }
 
-pub const Config = struct { host: [:0]const u8, user: [:0]const u8, password: [:0]const u8, database: [:0]const u8, port: u16 = 3306 };
+pub const Config = struct { host: [:0]const u8, user: [:0]const u8, password: [:0]const u8, database: [:0]const u8, port: u16 = 3306, connect_seconds: u32 = 5, io_seconds: u32 = 30 };
 pub const PoolConfig = Config;
 extern fn orm_disable_reconnect(*Connection) c_int;
+extern fn orm_timeouts(*Connection, c_uint, c_uint) c_int;
+extern fn mysql_reset_connection(*Connection) c_int;
 extern fn mysql_ping(*Connection) c_int;
 pub fn healthy(self: Db) bool {
     return mysql_ping(self.handle) == 0 and orm_in_transaction(self.handle) == 0;
@@ -55,10 +59,32 @@ pub fn open(cfg: Config) !Db {
     for ([_][:0]const u8{ cfg.host, cfg.user, cfg.password, cfg.database }) |v| if (std.mem.findScalar(u8, v, 0) != null) return error.InvalidConfig;
     const conn = mysql_init(null) orelse return error.OutOfMemory;
     errdefer mysql_close(conn);
+    if (orm_timeouts(conn, cfg.connect_seconds, cfg.io_seconds) != 0) return error.InvalidConfig;
     if (orm_disable_reconnect(conn) != 0) return error.InvalidConfig;
     _ = mysql_real_connect(conn, cfg.host.ptr, cfg.user.ptr, cfg.password.ptr, cfg.database.ptr, cfg.port, null, 0) orelse return error.ConnectionFailed;
     if (mysql_set_character_set(conn, "utf8mb4") != 0) return error.CharsetFailed;
     return .{ .handle = conn };
+}
+extern fn mysql_select_db(*Connection, [*:0]const u8) c_int;
+pub fn resetSession(self: Db, cfg: Config) !void {
+    if (mysql_reset_connection(self.handle) != 0 or (cfg.database.len != 0 and mysql_select_db(self.handle, cfg.database.ptr) != 0) or mysql_set_character_set(self.handle, "utf8mb4") != 0) return error.ResetFailed;
+}
+pub fn statementTimeout(self: Db, engine: enum { mysql, mariadb }, ms: u32) !void {
+    var buf: [96]u8 = undefined;
+    const sql = if (engine == .mysql) try std.fmt.bufPrint(&buf, "SET SESSION MAX_EXECUTION_TIME={d}", .{ms}) else try std.fmt.bufPrint(&buf, "SET SESSION max_statement_time={d}/1000.0", .{ms});
+    try self.exec(sql);
+}
+pub fn transactionRetry(self: Db, attempts: u8, context: anytype, comptime callback: anytype) !void {
+    if (attempts == 0) return error.InvalidAttemptLimit;
+    var left = attempts;
+    while (true) {
+        left -= 1;
+        self.transaction(context, callback) catch |err| {
+            if (err == error.Deadlock and left > 0 and self.healthy()) continue;
+            return err;
+        };
+        return;
+    }
 }
 pub fn close(self: Db) void {
     mysql_close(self.handle);

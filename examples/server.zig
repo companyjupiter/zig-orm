@@ -8,6 +8,16 @@ extern fn shutdown(c_int, c_int) c_int;
 /// Disconnect only our leased client socket. The next checkout must replace it.
 pub fn recovery(comptime Driver: type, config: Driver.PoolConfig) !void {
     const Work = struct {
+        fn leak(db: Driver, _: void) !void {
+            if (Driver == orm.Postgres) {
+                const Begin = struct {
+                    pub const dialect = orm.Dialect.postgres;
+                    pub const Args = struct {};
+                    pub const sql = "BEGIN";
+                };
+                _ = try db.run(Begin, .{});
+            } else try db.exec("START TRANSACTION");
+        }
         fn drop(db: Driver, calls: *usize) !void {
             calls.* += 1;
             const fd = if (Driver == orm.Postgres) PQsocket(db.handle) else mysql_get_socket(db.handle);
@@ -21,6 +31,7 @@ pub fn recovery(comptime Driver: type, config: Driver.PoolConfig) !void {
     };
     var pool = try orm.Pool(Driver, 1).init(config);
     defer pool.deinit();
+    try pool.withConnection({}, Work.leak);
     var calls: usize = 0;
     try std.testing.expectError(error.InterruptedWork, pool.withConnection(&calls, Work.drop));
     try pool.withConnection(&calls, Work.verify);
@@ -47,6 +58,18 @@ fn lookup(io: std.Io, db: anytype, comptime d: orm.Dialect, comptime cached: boo
     return @divTrunc(start.durationTo(std.Io.Timestamp.now(io, .awake)).toNanoseconds(), count);
 }
 pub fn bench(io: std.Io, db: anytype, comptime d: orm.Dialect) !void {
+    if (d == .postgres) {
+        try db.statementTimeout(10);
+        const Slow = struct {
+            pub const dialect = d;
+            pub const Args = struct {};
+            pub const sql = "SELECT pg_sleep(0.2)";
+        };
+        try std.testing.expectError(error.QueryCanceled, db.run(Slow, .{}));
+        try db.statementTimeout(0);
+    } else {
+        try db.statementTimeout(if (d == .mysql) .mysql else .mariadb, 3000);
+    }
     _ = try db.run(Items.createTable(d, .{ .temporary = true, .primary_key = &.{.id} }), .{});
     for (0..64) |i| {
         const id: i64 = @intCast(i);

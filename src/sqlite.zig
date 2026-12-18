@@ -51,6 +51,13 @@ pub fn open(path: [:0]const u8) !Db {
     return .{ .handle = db.? };
 }
 
+extern fn sqlite3_limit(*c.sqlite3, c_int, c_int) c_int;
+pub fn parameterLimit(self: Db) usize {
+    return @intCast(sqlite3_limit(self.handle, 9, -1));
+}
+pub fn resetSession(self: Db, _: void) !void {
+    try self.rollback();
+}
 pub fn close(self: Db) void {
     _ = c.sqlite3_close_v2(self.handle);
 }

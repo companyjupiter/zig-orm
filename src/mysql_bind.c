@@ -109,3 +109,9 @@ int orm_disable_reconnect(MYSQL *conn) {
     my_bool reconnect = 0;
     return mysql_options(conn, MYSQL_OPT_RECONNECT, &reconnect);
 }
+
+int orm_timeouts(MYSQL *conn, unsigned int connect_s, unsigned int io_s) {
+    return mysql_options(conn, MYSQL_OPT_CONNECT_TIMEOUT, &connect_s) ||
+           mysql_options(conn, MYSQL_OPT_READ_TIMEOUT, &io_s) ||
+           mysql_options(conn, MYSQL_OPT_WRITE_TIMEOUT, &io_s);
+}

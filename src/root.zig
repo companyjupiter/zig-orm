@@ -233,6 +233,28 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             }
             return Plan(sql ++ "", Args, void, d);
         }
+        /// Atomic for transactional tables. Each subplan stays within the live bind limit.
+        pub fn insertBatched(db: anytype, comptime d: Dialect, rows: []const T) !void {
+            if (rows.len == 0) return;
+            const Driver = @TypeOf(db);
+            const Work = struct {
+                fn apply(conn: Driver, items: []const T) !void {
+                    const max = if (d == .sqlite) conn.parameterLimit() else @as(usize, 65535);
+                    const width = comptime std.meta.fieldNames(T).len;
+                    if (max < width) return error.ParameterLimit;
+                    var rest = items;
+                    inline for (.{ 16, 8, 4, 2, 1 }) |n| {
+                        if (comptime n * width <= 65535) {
+                            while (rest.len >= n and max >= n * width) {
+                                _ = try conn.run(insertMany(d, n), batchArgs(n, rest[0..n]));
+                                rest = rest[n..];
+                            }
+                        }
+                    }
+                }
+            };
+            try db.transaction(rows, Work.apply);
+        }
         pub fn batchArgs(comptime size: usize, rows: *const [size]T) BatchArgs(size) {
             var args: BatchArgs(size) = undefined;
             const names = comptime std.meta.fieldNames(T);

@@ -92,8 +92,18 @@ SQLite, PostgreSQL, MySQL, MariaDB and DuckDB support this explicit cache. Each 
 
 ## Pool recovery / 연결 복구
 
-`orm.Pool(orm.Postgres, 4)` and `orm.Pool(orm.MySql, 4)` borrow configuration strings, including credentials, until pool teardown. Keep them alive and unchanged. Each checkout adds a synchronous round trip (SELECT 1 or mysql_ping). A failed probe or unfinished transaction causes a replacement attempt before calling application code. Each available slot gets at most one attempt per checkout. If none can reconnect, the caller receives `ConnectionUnavailable`. The next checkout tries again. Healthy sessions retain session state. Replacement loses temporary tables, prepared statements and session settings.
+`orm.Pool(orm.Postgres, 4)` and `orm.Pool(orm.MySql, 4)` borrow configuration strings, including credentials, until pool teardown. Keep them alive and unchanged. Each checkout adds a synchronous round trip (SELECT 1 or mysql_ping). A failed probe or unfinished transaction causes a replacement attempt before calling application code. Each available slot gets at most one attempt per checkout. If none can reconnect, the caller receives `ConnectionUnavailable`. The next checkout tries again. Server sessions are reset when returned. Replacement loses temporary tables, prepared statements and session settings.
 
 PostgreSQL·MySQL·MariaDB 풀은 대여할 때 연결을 확인합니다. 설정 문자열은 풀 해제까지 유지하세요. 새 세션에서는 임시 테이블과 세션 설정이 사라집니다. 콜백 도중 끊어지면 오류를 호출자에게 반환하고 다음 대여 때 복구합니다. 쓰기 중복을 막기 위해 콜백을 자동 재실행하지 않습니다. 커밋 결과가 불분명하면 저장 상태부터 확인하세요.
 
 Direct connections and embedded databases have no automatic replacement. The [integration fixture](../examples/server.zig) shuts down its own client socket and verifies recovery on the next checkout without replaying the interrupted callback.
+
+## 0.5 · Connection and batch controls
+
+- `try Pool.initManaged(io, config, 250)` enables a semaphore queue with a 250 ms admission timeout (`error.Timeout`). Connection and statement time are separate. Failed opens back off per slot from 100 ms to 5 s. `Pool.init` retains immediate admission and no backoff.
+- Set PostgreSQL `connect_timeout` in libpq conninfo and call `try db.statementTimeout(ms)`. For Connector/C set `connect_seconds` and `io_seconds` (defaults 5 and 30) and call `try db.statementTimeout(.mysql, ms)` or use `.mariadb`. MySQL MAX_EXECUTION_TIME applies to eligible SELECTs. These controls do not impose a wall-clock deadline on an entire callback.
+- PostgreSQL rolls back and runs DISCARD ALL on return. Connector/C resets the session and restores utf8mb4. SQLite rolls back open transactions but retains connection-local settings and temporary objects. Close cursors before returning. A failed reset discards the slot. Never infer that a write failed from a cleanup error.
+- PostgreSQL and MySQL/MariaDB `transactionRetry(attempts, context, callback)` retry deadlocks only after successful rollback. PostgreSQL also supports serialization failures. Propagate errors, use transactional tables and keep external side effects outside retryable callbacks.
+- `try Users.insertBatched(db, .sqlite, rows)` uses the live SQLite bind limit or a 65,535 parameter ceiling on other drivers. It selects powers of two up to 16 rows to bound generated code size. This helper owns one transaction. Use transactional tables and keep individual values below packet limits.
+
+연결 대기 시간과 DB 쿼리 제한은 별도입니다. 연결을 반환할 때 열린 트랜잭션을 정리합니다. 재시도 콜백에는 외부 결제나 메시지 전송을 넣지 마세요. 일괄 삽입은 전체 묶음이 한 트랜잭션으로 실행됩니다.

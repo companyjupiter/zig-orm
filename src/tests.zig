@@ -518,6 +518,8 @@ test "failed reconnect releases the slot and never calls user code on a broken s
         const State = struct { online: bool = true, opens: u32 = 0, closes: u32 = 0, calls: u32 = 0 };
         state: *State,
         pub fn open(s: *State) !Self {
+            // Simulate a server whose connection limit equals the pool size.
+            if (s.opens != s.closes) return error.ConnectionLimit;
             if (!s.online) return error.ConnectionFailed;
             s.opens += 1;
             return .{ .state = s };
@@ -539,10 +541,77 @@ test "failed reconnect releases the slot and never calls user code on a broken s
         state.online = false;
         try t.expectError(error.ConnectionUnavailable, pool.withConnection({}, Fake.work));
         try t.expectEqual(0, state.calls);
+        try t.expectEqual(1, state.closes);
         state.online = true;
         try pool.withConnection({}, Fake.work);
     }
     try t.expectEqual(1, state.calls);
     try t.expectEqual(2, state.opens);
     try t.expectEqual(state.opens, state.closes);
+}
+
+test "pool skips a failed slot and closes only live sessions on teardown" {
+    const Fake = struct {
+        const Self = @This();
+        pub const PoolConfig = *State;
+        const State = struct { opens: usize = 0, closes: usize = 0, calls: usize = 0 };
+        state: *State,
+        id: usize,
+        pub fn open(s: *State) !Self {
+            if (s.opens == 2) return error.Offline;
+            s.opens += 1;
+            return .{ .state = s, .id = s.opens };
+        }
+        pub fn close(db: Self) void {
+            db.state.closes += 1;
+        }
+        pub fn healthy(db: Self) bool {
+            return db.id == 2;
+        }
+        fn work(db: Self, _: void) !void {
+            try t.expectEqual(2, db.id);
+            db.state.calls += 1;
+        }
+    };
+    var state: Fake.State = .{};
+    {
+        var pool = try orm.Pool(Fake, 2).init(&state);
+        defer pool.deinit();
+        try pool.withConnection({}, Fake.work);
+        try pool.withConnection({}, Fake.work);
+        try t.expectEqual(1, state.closes);
+    }
+    try t.expectEqual(2, state.calls);
+    try t.expectEqual(2, state.closes);
+}
+
+test "bounded queue times out and SQLite pool rolls back leaked transactions" {
+    const Pool = orm.Pool(orm.Db, 1);
+    var pool = try Pool.initManaged(t.io, ":memory:", 5);
+    defer pool.deinit();
+    const Work = struct {
+        fn first(db: orm.Db, p: *Pool) !void {
+            try db.exec("CREATE TABLE x(id INTEGER UNIQUE); BEGIN; INSERT INTO x VALUES(1)");
+            try t.expectError(error.Timeout, p.withConnection({}, second));
+        }
+        fn second(db: orm.Db, _: void) !void {
+            try db.exec("INSERT INTO x VALUES(1)");
+        }
+    };
+    try pool.withConnection(&pool, Work.first);
+    try pool.withConnection({}, Work.second);
+}
+
+test "batch respects the live limit and rolls back earlier chunks" {
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    _ = try db.run(U.createTable(.sqlite, .{ .primary_key = &.{.id} }), .{});
+    const C = struct {
+        extern fn sqlite3_limit(*@import("c.zig").sqlite3, c_int, c_int) c_int;
+    };
+    _ = C.sqlite3_limit(db.handle, 9, 6);
+    var items = [_]U.Row{ .{ .id = 1, .name = "a", .age = null }, .{ .id = 2, .name = "b", .age = null }, .{ .id = 1, .name = "c", .age = null } };
+    try t.expectError(error.UniqueViolation, U.insertBatched(db, .sqlite, &items));
+    items[2].id = 3;
+    try U.insertBatched(db, .sqlite, &items);
 }

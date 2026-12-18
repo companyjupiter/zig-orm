@@ -96,6 +96,8 @@ fn checked(self: Db, raw: ?*Result, expected: c_int) !*Result {
         const state = if (PQresultErrorField(result, 'C')) |v| std.mem.span(v) else "";
         Diagnostic.record(self.diagnostic, if (state.len == 5) .{ .postgres = state[0..5].* } else null, std.mem.span(PQresultErrorMessage(result)));
         const eql = std.mem.eql;
+        if (eql(u8, state, "40P01")) return error.Deadlock;
+        if (eql(u8, state, "57014")) return error.QueryCanceled;
         if (eql(u8, state, "40001")) return error.SerializationFailure;
         if (eql(u8, state, "23505")) return error.UniqueViolation;
         if (eql(u8, state, "23503")) return error.ForeignKeyViolation;
@@ -173,6 +175,17 @@ fn control(self: Db, comptime command: [:0]const u8) !void {
     _ = try self.run(Statement, .{});
 }
 
+pub fn resetSession(self: Db, _: PoolConfig) !void {
+    try self.rollback();
+    try self.control("DISCARD ALL");
+}
+
+pub fn statementTimeout(self: Db, ms: u32) !void {
+    var buf: [64]u8 = undefined;
+    const sql = try std.fmt.bufPrintSentinel(&buf, "SET statement_timeout = {d}", .{ms}, 0);
+    PQclear(try self.checked(PQexecParams(self.handle, sql.ptr, 0, &.{}, &.{}, &.{}, &.{}, 1), 1));
+}
+
 fn rollback(self: Db) !void {
     switch (PQtransactionStatus(self.handle)) {
         .idle => return,
@@ -213,7 +226,7 @@ pub fn transactionRetry(self: Db, max_attempts: u8, context: anytype, comptime c
     while (true) {
         remaining -= 1;
         self.transaction(context, callback) catch |err| {
-            if (err == error.SerializationFailure and remaining > 0 and PQtransactionStatus(self.handle) == .idle) continue;
+            if ((err == error.SerializationFailure or err == error.Deadlock) and remaining > 0 and PQtransactionStatus(self.handle) == .idle) continue;
             return err;
         };
         return;
