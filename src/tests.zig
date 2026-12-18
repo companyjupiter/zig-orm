@@ -615,3 +615,28 @@ test "batch respects the live limit and rolls back earlier chunks" {
     items[2].id = 3;
     try U.insertBatched(db, .sqlite, &items);
 }
+
+test "IN BETWEEN LIKE number parameters continuously" {
+    const P = U.find(.postgres, &.{.id}, .{ .filters = &.{ .{ .field = .id, .op = .in_list, .list_size = 2 }, .{ .field = .age, .op = .between }, .{ .field = .name, .op = .like } } });
+    try t.expectEqualStrings("SELECT \"id\" FROM \"users\" WHERE \"id\" IN ($1, $2) AND \"age\" BETWEEN $3 AND $4 AND \"name\" LIKE $5", P.sql);
+}
+
+test "relation loading runs exactly one query and retains empty parents" {
+    const Trace = struct {
+        var reads: usize = 0;
+        fn count(sql: []const u8) void {
+            if (std.mem.startsWith(u8, sql, "SELECT ")) reads += 1;
+        }
+    };
+    var db = try orm.Db.open(":memory:");
+    defer db.close();
+    try db.exec("CREATE TABLE users(id INTEGER PRIMARY KEY,name TEXT, age INTEGER); CREATE TABLE messages(id INTEGER,owner INTEGER,body TEXT); INSERT INTO users VALUES(1,'Ada',NULL),(2,'Ben',NULL); INSERT INTO messages VALUES(1,1,'first'),(2,1,'second')");
+    db.trace = Trace.count;
+    const Messages = orm.Model("messages", struct { id: i64, owner: i64, body: []const u8 });
+    var result = try orm.Relation(U, .id, Messages, .owner, .many).load(db, t.allocator, .sqlite);
+    defer result.deinit();
+    try t.expectEqual(1, Trace.reads);
+    try t.expectEqual(2, result.rows[0].children.len);
+    try t.expectEqual(0, result.rows[1].children.len);
+    try t.expectEqualStrings("Ada", result.rows[0].parent.name);
+}

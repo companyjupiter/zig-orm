@@ -107,3 +107,49 @@ Direct connections and embedded databases have no automatic replacement. The [in
 - `try Users.insertBatched(db, .sqlite, rows)` uses the live SQLite bind limit or a 65,535 parameter ceiling on other drivers. It selects powers of two up to 16 rows to bound generated code size. This helper owns one transaction. Use transactional tables and keep individual values below packet limits.
 
 연결 대기 시간과 DB 쿼리 제한은 별도입니다. 연결을 반환할 때 열린 트랜잭션을 정리합니다. 재시도 콜백에는 외부 결제나 메시지 전송을 넣지 마세요. 일괄 삽입은 전체 묶음이 한 트랜잭션으로 실행됩니다.
+
+## 0.7 · Relations and analytical queries / 관계와 집계
+
+See the [five-driver fixture](../examples/relations.zig) for executable models, writes and reads. The query builder uses Zig fields and binds values in filter order. The smaller checkedSelect SQL parser retains its existing grammar.
+
+### Eager loading
+
+```zig
+const Teams = orm.Model("teams", struct { id: i64, label: []const u8 });
+const Members = orm.Model("members", struct { id: i64, team: i64, name: ?[]const u8 });
+const Links = orm.Model("links", struct { team: i64, member: i64 });
+const Roster = orm.Relation(Teams, .id, Members, .team, .many);
+const Shared = orm.ManyToMany(Teams, .id, Links, .team, .member, Members, .id);
+var teams = try Roster.load(db, allocator, .sqlite);
+defer teams.deinit();
+for (teams.rows) |group| {
+    std.debug.print("{s} {d}\n", .{group.parent.label, group.children.len});
+}
+```
+
+Each load runs one ordered LEFT JOIN and materializes all projected values in an arena. Parent keys must be unique, and relation and link keys must be non-null i64. Child order is unspecified. Empty parents receive an empty slice. Use `.one` for zero or one child. More than one match returns `CardinalityViolation`. Enforce uniqueness and foreign keys in the schema. Many-to-many links should be unique pairs. For large results use `db.query(Roster.plan(.sqlite), .{})` to consume flat rows.
+
+관계 조회는 부모마다 별도 쿼리를 실행하지 않습니다. 한 번의 조인 결과 전체를 메모리에 담으므로 큰 테이블은 평면 쿼리로 읽으세요. 부모 키는 고유해야 하며 일대일 관계에서 자식이 중복되면 오류를 반환합니다.
+
+### Filters, subqueries and grouping
+
+```zig
+const Source = Members.find(.postgres, &.{.team}, .{ .filters = &.{
+    .{ .field = .id, .op = .in_list, .list_size = 2 },
+    .{ .field = .id, .op = .between },
+    .{ .field = .name, .op = .like },
+} });
+const Match = Teams.whereIn(&.{.label}, .id, Source, .cte);
+var rows = try db.query(Match, .{ 10, 11, 9, 11, "A%" });
+defer rows.close();
+```
+
+Use `.subquery` for inline IN (SELECT ...), or `.cte` for WITH. The source must project one field matching the outer field type. Use ordinary query for WITH plans. BETWEEN is inclusive. IN requires positive compile-time list_size. LIKE takes a bound SQL pattern.
+
+`Members.summarize(.postgres, .id, .team, true)` groups by team and binds one i64 minimum row count for HAVING. With false there are no bindings. Pass null instead of .team for a global summary. Results contain the optional grouping field `key` when grouped, COUNT(*) as `total`, nullable f64 `sum` and `avg`, and nullable `min` and `max` in the original numeric type. Large integer sums may lose precision or exceed a backend's range. Empty input without grouping produces count zero and null numeric values.
+
+### Soft delete and timestamps
+
+For an explicit lifecycle use `const Notes = Entry.tracked(.sqlite, .id);` with required i64 created_at and updated_at plus ?i64 deleted_at. Use a unique non-managed key. The database clock supplies Unix seconds. Bind all ordinary fields in declaration order to `Notes.add`. Pass the new value then the key to `Notes.change(.body)`. Pass just the key to `Notes.softDelete` and `Notes.restore`. `Notes.visible(&.{.id, .body})` returns active rows.
+
+소프트 삭제와 자동 시간 기록은 tracked API를 선택한 경우에 적용됩니다. 일반 find, 관계 조회와 집계에는 삭제된 행도 포함됩니다. 일반 delete는 실제 데이터를 삭제합니다. 시간 단위는 초이므로 같은 초에 수정한 값은 같을 수 있습니다.

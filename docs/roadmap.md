@@ -10,6 +10,7 @@ These are development targets. The package remains 0.1.0-dev until a release is 
 | 0.4 | [SQLite performance baseline](performance.md), allocation failures and concurrent use | Compare raw and typed inserts, verify every row, stress four workers |
 | 0.5 | [Pool admission, timeouts, session cleanup, retry and batch limits](usage.md) | Queue timeout, leak recovery and multi-chunk rollback |
 | 0.6 | [Migration CLI](migrations.md), schema diff, up and down, checksum history | Concurrent runners, history tampering and failed DDL on four databases |
+| 0.7 | [Relations, filters, lifecycle and grouping](usage.md) | One-query eager loading, duplicate child detection, CTEs, aggregates and restoration on five drivers |
 
 The [server benchmarks](performance.md) cover PostgreSQL, MariaDB and MySQL. [Reusable reads and pool recovery](usage.md) are exercised in the driver examples. See [migration CLI](migrations.md) for server history and locking. Experimental engines remain outside the stable compatibility promise.
 
@@ -20,4 +21,3 @@ These priorities are proposals, not release commitments.
 | Priority | Work | Acceptance test |
 | --- | --- | --- |
 | P1 | Measure contention and outages | Publish throughput, error counts and p50/p95/p99 latency for one, four and sixteen workers with a fixed connection budget. |
-| P2 | Add grouped aggregates | Verify typed COUNT, SUM and AVG results, empty groups and HAVING bindings across drivers. |

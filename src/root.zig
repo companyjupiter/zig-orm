@@ -6,7 +6,7 @@ pub const Dialect = enum {
     postgres,
     mysql,
     mariadb,
-    fn quote(d: Dialect, name: []const u8) []const u8 {
+    pub fn quote(d: Dialect, name: []const u8) []const u8 {
         if (name.len == 0 or std.ascii.isDigit(name[0])) @compileError("invalid SQL identifier");
         for (name) |c| if (!std.ascii.isAlphanumeric(c) and c != '_') @compileError("invalid SQL identifier");
         const q = if (d == .mysql or d == .mariadb) "`" else "\"";
@@ -136,7 +136,11 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             return Plan(sql ++ ")", @Tuple(&.{}), void, d);
         }
 
-        pub fn join(comptime d: Dialect, comptime Right: type, comptime kind: enum { inner, left }, comptime lhs: Field, comptime rhs: Right.Field, comptime left_cols: []const Field, comptime right_cols: []const Right.Field) type {
+        const JoinKind = enum { inner, left };
+        pub fn join(comptime d: Dialect, comptime Right: type, comptime kind: JoinKind, comptime lhs: Field, comptime rhs: Right.Field, comptime left_cols: []const Field, comptime right_cols: []const Right.Field) type {
+            return joinVia(d, Right, kind, lhs, rhs, left_cols, right_cols, null);
+        }
+        pub fn joinVia(comptime d: Dialect, comptime Right: type, comptime kind: JoinKind, comptime lhs: Field, comptime rhs: Right.Field, comptime left_cols: []const Field, comptime right_cols: []const Right.Field, comptime through: anytype) type {
             const L = @FieldType(T, @tagName(lhs));
             const R = @FieldType(Right.Row, @tagName(rhs));
             const left_type = if (@typeInfo(L) == .optional) @typeInfo(L).optional.child else L;
@@ -165,7 +169,12 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             }
             const Result = @Struct(.auto, null, &names, &types, &@splat(.{}));
             const op = if (kind == .left) " LEFT JOIN " else " INNER JOIN ";
-            return Plan(sql ++ " FROM " ++ d.quote(table) ++ " AS l" ++ op ++ d.quote(Right.table_name) ++ " AS r ON l." ++ d.quote(@tagName(lhs)) ++ " = r." ++ d.quote(@tagName(rhs)), @Tuple(&.{}), Result, d);
+            const from = " FROM " ++ d.quote(table) ++ " AS l";
+            const to = op ++ d.quote(Right.table_name) ++ " AS r ON ";
+            const a = "l." ++ d.quote(@tagName(lhs));
+            const b = "r." ++ d.quote(@tagName(rhs));
+            const link = if (@TypeOf(through) == @TypeOf(null)) to ++ a ++ " = " ++ b else op ++ through.model.quotedTable(d) ++ " AS j ON " ++ a ++ " = j." ++ d.quote(@tagName(through.left)) ++ to ++ "j." ++ d.quote(@tagName(through.right)) ++ " = " ++ b;
+            return Plan(sql ++ from ++ link, @Tuple(&.{}), Result, d);
         }
 
         fn Key(comptime key: Field) type {
@@ -324,7 +333,8 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             open_groups: usize = 0,
             close_groups: usize = 0,
             field: Field,
-            op: enum { eq, ne, lt, lte, gt, gte, is_null, is_not_null } = .eq,
+            op: enum { eq, ne, lt, lte, gt, gte, is_null, is_not_null, like, between, in_list } = .eq,
+            list_size: usize = 0,
         };
         pub const Options = struct {
             filters: []const Filter = &.{},
@@ -358,7 +368,17 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         }
         fn readPlan(comptime d: Dialect, comptime names: []const u8, comptime R: type, comptime options: Options) type {
             var sql: []const u8 = "SELECT " ++ names ++ " FROM " ++ d.quote(table);
-            var args: [options.filters.len + 2]type = undefined;
+            var capacity: usize = 2;
+            for (options.filters) |f| {
+                if ((f.op == .in_list) != (f.list_size != 0)) @compileError("IN requires a positive list_size only");
+                capacity += switch (f.op) {
+                    .between => 2,
+                    .in_list => f.list_size,
+                    else => 1,
+                };
+            }
+            @setEvalBranchQuota(4000 + capacity * 1000);
+            var args: [capacity]type = undefined;
             var depth: usize = 0;
             var bound: usize = 0;
             for (options.filters, 0..) |filter, i| {
@@ -370,6 +390,9 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 depth -= filter.close_groups;
                 const separator = if (i == 0) " WHERE " else if ((filter.connector orelse options.combine) == .all) " AND " else " OR ";
                 const operator = switch (filter.op) {
+                    .between => " BETWEEN ",
+                    .in_list => " IN (",
+                    .like => if (F == []const u8 or F == ?[]const u8) " LIKE " else @compileError("LIKE requires text"),
                     .eq => " = ",
                     .ne => " <> ",
                     .lt => " < ",
@@ -383,9 +406,17 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 for (0..filter.open_groups) |_| sql = sql ++ "(";
                 sql = sql ++ d.quote(field) ++ operator;
                 if (filter.op != .is_null and filter.op != .is_not_null) {
-                    args[bound] = if (@typeInfo(F) == .optional) @typeInfo(F).optional.child else F;
-                    bound += 1;
-                    sql = sql ++ d.param(bound);
+                    const count_args = switch (filter.op) {
+                        .between => 2,
+                        .in_list => filter.list_size,
+                        else => 1,
+                    };
+                    for (0..count_args) |k| {
+                        args[bound] = if (@typeInfo(F) == .optional) @typeInfo(F).optional.child else F;
+                        bound += 1;
+                        sql = sql ++ (if (k == 0) "" else if (filter.op == .between) " AND " else ", ") ++ d.param(bound);
+                    }
+                    if (filter.op == .in_list) sql = sql ++ ")";
                 }
                 for (0..filter.close_groups) |_| sql = sql ++ ")";
             }
@@ -412,6 +443,88 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             }
             if (options.offset != 0) sql = sql ++ std.fmt.comptimePrint(" OFFSET {d}", .{options.offset});
             return Plan(sql ++ "", @Tuple(args[0..bound]), R, d);
+        }
+        /// One numeric summary. A null group returns one row even on empty input.
+        pub fn summarize(comptime d: Dialect, comptime value: Field, comptime group: ?Field, comptime having_min_count: bool) type {
+            const V = @FieldType(T, @tagName(value));
+            const N = if (@typeInfo(V) == .optional) @typeInfo(V).optional.child else V;
+            if (N != i64 and N != f64) @compileError("expected a numeric aggregate field");
+            const col = d.quote(@tagName(value));
+            const key = if (group) |g| d.quote(@tagName(g)) else "";
+            const Result = if (group) |g| struct { key: @FieldType(T, @tagName(g)), total: i64, sum: ?f64, avg: ?f64, min: ?N, max: ?N } else struct { total: i64, sum: ?f64, avg: ?f64, min: ?N, max: ?N };
+            var sql: []const u8 = "SELECT " ++ (if (group != null) key ++ ", " else "") ++ "COUNT(*)";
+            for (.{ "SUM", "AVG" }) |op| {
+                const expr = op ++ "(" ++ col ++ ")";
+                sql = sql ++ ", " ++ switch (d) {
+                    .mysql, .mariadb => "(" ++ expr ++ " + 0e0)",
+                    .sqlite => "CAST(" ++ expr ++ " AS REAL)",
+                    .postgres, .duckdb => "CAST(" ++ expr ++ " AS DOUBLE PRECISION)",
+                };
+            }
+            sql = sql ++ ", MIN(" ++ col ++ "), MAX(" ++ col ++ ") FROM " ++ d.quote(table);
+            if (group != null) sql = sql ++ " GROUP BY " ++ key;
+            if (having_min_count) sql = sql ++ " HAVING COUNT(*) >= " ++ d.param(1);
+            return Plan(sql ++ "", if (having_min_count) @Tuple(&.{i64}) else @Tuple(&.{}), Result, d);
+        }
+
+        /// A single-column subquery carries its own dialect and binding tuple.
+        pub fn whereIn(comptime cols: []const Field, comptime key: Field, comptime Sub: type, comptime mode: enum { subquery, cte }) type {
+            const d = Sub.dialect;
+            const names = std.meta.fieldNames(Sub.Row);
+            if (names.len != 1 or !std.mem.startsWith(u8, Sub.sql, "SELECT ")) @compileError("expected a single column SELECT");
+            if (@FieldType(Sub.Row, names[0]) != @FieldType(T, @tagName(key))) @compileError("incompatible subquery key");
+            const base = find(d, cols, .{});
+            const alias = d.quote(if (std.ascii.eqlIgnoreCase(table, "orm_keys")) "orm_keys_2" else "orm_keys");
+            const prefix = if (mode == .cte) "WITH " ++ alias ++ " AS (" ++ Sub.sql ++ ") " else "";
+            const source = if (mode == .cte) "SELECT * FROM " ++ alias else Sub.sql;
+            return Plan(prefix ++ base.sql ++ " WHERE " ++ d.quote(@tagName(key)) ++ " IN (" ++ source ++ ")", Sub.Args, base.Row, d);
+        }
+
+        /// Opt-in lifecycle plans. Timestamps are Unix seconds from the database.
+        pub fn tracked(comptime d: Dialect, comptime key: Field) type {
+            if (key == .created_at or key == .updated_at or key == .deleted_at) @compileError("managed timestamp cannot be the lookup key");
+            if (@FieldType(T, "created_at") != i64 or @FieldType(T, "updated_at") != i64 or @FieldType(T, "deleted_at") != ?i64) @compileError("expected i64 created_at, updated_at and ?i64 deleted_at");
+            const now = switch (d) {
+                .sqlite => "CAST(strftime('%s','now') AS INTEGER)",
+                .postgres => "CAST(FLOOR(EXTRACT(EPOCH FROM statement_timestamp())) AS BIGINT)",
+                .mysql, .mariadb => "UNIX_TIMESTAMP()",
+                .duckdb => "CAST(FLOOR(epoch(current_timestamp)) AS BIGINT)",
+            };
+            const target = "UPDATE " ++ d.quote(table) ++ " SET ";
+            const deleted = d.quote("deleted_at");
+            const updated = d.quote("updated_at") ++ " = " ++ now;
+            const where = " WHERE " ++ d.quote(@tagName(key)) ++ " = ";
+            const active = " AND " ++ deleted ++ " IS NULL";
+            const Keys = @Tuple(&.{Key(key)});
+            const fields = std.meta.fieldNames(T);
+            var types: [fields.len - 3]type = undefined;
+            var names: []const u8 = "";
+            var args: []const u8 = "";
+            var i: usize = 0;
+            for (fields, 0..) |name, j| {
+                const sep = if (j == 0) "" else ", ";
+                names = names ++ sep ++ d.quote(name);
+                args = args ++ sep;
+                if (std.mem.eql(u8, name, "created_at") or std.mem.eql(u8, name, "updated_at")) args = args ++ now else if (std.mem.eql(u8, name, "deleted_at")) args = args ++ "NULL" else {
+                    types[i] = @FieldType(T, name);
+                    i += 1;
+                    args = args ++ d.param(i);
+                }
+            }
+            const InsertPlan = Plan("INSERT INTO " ++ d.quote(table) ++ " (" ++ names ++ ") VALUES (" ++ args ++ ")", @Tuple(&types), void, d);
+            const ModelType = @This();
+            return struct {
+                pub const add = InsertPlan;
+                pub const softDelete = Plan(target ++ deleted ++ " = " ++ now ++ ", " ++ updated ++ where ++ d.param(1) ++ active, Keys, void, d);
+                pub const restore = Plan(target ++ deleted ++ " = NULL, " ++ updated ++ where ++ d.param(1) ++ " AND " ++ deleted ++ " IS NOT NULL", Keys, void, d);
+                pub fn change(comptime field: Field) type {
+                    if (field == .created_at or field == .updated_at or field == .deleted_at or field == key) @compileError("cannot change a managed field");
+                    return Plan(target ++ d.quote(@tagName(field)) ++ " = " ++ d.param(1) ++ ", " ++ updated ++ where ++ d.param(2) ++ active, @Tuple(&.{ @FieldType(T, @tagName(field)), Key(key) }), void, d);
+                }
+                pub fn visible(comptime cols: []const Field) type {
+                    return ModelType.find(d, cols, .{ .filters = &.{.{ .field = .deleted_at, .op = .is_null }} });
+                }
+            };
         }
         pub fn update(comptime d: Dialect, comptime col: Field, comptime key: Field) type {
             return updateFields(d, &.{col}, &.{key});
@@ -458,3 +571,6 @@ pub const Uuid = types_sql.Uuid;
 pub const Date = types_sql.Date;
 pub const Timestamp = types_sql.Timestamp;
 pub const Pool = @import("pool.zig").Pool;
+
+pub const Relation = @import("relation.zig").Relation;
+pub const ManyToMany = @import("relation.zig").ManyToMany;
