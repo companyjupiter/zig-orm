@@ -1,9 +1,11 @@
 // Optional synchronous libpq adapter. Results own the returned text slices.
 const std = @import("std");
 const Db = @This();
+const Observer = @import("telemetry.zig");
 const Diagnostic = @import("diagnostic.zig");
 const Conn = opaque {};
 const Result = opaque {};
+observer: ?*const Observer = null,
 diagnostic: ?*Diagnostic = null,
 handle: *Conn,
 extern fn PQconnectdb([*:0]const u8) ?*Conn;
@@ -112,12 +114,30 @@ fn checked(self: Db, raw: ?*Result, expected: c_int) !*Result {
     return result;
 }
 pub fn run(self: Db, comptime P: type, args: P.Args) !usize {
+    var timer = Observer.begin(self.observer, .postgres, P.sql);
+    defer Observer.Timer.finish(timer);
+    errdefer if (timer) |*watch| {
+        watch.failed = true;
+    };
+    return self.runImpl(P, args);
+}
+fn runImpl(self: Db, comptime P: type, args: P.Args) !usize {
     const result = try self.execute(P, args, 1, null);
     defer PQclear(result);
     const count = std.mem.span(PQcmdTuples(result));
     return if (count.len == 0) 0 else try std.fmt.parseInt(usize, count, 10);
 }
 pub fn query(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
+    var timer = Observer.begin(self.observer, .postgres, P.sql);
+    errdefer {
+        if (timer) |*watch| watch.failed = true;
+        Observer.Timer.finish(timer);
+    }
+    var rows = try self.queryImpl(P, args);
+    rows.timer = timer;
+    return rows;
+}
+fn queryImpl(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
     return self.cursor(P, args, null);
 }
 fn cursor(self: Db, comptime P: type, args: P.Args, prepared: ?[*:0]const u8) !Cursor(P.Row) {
@@ -134,12 +154,17 @@ fn cursor(self: Db, comptime P: type, args: P.Args, prepared: ?[*:0]const u8) !C
 }
 pub fn Cursor(comptime Row: type) type {
     return struct {
+        timer: ?Observer.Timer = null,
         result: *Result,
         index: c_int = 0,
         pub fn close(self: @This()) void {
+            defer Observer.Timer.finish(self.timer);
             PQclear(self.result);
         }
         pub fn next(self: *@This()) !?Row {
+            errdefer if (self.timer) |*timer| {
+                timer.failed = true;
+            };
             if (self.index >= PQntuples(self.result)) return null;
             var row: Row = undefined;
             inline for (comptime std.meta.fieldNames(Row), 0..) |name, i| {
@@ -290,6 +315,16 @@ pub fn PreparedRead(comptime P: type) type {
             self.* = undefined;
         }
         pub fn query(self: *@This(), args: P.Args) !Cursor(P.Row) {
+            var timer = Observer.begin(self.db.observer, .postgres, P.sql);
+            errdefer {
+                if (timer) |*watch| watch.failed = true;
+                Observer.Timer.finish(timer);
+            }
+            var rows = try self.queryImpl(args);
+            rows.timer = timer;
+            return rows;
+        }
+        fn queryImpl(self: *@This(), args: P.Args) !Cursor(P.Row) {
             return self.db.cursor(P, args, &self.name);
         }
     };

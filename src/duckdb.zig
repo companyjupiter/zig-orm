@@ -1,6 +1,7 @@
 // DuckDB 1.4 C ABI. Text borrows the current data chunk.
 const std = @import("std");
 const Db = @This();
+const Observer = @import("telemetry.zig");
 const Diagnostic = @import("diagnostic.zig");
 const Database = opaque {};
 const Connection = opaque {};
@@ -14,6 +15,7 @@ const Result = extern struct {
 const Text = extern struct { length: u32, prefix: [4]u8, tail: [8]u8 align(8) };
 const Chunk = opaque {};
 const Vector = opaque {};
+observer: ?*const Observer = null,
 diagnostic: ?*Diagnostic = null,
 database: *Database,
 connection: *Connection,
@@ -106,6 +108,14 @@ fn bound(self: Db, comptime P: type, stmt: *Statement, args: P.Args) !Result {
     return result;
 }
 pub fn run(self: Db, comptime P: type, args: P.Args) !u64 {
+    var timer = Observer.begin(self.observer, .duckdb, P.sql);
+    defer Observer.Timer.finish(timer);
+    errdefer if (timer) |*watch| {
+        watch.failed = true;
+    };
+    return self.runImpl(P, args);
+}
+fn runImpl(self: Db, comptime P: type, args: P.Args) !u64 {
     if (P.Row != void) @compileError("expected DuckDB write");
     var result = try self.execute(P, args);
     defer duckdb_destroy_result(&result);
@@ -115,6 +125,16 @@ fn base(comptime T: type) type {
     return if (@typeInfo(T) == .optional) @typeInfo(T).optional.child else T;
 }
 pub fn query(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
+    var timer = Observer.begin(self.observer, .duckdb, P.sql);
+    errdefer {
+        if (timer) |*watch| watch.failed = true;
+        Observer.Timer.finish(timer);
+    }
+    var rows = try self.queryImpl(P, args);
+    rows.timer = timer;
+    return rows;
+}
+fn queryImpl(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
     return cursor(P, try self.execute(P, args));
 }
 fn cursor(comptime P: type, raw: Result) !Cursor(P.Row) {
@@ -136,15 +156,20 @@ fn cursor(comptime P: type, raw: Result) !Cursor(P.Row) {
 }
 pub fn Cursor(comptime Row: type) type {
     return struct {
+        timer: ?Observer.Timer = null,
         result: Result,
         chunk: ?*Chunk = null,
         index: usize = 0,
         done: bool = false,
         pub fn close(self: *@This()) void {
+            defer Observer.Timer.finish(self.timer);
             if (self.chunk != null) duckdb_destroy_data_chunk(&self.chunk);
             duckdb_destroy_result(&self.result);
         }
         pub fn next(self: *@This()) !?Row {
+            errdefer if (self.timer) |*timer| {
+                timer.failed = true;
+            };
             if (self.done) return null;
             if (self.chunk == null or self.index >= duckdb_data_chunk_get_size(self.chunk.?)) {
                 if (self.chunk != null) duckdb_destroy_data_chunk(&self.chunk);
@@ -248,6 +273,16 @@ pub fn PreparedRead(comptime P: type) type {
             duckdb_destroy_prepare(&self.stmt);
         }
         pub fn query(self: *@This(), args: P.Args) !Cursor(P.Row) {
+            var timer = Observer.begin(self.db.observer, .duckdb, P.sql);
+            errdefer {
+                if (timer) |*watch| watch.failed = true;
+                Observer.Timer.finish(timer);
+            }
+            var rows = try self.queryImpl(args);
+            rows.timer = timer;
+            return rows;
+        }
+        fn queryImpl(self: *@This(), args: P.Args) !Cursor(P.Row) {
             return cursor(P, try self.db.bound(P, self.stmt.?, args));
         }
     };

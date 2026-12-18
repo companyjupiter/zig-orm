@@ -1,6 +1,6 @@
 # zig-orm
 
-[결과 소유권과 DB 운영](docs/usage.md) · [성능 측정](docs/performance.md) · [마이그레이션](docs/migrations.md) · [개발 도구](docs/developer.md)
+[결과 소유권과 DB 운영](docs/usage.md) · [성능 측정](docs/performance.md) · [마이그레이션](docs/migrations.md) · [개발 도구](docs/developer.md) · [관측과 부하 검사](docs/observability.md)
 
 [English](README.md) · [쿼리와 드라이버 사용법](docs/guide.ko.md) · [오류 처리](docs/errors.md) · [설계](docs/design.md) · [로드맵](docs/roadmap.md)
 

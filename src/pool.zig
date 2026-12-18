@@ -5,6 +5,7 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
     if (size == 0) @compileError("empty connection pool");
     return struct {
         const Self = @This();
+        const Counter = std.atomic.Value(usize);
         const Slot = struct { busy: std.atomic.Value(bool) = .init(false), db: ?Driver, retry_at: i64 = 0, delay_ms: u32 = 100 };
         const Network = @hasDecl(Driver, "PoolConfig");
         // Network configuration strings are borrowed for the lifetime of the pool.
@@ -13,6 +14,19 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
         io: ?std.Io = null,
         permits: std.Io.Semaphore = .{ .permits = size },
         wait_ms: u32 = 0,
+        active: Counter = .init(0),
+        waiting: Counter = .init(0),
+        acquired: Counter = .init(0),
+        rejected: Counter = .init(0),
+        reconnects: Counter = .init(0),
+        failures: Counter = .init(0),
+        pub const Stats = struct { active: usize, waiting: usize, acquired: usize, rejected: usize, reconnects: usize, failures: usize };
+        /// Independent relaxed loads. A snapshot can span concurrent changes.
+        pub fn stats(self: *const Self) Stats {
+            var out: Stats = undefined;
+            inline for (comptime std.meta.fieldNames(Stats)) |name| @field(out, name) = @field(self, name).load(.monotonic);
+            return out;
+        }
 
         pub fn initManaged(io: std.Io, config: anytype, wait_ms: u32) !Self {
             var pool = try init(config);
@@ -41,7 +55,13 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
         }
         /// The callback must close all cursors and finish transactions before returning.
         pub fn withConnection(self: *Self, context: anytype, comptime callback: anytype) !void {
+            var admitted = false;
+            errdefer if (!admitted) {
+                _ = self.rejected.fetchAdd(1, .monotonic);
+            };
             if (self.io) |io| {
+                _ = self.waiting.fetchAdd(1, .monotonic);
+                defer _ = self.waiting.fetchSub(1, .monotonic);
                 try self.permits.waitTimeout(io, .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(self.wait_ms) } });
             }
             defer if (self.io) |io| self.permits.post(io);
@@ -73,6 +93,7 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
                             unavailable = true;
                             continue;
                         };
+                        _ = self.reconnects.fetchAdd(1, .monotonic);
                         slot.delay_ms = 100;
                     }
                 }
@@ -81,6 +102,11 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
                     continue;
                 }
                 // Never replay a callback: a write may already have committed.
+                admitted = true;
+                _ = self.acquired.fetchAdd(1, .monotonic);
+                _ = self.active.fetchAdd(1, .monotonic);
+                defer _ = self.active.fetchSub(1, .monotonic);
+                errdefer _ = self.failures.fetchAdd(1, .monotonic);
                 const result = callback(slot.db.?, context);
                 if (@hasDecl(Driver, "resetSession")) {
                     slot.db.?.resetSession(self.config) catch |err| {

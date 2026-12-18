@@ -50,6 +50,8 @@ jobs:
           sh examples/check-dev.sh
           zig build example
           zig build bench -Doptimize=ReleaseFast
+          zig build load -Doptimize=ReleaseSafe
+          zig build test --fuzz=10000
           (cd examples/quickstart && zig build run)
           git archive --prefix=zig-orm/ --format=tar.gz HEAD > "$RUNNER_TEMP/orm.tar.gz"
           mkdir "$RUNNER_TEMP/consumer"
@@ -82,3 +84,16 @@ jobs:
           echo "3c7bb8d586d39ccce56442c3f6bafa97f53d7b6bb5405dac827442fcb31494aa  $RUNNER_TEMP/duck.zip" | sha256sum -c -
           unzip "$RUNNER_TEMP/duck.zip" libduckdb.so -d "$RUNNER_TEMP"
           zig build duckdb -Dduckdb-lib="$RUNNER_TEMP"
+
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 .github/platform.py

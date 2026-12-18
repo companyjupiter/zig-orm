@@ -4,7 +4,11 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const orm = b.addModule("orm", .{ .root_source_file = b.path("src/root.zig"), .target = target, .optimize = optimize });
     const sqlite = b.option(bool, "sqlite", "Link SQLite and enable SQLite examples") orelse true;
-    if (sqlite) orm.linkSystemLibrary("sqlite3", .{});
+    if (sqlite) {
+        if (b.option([]const u8, "sqlite-source", "Path to sqlite3.c")) |path| {
+            orm.addCSourceFile(.{ .file = .{ .cwd_relative = path } });
+        } else orm.linkSystemLibrary("sqlite3", .{});
+    }
     orm.link_libc = sqlite;
     if (b.option(bool, "postgres", "Enable system libpq") orelse false) {
         if (b.option([]const u8, "pq-lib", "Absolute libpq directory")) |dir| orm.addLibraryPath(.{ .cwd_relative = dir });
@@ -45,6 +49,9 @@ pub fn build(b: *std.Build) void {
     redis.root_module.addImport("orm", orm);
     b.step("redis-example", "Build the local Redis example").dependOn(&b.addInstallArtifact(redis, .{}).step);
     if (!sqlite) return;
+    const load = b.addExecutable(.{ .name = "orm-load", .root_module = b.createModule(.{ .root_source_file = b.path("examples/load.zig"), .target = target, .optimize = optimize }) });
+    load.root_module.addImport("orm", orm);
+    b.step("load", "Measure contention and soak SQLite reads").dependOn(&b.addRunArtifact(load).step);
     const bench = b.addExecutable(.{ .name = "bench", .root_module = b.createModule(.{ .root_source_file = b.path("examples/bench.zig"), .target = target, .optimize = optimize }) });
     bench.root_module.addImport("orm", orm);
     b.step("bench", "Compare raw and typed SQLite inserts").dependOn(&b.addRunArtifact(bench).step);

@@ -653,3 +653,55 @@ test "dynamic filters skip absent values and keep parameters bound" {
         try t.expectEqual(c.n, result.rows.len);
     }
 }
+
+test "OTLP observes cursor lifetime and errors without SQL or bind values" {
+    const Capture = struct {
+        var event: orm.Observer.Event = undefined;
+        var calls: usize = 0;
+        fn record(_: ?*anyopaque, e: orm.Observer.Event) void {
+            event = e;
+            calls += 1;
+        }
+    };
+    const observer = orm.Observer{ .io = t.io, .emit = Capture.record };
+    var db = try orm.Db.open(":memory:");
+    defer db.close();
+    db.observer = &observer;
+    try db.exec("CREATE TABLE users(id INTEGER PRIMARY KEY,name TEXT,age INTEGER)");
+    _ = try db.run(U.insert(.sqlite), .{ 1, "secret", null });
+    try t.expectError(error.UniqueViolation, db.run(U.insert(.sqlite), .{ 1, "secret", null }));
+    try t.expect(Capture.event.failed);
+    var cached = try db.prepareRead(U.select(.sqlite, &.{.name}, .id));
+    defer cached.close();
+    var rows = try cached.query(.{1});
+    _ = try rows.next();
+    try t.expectEqual(2, Capture.calls);
+    rows.close();
+    try t.expectEqual(3, Capture.calls);
+    const json = try Capture.event.otlp(t.io, t.allocator);
+    defer t.allocator.free(json);
+    try t.expect(std.mem.find(u8, json, "secret") == null and std.mem.find(u8, json, "SELECT") != null);
+    try t.expect(std.mem.find(u8, json, "users") == null);
+    const parsed = try std.json.parseFromSlice(std.json.Value, t.allocator, json, .{});
+    defer parsed.deinit();
+}
+
+test "fuzz SQLite text binding round trips arbitrary bytes" {
+    const Work = struct {
+        fn check(_: void, smith: *std.testing.Smith) !void {
+            var buf: [512]u8 = undefined;
+            const input = buf[0..smith.slice(&buf)];
+            const db = try orm.Db.open(":memory:");
+            defer db.close();
+            const Q = struct {
+                pub const sql = "SELECT ?";
+                pub const Args = @Tuple(&.{[]const u8});
+                pub const Row = struct { data: []const u8 };
+            };
+            var rows = try db.query(Q, .{input});
+            defer rows.close();
+            try t.expectEqualStrings(input, (try rows.next()).?.data);
+        }
+    };
+    try t.fuzz({}, Work.check, .{ .corpus = &.{ "", "\x00a\xff", "' OR 1=1 --", "한글" } });
+}
