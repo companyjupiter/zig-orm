@@ -84,6 +84,7 @@ fn bind(stmt: *Statement, i: u64, value: anytype) !void {
 }
 fn compile(self: Db, comptime P: type) !*Statement {
     if (P.dialect != .duckdb) @compileError("expected DuckDB plan");
+    if (comptime std.mem.findScalar(u8, P.sql, 0) != null) return error.InvalidSql;
     var stmt: ?*Statement = null;
     errdefer duckdb_destroy_prepare(&stmt);
     if (duckdb_prepare(self.connection, P.sql.ptr, &stmt) != 0) {

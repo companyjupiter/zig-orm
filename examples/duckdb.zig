@@ -4,6 +4,7 @@ const Items = orm.Model("items", struct { id: i64, label: []const u8, score: ?f6
 pub fn main() !void {
     var db = try orm.DuckDb.open(":memory:");
     defer db.close();
+    try @import("plan_text.zig").verify(db, .duckdb);
     var diagnostic: orm.Diagnostic = .{};
     db.diagnostic = &diagnostic;
     _ = try db.run(Items.createTable(.duckdb, .{ .primary_key = &.{.id} }), .{});

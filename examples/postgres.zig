@@ -55,6 +55,7 @@ pub fn main(init: std.process.Init) !void {
     try @import("server.zig").recovery(orm.Postgres, config);
     var db = try orm.Postgres.open(config);
     defer db.close();
+    try @import("plan_text.zig").verify(db, .postgres);
     var diagnostic: orm.Diagnostic = .{};
     db.diagnostic = &diagnostic;
     try @import("joins.zig").verify(db, .postgres);

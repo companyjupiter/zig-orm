@@ -58,6 +58,8 @@ while (try rows.next()) |user| {
 
 ## Before writing data
 
+PostgreSQL and DuckDB reject embedded NUL bytes in custom SQL templates with `error.InvalidSql`. The [regression example](examples/plan_text.zig) verifies that a truncated DELETE cannot discard its WHERE clause. This check applies to SQL text. Supply data through bound parameters.
+
 SQLite custom plans accept one statement. An extra command returns `error.MultipleStatements` before the first statement is stepped. Previously SQLite could execute the first command and silently ignore the rest. Use separate bound plans in a transaction for related writes. Reserve `db.exec` for trusted scripts. See the [SQLite example](examples/users.zig).
 
 - Model fields support `i64`, `f64`, `bool`, `[]const u8` and their optionals. Insert values follow declaration order. Updates take new values first, then conditions. All matching rows can change.
