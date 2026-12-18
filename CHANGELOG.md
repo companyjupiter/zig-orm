@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.0.5
+
+### Faster single reads in PostgreSQL pools
+
+The new opt-in `pool.fetchAll` API requires libpq 14 or later. It sends a bound SELECT and `DISCARD ALL` in separate pipeline segments before waiting for responses. FIFO admission and confirmed session cleanup still apply. An incomplete pipeline retires the connection without replaying the query.
+
+| Server | Workers | End-to-end p99 (ms) | Change | Reads/s |
+|---|---:|---:|---:|---:|
+| PostgreSQL 17.5 | 4 | 0.682 → 0.452 | -33.8% | 8,076 → 13,586 |
+| PostgreSQL 17.5 | 16 | 2.702 → 1.844 | -31.8% | 7,944 → 12,932 |
+
+The comparison uses v1.0.4 `withConnection` → v1.0.5 `pool.fetchAll`. Figures are medians of six alternating runs per path with four connections on local Docker (Apple M5 Pro, Zig 0.17.1 ReleaseSafe). All 576,000 calls completed without errors, rejections or reconnects. Percentages use unrounded values.
+
+Existing callbacks still reset separately. In 12 separate four-worker pairs comparing `withConnection` on both builds, p99 rose from 0.657 to 0.661 ms (+0.5%) and throughput rose from 8,604 to 8,770 reads/s. These local results vary by environment.
+
+### PostgreSQL 단일 조회 성능
+
+libpq 14 이상에서 새 `pool.fetchAll`을 사용하면 조회와 세션 초기화 명령을 연이어 전송합니다. FIFO 순서와 세션 격리를 유지하며, v1.0.4의 기존 콜백 대비 P99가 4스레드에서 33.8%, 16스레드에서 31.8% 감소했습니다. 기존 콜백에는 자동 적용되지 않습니다. 콜백끼리 비교한 별도 4스레드 실험에서 P99는 0.5% 증가했습니다.
+
+### Other changes
+
+- SQLite plans reject extra SQL statements with `error.MultipleStatements` before stepping the first statement. Use separate bound plans in a transaction for related writes.
+- The Redis prototype applies write conditions and expiration atomically with `setWith`.
+- The load harness can measure pool recovery and tail latency during socket disconnects.
+
+[Usage](https://github.com/companyjupiter/zig-orm/blob/v1.0.5/docs/usage.md#postgresql-pool-reads) · [Individual runs and methodology](https://github.com/companyjupiter/zig-orm/blob/v1.0.5/docs/performance.md#postgresql-single-read-pipeline) · [한국어 성능 결과](https://github.com/companyjupiter/zig-orm/blob/v1.0.5/README.ko.md)
+
 ## 1.0.4
 
 ### PostgreSQL and MariaDB pool latency

@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.0.4 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.4) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
+[v1.0.5 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.5) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
 
 [결과 소유권과 DB 운영](docs/usage.md) · [성능 측정](docs/performance.md) · [마이그레이션](docs/migrations.md) · [개발 도구](docs/developer.md) · [관측과 부하 검사](docs/observability.md)
 
@@ -76,7 +76,7 @@ sh check-types.sh
 zig build example
 ```
 
-## PostgreSQL 단일 조회 성능 (main)
+## PostgreSQL 단일 조회 성능 (v1.0.5)
 
 연결 4개를 공유하는 풀에서 매개변수가 있는 SELECT 한 건을 실행했습니다. 새 [`pool.fetchAll`](docs/usage.md#postgresql-pool-reads)은 조회 응답을 기다리지 않고 `DISCARD ALL`을 전송합니다. FIFO 순서와 세션 초기화 확인을 유지합니다. libpq 14 이상이 필요하며 기존 `withConnection`에는 자동 적용되지 않습니다.
 

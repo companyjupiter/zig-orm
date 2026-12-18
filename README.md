@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.0.4 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.4) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[v1.0.5 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.5) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 [Owned results and operations](docs/usage.md) · [Benchmarks](docs/performance.md) · [Migrations](docs/migrations.md) · [Developer tools](docs/developer.md) · [Observability](docs/observability.md)
 
@@ -88,7 +88,7 @@ sh check-types.sh
 zig build example
 ```
 
-## Single PostgreSQL reads on main
+## Single PostgreSQL reads in v1.0.5
 
 For one bound SELECT, [`pool.fetchAll`](docs/usage.md#postgresql-pool-reads) sends `DISCARD ALL` before waiting for the read response. FIFO admission and confirmed session reset still apply. This opt-in API requires libpq 14+. Existing `withConnection` callbacks keep their separate reset.
 

@@ -330,7 +330,7 @@ The new [pool.fetchAll](usage.md#postgresql-pool-reads) overlaps the two exchang
 | PostgreSQL 17.5 | 16 | v1.0.4 | 2.651, 2.916, 2.915, 2.754, 2.541, 2.424 | 2.05042 | 0.40948 | 0.38875 |
 | PostgreSQL 17.5 | 16 | pool.fetchAll | 1.609, 1.853, 2.468, 2.105, 1.545, 1.835 | — | — | — |
 
-Use the [server build](#server-pool-load) with Zig 0.17.1 ReleaseSafe, libpq 16 and the standard PostgreSQL 17.5 Docker fixture over loopback (Apple M5 Pro, macOS 26.7.3). Run A (v1.0.4) and B (main with ORM_PG_PIPELINE=1) in the same container before cleanup in order AB, BA, AB, BA, AB, BA. Each uses four managed connections, a 10 s wait limit and the same bound `SELECT $1::text`. Start with 16 workers then four. The README reports medians from unrounded observations.
+Use the [server build](#server-pool-load) with Zig 0.17.1 ReleaseSafe, libpq 16 and the standard PostgreSQL 17.5 Docker fixture over loopback (Apple M5 Pro, macOS 26.7.3). Run A (v1.0.4) and B (v1.0.5 with ORM_PG_PIPELINE=1) in the same container before cleanup in order AB, BA, AB, BA, AB, BA. Each uses four managed connections, a 10 s wait limit and the same bound `SELECT $1::text`. Start with 16 workers then four. The README reports medians from unrounded observations.
 
 ```sh
 ORM_PG_PIPELINE=1 ORM_LOAD_WORKERS=16 ORM_ITERATIONS=2000 ORM_SOAK_CYCLES=100 sh examples/check-postgres.sh
@@ -344,7 +344,7 @@ Unset ORM_PG_PIPELINE for both builds. The first six pairs showed a 2.9% p99 inc
 | Server | Workers | Build | Individual p99 values (ms) | Checkout p99 | Read p99 | Return p99 |
 |---|---:|---|---|---:|---:|---:|
 | PostgreSQL 17.5 | 4 | v1.0.4 | 0.818, 0.697, 0.738, 0.684, 0.678, 0.636, 0.691, 0.585, 0.538, 0.535, 0.559, 0.552 | 0.00029 | 0.37004 | 0.34908 |
-| PostgreSQL 17.5 | 4 | main | 0.679, 0.748, 0.721, 0.713, 0.667, 0.708, 0.654, 0.638, 0.613, 0.560, 0.572, 0.585 | 0.00033 | 0.37104 | 0.35042 |
+| PostgreSQL 17.5 | 4 | v1.0.5 | 0.679, 0.748, 0.721, 0.713, 0.667, 0.708, 0.654, 0.638, 0.613, 0.560, 0.572, 0.585 | 0.00033 | 0.37104 | 0.35042 |
 
 v1.0.4에서는 조회 응답을 받은 뒤에야 세션 초기화를 시작했습니다. 연결 네 개를 16스레드가 공유하면 이 시간이 대기자에게도 영향을 줍니다. 단일 조회 API는 두 명령을 연이어 보내고 초기화까지 확인한 후 연결을 넘깁니다. 기존 콜백의 4스레드 대조 실험은 첫 6회에서 P99가 2.9% 증가했고, 추가 6회를 포함하면 0.5% 증가했습니다. 로컬 환경의 편차가 있어 모든 실행에서 같은 결과를 보장하지 않습니다.
 
