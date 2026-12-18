@@ -58,6 +58,8 @@ while (try rows.next()) |user| {
 
 ## Before writing data
 
+SQLite `run` and `prepareWrite` return zero for table and index creation even immediately after an insert. The [users example](examples/users.zig) checks both counts. Trigger writes are excluded from the direct row count.
+
 SQLite, PostgreSQL, DuckDB, MySQL and MariaDB reject embedded NUL bytes in custom SQL templates with `error.InvalidSql`. MySQL and MariaDB also reject them in raw exec statements, including comments. Binary values bound through Connector/C can still contain zeros. The [regression example](examples/plan_text.zig) verifies that a truncated DELETE cannot discard its WHERE clause. This check applies to SQL text. Supply data through bound parameters.
 
 SQLite custom plans accept one statement. An extra command returns `error.MultipleStatements` before the first statement is stepped. Previously SQLite could execute the first command and silently ignore the rest. Use separate bound plans in a transaction for related writes. Reserve `db.exec` for trusted scripts. See the [SQLite example](examples/users.zig).
