@@ -14,5 +14,12 @@ pub fn build(b: *std.Build) void {
     });
     exe.root_module.addImport("orm", dep.module("orm"));
     b.installArtifact(exe);
+    const contract = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/compat.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    contract.root_module.addImport("orm", dep.module("orm"));
+    b.step("test", "Run the 1.x compatibility contract").dependOn(&b.addRunArtifact(contract).step);
     b.step("run", "Read a user from SQLite").dependOn(&b.addRunArtifact(exe).step);
 }
