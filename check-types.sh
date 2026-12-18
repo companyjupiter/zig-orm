@@ -101,3 +101,5 @@ check '_ = U.deleteVersioned(.postgres,&.{},.id);' 'write requires at least one 
 check '_ = U.deleteVersioned(.sqlite,&.{.id},.id);' 'revision cannot replace a write key'
 check '_ = U.deleteVersioned(.mysql,&.{.id},.name);' 'revision requires a non-nullable i64'
 check 'const db: orm.Db = undefined; const W=struct{fn run(_:orm.Db,_:void)!void{}}; try db.savepoint("bad;name",{},W.run);' 'invalid SQL identifier'
+check 'const db: orm.Db = undefined; _ = try U.search(db,@import("std").heap.page_allocator,.sqlite,&.{.id},.{.bind_limit=true},.{});' 'search requires one optional value per filter followed by all bound pagination arguments'
+check 'const db: orm.Db = undefined; _ = try U.search(db,@import("std").heap.page_allocator,.sqlite,&.{.id},.{.bind_limit=true},.{-1});' "type 'u32' cannot represent"
