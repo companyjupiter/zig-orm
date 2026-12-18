@@ -74,6 +74,7 @@ pub fn select(comptime M: type, comptime d: Dialect, comptime sql: []const u8) t
             const col = p.field(M.Field);
             p.space();
             const Op = @FieldType(M.Filter, "op");
+            const negate = p.accept("NOT");
             var list_size: usize = 0;
             const op: Op = if (p.accept("IN")) blk: {
                 if (!p.take("(")) @compileError("expected opening parenthesis after IN");
@@ -92,7 +93,7 @@ pub fn select(comptime M: type, comptime d: Dialect, comptime sql: []const u8) t
             } else if (p.accept("LIKE")) blk: {
                 p.parameter();
                 break :blk .like;
-            } else if (p.accept("IS")) blk: {
+            } else if (negate) @compileError("expected IN, BETWEEN or LIKE after NOT") else if (p.accept("IS")) blk: {
                 const token = p.word();
                 if (std.ascii.eqlIgnoreCase(token, "NULL")) break :blk .is_null;
                 if (!std.ascii.eqlIgnoreCase(token, "NOT")) @compileError("expected NULL or NOT NULL");
@@ -105,7 +106,7 @@ pub fn select(comptime M: type, comptime d: Dialect, comptime sql: []const u8) t
             };
             var closes: usize = 0;
             while (p.take(")")) closes += 1;
-            filters[used] = .{ .field = col, .op = op, .list_size = list_size, .connector = connector, .open_groups = opens, .close_groups = closes };
+            filters[used] = .{ .field = col, .op = op, .negate = negate, .list_size = list_size, .connector = connector, .open_groups = opens, .close_groups = closes };
             used += 1;
             p.space();
             if (p.rest.len == 0) break;

@@ -809,3 +809,20 @@ test "checked list parentheses and BETWEEN do not consume logical grouping" {
     try t.expectEqual(2, (try rows.next()).?.id);
     try t.expect(try rows.next() == null);
 }
+
+test "negated filters preserve parameter order and SQL null semantics" {
+    const P = U.checkedSelect(.postgres, "SELECT id FROM users WHERE (id NOT IN (?,?) AND age not between ? AND ?) OR name NOT LIKE ?");
+    try t.expectEqualStrings("SELECT \"id\" FROM \"users\" WHERE (\"id\" NOT IN ($1, $2) AND \"age\" NOT BETWEEN $3 AND $4) OR \"name\" NOT LIKE $5", P.sql);
+    try t.expect(P.Args == @Tuple(&.{ i64, i64, i64, i64, []const u8 }));
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    _ = try db.run(U.createTable(.sqlite, .{}), .{});
+    _ = try db.run(U.insertMany(.sqlite, 4), .{ 1, "Ada", null, 2, "Bob", 18, 3, "Cal", 25, 4, "Dan", 31 });
+    const Q = U.find(.sqlite, &.{.id}, .{ .filters = &.{.{ .field = .age, .op = .between, .negate = true }} });
+    var rows = try db.query(Q, .{ 18, 25 });
+    defer rows.close();
+    try t.expectEqual(4, (try rows.next()).?.id);
+    try t.expect(try rows.next() == null);
+    try t.expect(!try U.exists(db, .sqlite, .{ .filters = &.{.{ .field = .id, .op = .in_list, .list_size = 4, .negate = true }} }, .{ 1, 2, 3, 4 }));
+    try t.expect(!try U.exists(db, .sqlite, .{ .filters = &.{.{ .field = .name, .op = .like, .negate = true }} }, .{"%"}));
+}

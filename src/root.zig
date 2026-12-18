@@ -337,6 +337,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             field: Field,
             op: enum { eq, ne, lt, lte, gt, gte, is_null, is_not_null, like, between, in_list } = .eq,
             list_size: usize = 0,
+            negate: bool = false,
         };
         pub const Options = struct {
             filters: []const Filter = &.{},
@@ -438,6 +439,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 if (filter.close_groups > depth) @compileError("unexpected closing parenthesis");
                 depth -= filter.close_groups;
                 const separator = if (i == 0) " WHERE " else if ((filter.connector orelse options.combine) == .all) " AND " else " OR ";
+                if (filter.negate and filter.op != .between and filter.op != .in_list and filter.op != .like) @compileError("negate requires IN, BETWEEN or LIKE");
                 const operator = switch (filter.op) {
                     .between => " BETWEEN ",
                     .in_list => " IN (",
@@ -453,7 +455,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 };
                 sql = sql ++ separator;
                 for (0..filter.open_groups) |_| sql = sql ++ "(";
-                sql = sql ++ d.quote(field) ++ operator;
+                sql = sql ++ d.quote(field) ++ (if (filter.negate) " NOT" else "") ++ operator;
                 if (filter.op != .is_null and filter.op != .is_not_null) {
                     const count_args = switch (filter.op) {
                         .between => 2,

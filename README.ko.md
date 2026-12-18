@@ -59,7 +59,7 @@ SQLite 사용자 정의 쿼리에는 문장 하나만 넣으세요. 이전에는
 
 `try Users.exists(db, .sqlite, .{ .filters = &.{.{ .field = .id }} }, .{id})`로 일치하는 행이 있는지 확인합니다. [공통 예제](examples/joins.zig)는 NULL 조건과 ID를 조합합니다. count처럼 정렬과 페이지 제한은 무시하며 상수 하나만 LIMIT 1로 조회한 뒤 커서를 닫습니다. 이후 별도 쓰기 작업의 일관성은 제약 조건이나 트랜잭션으로 보장하세요.
 
-[checkedSelect 예제](examples/joins.zig)에서 `IN (?, ?)`, `BETWEEN ? AND ?`, `LIKE ?`를 조합할 수 있습니다. 물음표마다 왼쪽부터 값을 하나씩 전달하세요. 예를 들어 `id IN (?, ?) AND name LIKE ?`에는 `.{ 1, 2, "A%" }`을 전달합니다.
+[checkedSelect 예제](examples/joins.zig)에서 `IN (?, ?)`, `BETWEEN ? AND ?`, `LIKE ?`를 조합할 수 있습니다. 제외 조건은 `NOT IN`, `NOT BETWEEN`, `NOT LIKE` 또는 필터의 `.negate = true`로 지정합니다. NULL인 행도 포함하려면 `OR bio IS NULL`처럼 명시하세요. 물음표마다 왼쪽부터 값을 하나씩 전달하세요. 예를 들어 `id IN (?, ?) AND name LIKE ?`에는 `.{ 1, 2, "A%" }`을 전달합니다.
 
 ## 지원 범위와 테스트
 
