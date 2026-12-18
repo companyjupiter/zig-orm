@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.0.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
+[v1.0.1 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.1) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
 
 [결과 소유권과 DB 운영](docs/usage.md) · [성능 측정](docs/performance.md) · [마이그레이션](docs/migrations.md) · [개발 도구](docs/developer.md) · [관측과 부하 검사](docs/observability.md)
 
@@ -88,7 +88,7 @@ Apple M5 Pro, macOS 26.7.3, Zig 0.17.1, ReleaseSafe 환경에서 다른 빌드�
 
 Debug 테스트 48개와 SQLite 텍스트 바인딩 퍼징 10,005회에서 실패가 없었습니다. [측정 재현 방법](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.0) · [릴리스 검증 및 발행 8개 작업 통과](https://github.com/companyjupiter/zig-orm/actions/runs/50196040974)
 
-## 연결 풀 수정 후 성능 (main)
+## v1.0.1 연결 풀 성능
 
 반환된 연결을 가장 오래 기다린 요청에 예약하도록 수정했습니다. MariaDB 16스레드 재현 검사에서 풀 진입 제한을 100ms로 설정했을 때 **16,000건 중 진입 실패가 391건에서 0건으로 줄었습니다**. 호출 전체의 p99는 100.22ms에서 11.04ms로 줄었습니다. 이전 10초 제한 검사에서 발생했던 오류 1건은 종류가 기록되지 않아 같은 원인인지 확인할 수 없습니다.
 

@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.0.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[v1.0.1 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.1) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 [Owned results and operations](docs/usage.md) · [Benchmarks](docs/performance.md) · [Migrations](docs/migrations.md) · [Developer tools](docs/developer.md) · [Observability](docs/observability.md)
 
@@ -100,7 +100,7 @@ One run on Apple M5 Pro, macOS 26.7.3, Zig 0.17.1, ReleaseSafe, with other build
 
 All 48 Debug tests passed. The SQLite text binding fuzz target completed 10,005 runs without failure. [Reproduce the measurements](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.0) · [All 8 release jobs passed](https://github.com/companyjupiter/zig-orm/actions/runs/50196040974)
 
-## Connection pool results on main
+## v1.0.1 connection pool results
 
 The pool now reserves returned connections for the oldest queued caller. In a 16-worker MariaDB stress test with a 100 ms admission deadline, **rejections fell from 391 to zero in 16,000 attempts**. End-to-end p99 fell from 100.22 ms to 11.04 ms. The earlier failure under the 10-second deadline had no recorded error type, so its cause remains unknown.
 
