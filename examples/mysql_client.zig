@@ -5,6 +5,7 @@ pub fn main(init: std.process.Init) !void {
     const port = try std.fmt.parseInt(u16, init.environ_map.get("ORM_PORT") orelse return error.MissingPort, 10);
     const password = try init.arena.allocator().dupeSentinel(u8, init.environ_map.get("ORM_PASSWORD") orelse return error.MissingPassword, 0);
     const config: orm.MySql.PoolConfig = .{ .host = "127.0.0.1", .port = port, .user = "fixture", .database = "fixture", .password = password };
+    try checkPoolReset(init.io, config);
     try @import("server.zig").recovery(orm.MySql, config);
     var db = try orm.MySql.open(config);
     defer db.close();
@@ -96,4 +97,47 @@ fn duplicate(db: orm.MySql, id: i64) !void {
 fn abortEarly(db: orm.MySql, id: i64) !void {
     try insert(db, id);
     try db.exec("ROLLBACK");
+}
+
+fn checkPoolReset(io: std.Io, config: orm.MySql.PoolConfig) !void {
+    const Work = struct {
+        fn dirty(db: orm.MySql, switch_db: bool) !void {
+            try db.exec("SET @pool_private = 42");
+            try db.exec("CREATE TEMPORARY TABLE reset_probe (id INT)");
+            try db.exec("SET NAMES latin1");
+            if (switch_db) try db.exec("USE information_schema");
+        }
+        collation: [128]u8 = undefined,
+        len: usize = 0,
+
+        fn verify(db: orm.MySql, expected: *@This()) !void {
+            const State = struct {
+                pub const dialect = orm.Dialect.mysql;
+                pub const sql = "SELECT DATABASE(), @@character_set_client, @@character_set_connection, @@character_set_results, @@collation_connection, CAST(@pool_private AS CHAR)";
+                pub const Args = struct {};
+                pub const Row = struct { name: []const u8, client: []const u8, connection: []const u8, results: []const u8, collation: []const u8, private: ?[]const u8 };
+            };
+            var rows = try db.query(State, .{});
+            defer rows.close();
+            const state = try rows.next() orelse return error.MissingState;
+            try std.testing.expectEqualStrings("fixture", state.name);
+            for ([_][]const u8{ state.client, state.connection, state.results }) |charset| try std.testing.expectEqualStrings("utf8mb4", charset);
+            try std.testing.expect(state.private == null);
+            if (expected.len == 0) {
+                try std.testing.expect(state.collation.len > 0 and state.collation.len <= expected.collation.len);
+                expected.len = state.collation.len;
+                @memcpy(expected.collation[0..expected.len], state.collation);
+            }
+            try std.testing.expectEqualStrings(expected.collation[0..expected.len], state.collation);
+        }
+    };
+    var pool = try orm.Pool(orm.MySql, 1).initManaged(io, config, 1000);
+    defer pool.deinit();
+    var expected: Work = .{};
+    try pool.withConnection(&expected, Work.verify);
+    for ([_]bool{ false, true, false }) |change| {
+        try pool.withConnection(change, Work.dirty);
+        try pool.withConnection(&expected, Work.verify);
+    }
+    try std.testing.expectEqual(0, pool.stats().reconnects);
 }

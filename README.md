@@ -86,22 +86,33 @@ sh check-types.sh
 zig build example
 ```
 
-## Pool latency on main
+## MySQL pool latency on main
+
+The pool still resets every MySQL 8 session. One check now verifies the database, character sets and collation together. The pool restores settings when they differ. FIFO admission and the single-use rule for reset acknowledgements under 1 ms are unchanged.
+
+| Workers | v1.0.2 p99 | Previous p99 | main p99 | Reduction vs previous | Previous reads/s | main reads/s |
+|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 3.06 ms | 2.66 ms | 1.69 ms | 36.3% | 2,836 | 3,678 |
+| 16 | 9.60 ms | 9.33 ms | 7.95 ms | 14.8% | 2,934 | 3,552 |
+
+Medians of six runs per build on MySQL 8.4.5 in local Docker with four connections. The previous build is `191b1a9`. At 16 workers, p99 for connection return fell from 1.35 to 1.01 ms. Results vary with server settings and workload. [Individual runs and reproduction steps](docs/performance.md#mysql-session-reset)
+
+<details>
+<summary>Earlier pool and release measurements</summary>
+
+## Pool latency on 191b1a9
 
 With four workers and four connections, the queue is usually empty. In v1.0.2 the pool then discarded the server’s reset acknowledgement and probed again on the next checkout. The pool now checks local driver state and reuses an acknowledgement once if it is less than 1 ms old, even without a waiter. FIFO handoff, session reset and probing after 1 ms are unchanged.
 
 **Four workers.** Medians of six local Docker runs per build, 20,000 reads per run. End-to-end latency includes queueing through connection return.
 
-| Engine | v1.0.2 p99 (ms) | main p99 (ms) | Reduction | v1.0.2 reads/s | main reads/s |
+| Engine | v1.0.2 p99 (ms) | 191b1a9 p99 (ms) | Reduction | v1.0.2 reads/s | 191b1a9 reads/s |
 |:---|---:|---:|---:|---:|---:|
 | PostgreSQL 17.5 | 1.146 | 0.814 | 29.0% | 5,732 | 8,246 |
 | MySQL 8.4.5 | 1.938 | 1.673 | 13.7% | 3,328 | 3,940 |
 | MariaDB 11.4.5 | 2.981 | 1.889 | 36.6% | 2,498 | 3,106 |
 
 **Sixteen workers.** Across seven runs of 32,000 reads per build, median p99 went from 2.744 to 2.655 ms on PostgreSQL, 9.51 to 13.63 ms on MySQL and 14.47 to 10.20 ms on MariaDB. In a separate 12-run check per build, MySQL p99 also rose from 6.72 to 7.26 ms. The shorter mixed sweep also showed a higher four-worker p99 on MariaDB. [Individual runs, phase percentiles and reproduction steps](docs/performance.md#immediate-reuse-and-fifo)
-
-<details>
-<summary>Historical release measurements</summary>
 
 ## FIFO pool latency in v1.0.2
 

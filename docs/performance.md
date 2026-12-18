@@ -164,30 +164,30 @@ Apple M5 Pro, macOS 26.7.3, Docker Engine 29.4.0, Zig 0.17.1 ReleaseSafe. All bu
 
 4스레드에서는 실행당 2만 건씩 각 빌드를 6번 측정했습니다. 16스레드에서는 실행당 32,000건씩 세 버전을 3번씩 실행한 뒤 v1.0.2와 수정본을 4번씩 추가 측정했습니다. 시간 단위는 ms입니다. 개별 실행 목록 오른쪽은 실행별 수치의 중앙값입니다. 획득, 조회, 반환 구간의 p99를 더해 전체 p99를 구할 수는 없습니다.
 
-**4 workers.** Each run made 20,000 calls. A = v1.0.2, B = main. Order AB, BA, AB, BA, AB, BA.
+**4 workers.** Each run made 20,000 calls. A = v1.0.2, B = 191b1a9. Order AB, BA, AB, BA, AB, BA.
 
 | Engine | Build | Individual p99 values | p99 | Reads/s | Checkout p99 | Read p99 | Return p99 |
 |:---|:---|:---|---:|---:|---:|---:|---:|
 | PostgreSQL 17.5 | v1.0.2 | 1.085, 1.218, 1.103, 1.188, 1.431, 0.976 | 1.146 | 5,732 | 0.4286 | 0.4387 | 0.4182 |
-| PostgreSQL 17.5 | main | 0.819, 0.771, 0.808, 0.915, 0.956, 0.734 | 0.814 | 8,246 | 0.0003 | 0.4519 | 0.4220 |
+| PostgreSQL 17.5 | 191b1a9 | 0.819, 0.771, 0.808, 0.915, 0.956, 0.734 | 0.814 | 8,246 | 0.0003 | 0.4519 | 0.4220 |
 | MySQL 8.4.5 | v1.0.2 | 2.789, 2.015, 1.822, 1.862, 1.857, 3.249 | 1.938 | 3,328 | 0.3652 | 0.7281 | 1.0108 |
-| MySQL 8.4.5 | main | 2.528, 2.187, 1.777, 1.457, 1.568, 1.376 | 1.673 | 3,940 | 0.0002 | 0.7391 | 1.0220 |
+| MySQL 8.4.5 | 191b1a9 | 2.528, 2.187, 1.777, 1.457, 1.568, 1.376 | 1.673 | 3,940 | 0.0002 | 0.7391 | 1.0220 |
 | MariaDB 11.4.5 | v1.0.2 | 2.574, 3.438, 3.122, 2.922, 3.039, 1.979 | 2.981 | 2,498 | 0.5139 | 1.0764 | 1.4367 |
-| MariaDB 11.4.5 | main | 1.807, 1.708, 1.746, 1.970, 2.018, 2.519 | 1.889 | 3,106 | 0.0004 | 0.8631 | 1.1491 |
+| MariaDB 11.4.5 | 191b1a9 | 1.807, 1.708, 1.746, 1.970, 2.018, 2.519 | 1.889 | 3,106 | 0.0004 | 0.8631 | 1.1491 |
 
-**16 workers.** Each run made 32,000 calls. C = v1.0.1, A = v1.0.2, B = main. First pass CAB, ABC, BCA. The v1.0.1 build provides historical context only.
+**16 workers.** Each run made 32,000 calls. C = v1.0.1, A = v1.0.2, B = 191b1a9. First pass CAB, ABC, BCA. The v1.0.1 build provides historical context only.
 
 | Engine | Build | Individual p99 values | p99 | Reads/s | Checkout p99 | Read p99 | Return p99 |
 |:---|:---|:---|---:|---:|---:|---:|---:|
 | PostgreSQL 17.5 | v1.0.1 | 8.068, 7.588, 5.310 | 7.588 | 4,365 | 6.0663 | 0.6203 | 0.6111 |
 | PostgreSQL 17.5 | v1.0.2 | 3.298, 2.660, 6.740 | 3.298 | 7,242 | 2.4995 | 0.4964 | 0.4761 |
-| PostgreSQL 17.5 | main | 5.407, 3.780, 3.070 | 3.780 | 6,863 | 2.8935 | 0.5608 | 0.5303 |
+| PostgreSQL 17.5 | 191b1a9 | 5.407, 3.780, 3.070 | 3.780 | 6,863 | 2.8935 | 0.5608 | 0.5303 |
 | MySQL 8.4.5 | v1.0.1 | 11.038, 13.796, 18.012 | 13.796 | 2,107 | 9.4454 | 1.0828 | 1.5061 |
 | MySQL 8.4.5 | v1.0.2 | 9.510, 8.318, 8.970 | 8.970 | 2,633 | 6.4633 | 1.0175 | 1.4108 |
-| MySQL 8.4.5 | main | 10.132, 9.435, 13.736 | 10.132 | 2,539 | 7.1694 | 1.0800 | 1.4885 |
+| MySQL 8.4.5 | 191b1a9 | 10.132, 9.435, 13.736 | 10.132 | 2,539 | 7.1694 | 1.0800 | 1.4885 |
 | MariaDB 11.4.5 | v1.0.1 | 19.166, 9.784, 11.894 | 11.894 | 2,361 | 8.5112 | 1.0179 | 1.3641 |
 | MariaDB 11.4.5 | v1.0.2 | 34.197, 20.912, 11.575 | 20.912 | 2,742 | 12.4705 | 1.2485 | 1.7030 |
-| MariaDB 11.4.5 | main | 18.392, 11.992, 8.569 | 11.992 | 2,869 | 7.9269 | 1.0895 | 1.4662 |
+| MariaDB 11.4.5 | 191b1a9 | 18.392, 11.992, 8.569 | 11.992 | 2,869 | 7.9269 | 1.0895 | 1.4662 |
 
 For the final comparison, we repeated BA, AB, BA, AB on fresh fixtures. The next table includes all seven focused runs per build (three above and four repeats). The only pool change affects slots returned without a waiter. Direct handoff under sustained contention follows the v1.0.2 path. We excluded a separate experiment that skipped scans when waiters were present. That variant raised MySQL median p99 from 7.60 to 10.03 ms over four 64,000-call runs per build and was reverted.
 
@@ -196,22 +196,22 @@ For the final comparison, we repeated BA, AB, BA, AB on fresh fixtures. The next
 | Engine | Build | Individual p99 values | p99 | Reads/s | Checkout p99 | Read p99 | Return p99 |
 |:---|:---|:---|---:|---:|---:|---:|---:|
 | PostgreSQL 17.5 | v1.0.2 | 3.298, 2.660, 6.740, 5.517, 2.744, 2.702, 2.740 | 2.744 | 7,504 | 2.0922 | 0.4139 | 0.4052 |
-| PostgreSQL 17.5 | main | 5.407, 3.780, 3.070, 2.621, 2.624, 2.655, 2.638 | 2.655 | 7,605 | 2.0234 | 0.4466 | 0.4095 |
+| PostgreSQL 17.5 | 191b1a9 | 5.407, 3.780, 3.070, 2.621, 2.624, 2.655, 2.638 | 2.655 | 7,605 | 2.0234 | 0.4466 | 0.4095 |
 | MySQL 8.4.5 | v1.0.2 | 9.510, 8.318, 8.970, 8.211, 11.789, 15.730, 9.978 | 9.510 | 2,574 | 6.9787 | 1.0461 | 1.4365 |
-| MySQL 8.4.5 | main | 10.132, 9.435, 13.736, 8.041, 13.631, 13.741, 14.654 | 13.631 | 2,539 | 8.9097 | 1.2349 | 1.7202 |
+| MySQL 8.4.5 | 191b1a9 | 10.132, 9.435, 13.736, 8.041, 13.631, 13.741, 14.654 | 13.631 | 2,539 | 8.9097 | 1.2349 | 1.7202 |
 | MariaDB 11.4.5 | v1.0.2 | 34.197, 20.912, 11.575, 9.477, 12.648, 14.977, 14.468 | 14.468 | 2,698 | 9.3798 | 1.1933 | 1.6450 |
-| MariaDB 11.4.5 | main | 18.392, 11.992, 8.569, 7.706, 9.042, 12.695, 10.199 | 10.199 | 2,735 | 6.7176 | 0.9770 | 1.3291 |
+| MariaDB 11.4.5 | 191b1a9 | 18.392, 11.992, 8.569, 7.706, 9.042, 12.695, 10.199 | 10.199 | 2,735 | 6.7176 | 0.9770 | 1.3291 |
 
 ### MySQL follow-up
 
-With 16 workers, 1,000 calls per worker and the same four connections, we alternated AB and BA six times on a fresh MySQL fixture. Median end-to-end p99 was 8.0% higher on main. Checkout p99 was higher while read and return p99 were similar. The measurements do not establish why this difference persisted under contention. FIFO order is tested separately.
+With 16 workers, 1,000 calls per worker and the same four connections, we alternated AB and BA six times on a fresh MySQL fixture. Median end-to-end p99 was 8.0% higher on 191b1a9. Checkout p99 was higher while read and return p99 were similar. The measurements do not establish why this difference persisted under contention. FIFO order is tested separately.
 
 별도 MySQL 컨테이너에서 스레드당 1,000건씩 AB, BA 순서를 6번 반복했습니다. 수정본의 전체 p99 중앙값은 8.0% 높았습니다. 획득 구간 p99가 늘었고 조회와 반환 구간 p99는 비슷했습니다. 이 결과만으로 차이가 발생한 원인을 확정할 수는 없습니다.
 
 | Engine | Build | Individual p99 values | p99 | Reads/s | Checkout p99 | Read p99 | Return p99 |
 |:---|:---|:---|---:|---:|---:|---:|---:|
 | MySQL 8.4.5 | v1.0.2 | 6.730, 8.458, 7.345, 6.685, 6.706, 6.644, 7.734, 6.343, 6.925, 7.225, 6.715, 6.646 | 6.723 | 3,100 | 5.0280 | 0.8251 | 1.1227 |
-| MySQL 8.4.5 | main | 7.257, 7.600, 6.495, 6.969, 6.652, 10.358, 7.262, 6.472, 6.783, 7.983, 8.030, 8.076 | 7.259 | 3,074 | 5.2248 | 0.8216 | 1.1169 |
+| MySQL 8.4.5 | 191b1a9 | 7.257, 7.600, 6.495, 6.969, 6.652, 10.358, 7.262, 6.472, 6.783, 7.983, 8.030, 8.076 | 7.259 | 3,074 | 5.2248 | 0.8216 | 1.1169 |
 
 ### Original mixed workload
 
@@ -222,20 +222,20 @@ Before profiling individual phases we ran the unmodified v1.0.2 harness on both 
 | Engine (4 workers) | Build | Individual p99 values | p99 | Reads/s |
 |:---|:---|:---|---:|---:|
 | PostgreSQL 17.5 | v1.0.2 | 1.044, 1.027, 1.021, 1.183 | 1.035 | 5,500 |
-| PostgreSQL 17.5 | main | 0.709, 0.767, 0.798, 0.773 | 0.770 | 7,584 |
+| PostgreSQL 17.5 | 191b1a9 | 0.709, 0.767, 0.798, 0.773 | 0.770 | 7,584 |
 | MySQL 8.4.5 | v1.0.2 | 2.205, 3.860, 3.804, 2.144 | 3.004 | 2,320 |
-| MySQL 8.4.5 | main | 2.761, 3.298, 1.962, 2.483 | 2.622 | 2,630 |
+| MySQL 8.4.5 | 191b1a9 | 2.761, 3.298, 1.962, 2.483 | 2.622 | 2,630 |
 | MariaDB 11.4.5 | v1.0.2 | 3.030, 2.399, 2.405, 2.171 | 2.402 | 2,477 |
-| MariaDB 11.4.5 | main | 8.238, 4.975, 1.888, 4.106 | 4.541 | 2,820 |
+| MariaDB 11.4.5 | 191b1a9 | 8.238, 4.975, 1.888, 4.106 | 4.541 | 2,820 |
 
 | Engine (16 workers) | Build | Individual p99 values | p99 | Reads/s |
 |:---|:---|:---|---:|---:|
 | PostgreSQL 17.5 | v1.0.2 | 2.828, 2.677, 2.626, 2.611 | 2.652 | 7,618 |
-| PostgreSQL 17.5 | main | 3.121, 2.605, 2.669, 3.228 | 2.895 | 7,587 |
+| PostgreSQL 17.5 | 191b1a9 | 3.121, 2.605, 2.669, 3.228 | 2.895 | 7,587 |
 | MySQL 8.4.5 | v1.0.2 | 12.665, 13.311, 7.755, 6.844 | 10.210 | 2,614 |
-| MySQL 8.4.5 | main | 14.365, 10.831, 8.366, 16.631 | 12.598 | 2,675 |
+| MySQL 8.4.5 | 191b1a9 | 14.365, 10.831, 8.366, 16.631 | 12.598 | 2,675 |
 | MariaDB 11.4.5 | v1.0.2 | 14.962, 11.248, 11.469, 9.881 | 11.358 | 2,811 |
-| MariaDB 11.4.5 | main | 10.084, 12.304, 9.248, 10.868 | 10.476 | 2,856 |
+| MariaDB 11.4.5 | 191b1a9 | 10.084, 12.304, 9.248, 10.868 | 10.476 | 2,856 |
 
 ### Reproduce a focused run
 
@@ -254,3 +254,38 @@ Use the [server build instructions](#server-pool-load). For each tag, unpack its
   sh examples/check-client.sh mariadb
 )
 ```
+
+## MySQL session reset
+
+With four connections and 16 workers, a slot stays busy through session cleanup. The previous implementation issued a reset, a database selection and a character set command on each return. On MySQL 8.0.11 through 8.x with a configured database, the new path checks the selected database, client, connection and result character sets and connection collation in one query after reset. A match saves one round trip. A mismatch or unsupported collation variable takes the original restoration path and costs an extra check. Other verification errors discard the slot. MariaDB keeps the existing restoration path.
+
+연결 4개에 스레드 16개로 부하를 주면 세션 복구가 끝날 때까지 뒤의 요청이 기다립니다. 매번 세션을 초기화한 뒤 서버에서 DB, 문자셋과 정렬 규칙을 함께 확인합니다. 설정이 맞으면 서버 왕복이 한 번 줄고, 다르면 기존 복구 절차에 확인 비용이 추가됩니다. FIFO 대기 순서는 바뀌지 않습니다.
+
+### MySQL 8.4.5 results
+
+Apple M5 Pro, macOS 26.7.3, Docker Engine 29.4.0, MariaDB Connector/C 3.4.12, Zig 0.17.1 ReleaseSafe. All builds used the same instrumented load harness and a shared MySQL fixture with a tmpfs data directory. One bound parameter per read over loopback TCP. Each row lists the six end-to-end p99 values in milliseconds, followed by medians. Phase percentiles cannot be added. Reductions use unrounded values.
+
+| Workers | Build | Individual p99 (ms) | p99 (ms) | Checkout p99 (ms) | Read p99 (ms) | Return p99 (ms) | Reads/s |
+|---:|:---|:---|---:|---:|---:|---:|---:|
+| 4 | v1.0.2 | 3.169, 2.496, 2.950, 4.419, 3.841, 2.230 | 3.059 | 0.5478 | 1.136 | 1.573 | 2,482 |
+| 4 | 191b1a9 | 3.236, 2.234, 2.083, 2.538, 2.778, 3.205 | 2.658 | 0.0004 | 1.157 | 1.582 | 2,836 |
+| 4 | main | 2.307, 1.909, 1.677, 1.585, 1.708, 1.568 | 1.692 | 0.0003 | 0.906 | 0.901 | 3,678 |
+| 16 | v1.0.2 | 14.101, 8.023, 11.016, 8.214, 7.920, 10.977 | 9.596 | 7.0226 | 1.012 | 1.415 | 2,929 |
+| 16 | 191b1a9 | 7.706, 12.821, 8.189, 7.931, 10.466, 10.779 | 9.327 | 6.7466 | 0.987 | 1.352 | 2,934 |
+| 16 | main | 6.554, 9.009, 8.763, 5.588, 11.031, 7.139 | 7.951 | 5.7467 | 1.005 | 1.007 | 3,552 |
+
+The earlier 16-worker regression against v1.0.2 did not repeat consistently. In this comparison 191b1a9 already had a slightly lower median than v1.0.2. We isolated an avoidable round trip during return. At 16 workers, the median of mean return times fell from 0.796 to 0.555 ms and checkout p99 fell from 6.75 to 5.75 ms. The updated build had a lower end-to-end p99 than 191b1a9 in four of six 16-worker rounds. The measurements do not establish the cause of every historical spike.
+
+이전 16스레드 검사에서 관찰한 v1.0.2 대비 지연 증가는 이번에는 일관되게 재현되지 않았습니다. 연결 반환 시 불필요한 왕복을 줄인 뒤 반환 시간 평균의 중앙값은 0.796ms에서 0.555ms, 획득 p99는 6.75ms에서 5.75ms로 줄었습니다. 16스레드 전체 p99는 여섯 번 중 네 번 개선됐습니다. 각 구간 p99의 합은 전체 p99가 아닙니다.
+
+### Repeat the comparison
+
+Use the [server build](#server-pool-load) and [focused harness](#reproduce-a-focused-run) with the current `examples/load.zig` copied to both older builds. Set `ORM_WAIT_MS=10000` and `ORM_SOAK_CYCLES=100`. Run 16 workers first with 2,000 calls per worker, then four workers with 4,000 calls each. For the shared fixture add `--tmpfs /var/lib/mysql:rw,size=1g` to the Docker command in `examples/check-client.sh`. Before cleanup, run the three binaries in each order ABC, BCA, CAB, CBA, BAC and ACB with the script’s connection variables. A is v1.0.2, B is 191b1a9, C is the updated MySQL driver on main. Logs use nanoseconds.
+
+세 빌드에 같은 측정 코드를 사용하고 위 순서로 교차 실행했습니다. 실행당 16스레드는 32,000건, 4스레드는 16,000건이며, 36회 총 864,000건에서 오류와 풀 진입 거절은 없었습니다. 임시 메모리 디렉터리를 쓴 로컬 측정으로 운영 DB의 디스크 부하를 포함하지 않습니다.
+
+### Additional checks
+
+The final MySQL build completed a separate 210,000 timed reads (1, 4 and 16 workers, 10,000 per worker) without errors, pool rejections or reconnects. The 16-worker phase measured 8.62 ms p99 at 3,494 reads/s. The subsequent 100,000 single-connection reads left zero outstanding Zig result bytes after each read.
+
+별도 검사에서 최종 빌드는 21만 건을 오류, 진입 거절, 재연결 없이 처리했습니다. 16스레드 구간은 초당 3,494건, p99 8.62ms였습니다. 이후 단일 연결에서 10만 번 조회하며 매번 Zig 결과 할당기에 남은 메모리가 0바이트인지 확인했습니다.

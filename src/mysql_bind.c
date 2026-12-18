@@ -1,5 +1,7 @@
 #include <mysql.h>
+#include <mysqld_error.h>
 #include <stdlib.h>
+#include <string.h>
 
 struct param {
     const void *ptr;
@@ -114,4 +116,34 @@ int orm_timeouts(MYSQL *conn, unsigned int connect_s, unsigned int io_s) {
     return mysql_options(conn, MYSQL_OPT_CONNECT_TIMEOUT, &connect_s) ||
            mysql_options(conn, MYSQL_OPT_READ_TIMEOUT, &io_s) ||
            mysql_options(conn, MYSQL_OPT_WRITE_TIMEOUT, &io_s);
+}
+
+// MySQL 8 can retain both the database and utf8mb4 defaults across RESET.
+// Verify actual server state in one round trip instead of trusting client caches.
+int orm_reset_defaults_match(MYSQL *conn, const char *database) {
+    static const char sql[] =
+        "SELECT DATABASE(), @@character_set_client, @@character_set_connection,"
+        " @@character_set_results, @@collation_connection, @@default_collation_for_utf8mb4";
+    unsigned long version = mysql_get_server_version(conn);
+    if (version < 80011 || version >= 90000 ||
+        strcmp(mysql_character_set_name(conn), "utf8mb4") != 0)
+        return 0;
+    // Compatible servers may not expose the MySQL 8 collation variable.
+    if (mysql_real_query(conn, sql, sizeof(sql) - 1))
+        return mysql_errno(conn) == ER_UNKNOWN_SYSTEM_VARIABLE ? 0 : -1;
+    MYSQL_RES *res = mysql_store_result(conn);
+    if (!res) return -1;
+    MYSQL_ROW row = mysql_fetch_row(res);
+    if (!row || mysql_num_fields(res) != 6 || mysql_num_rows(res) != 1) {
+        mysql_free_result(res);
+        return -1;
+    }
+    int match = row[0] &&
+        strcmp(row[0], database) == 0 &&
+        row[1] && strcmp(row[1], "utf8mb4") == 0 &&
+        row[2] && strcmp(row[2], "utf8mb4") == 0 &&
+        row[3] && strcmp(row[3], "utf8mb4") == 0 &&
+        row[4] && row[5] && strcmp(row[4], row[5]) == 0;
+    mysql_free_result(res);
+    return match;
 }

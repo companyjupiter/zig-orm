@@ -71,9 +71,17 @@ pub fn open(cfg: Config) !Db {
     if (mysql_set_character_set(conn, "utf8mb4") != 0) return error.CharsetFailed;
     return .{ .handle = conn };
 }
+extern fn orm_reset_defaults_match(*Connection, [*:0]const u8) c_int;
 extern fn mysql_select_db(*Connection, [*:0]const u8) c_int;
 pub fn resetSession(self: Db, cfg: Config) !void {
-    if (mysql_reset_connection(self.handle) != 0 or (cfg.database.len != 0 and mysql_select_db(self.handle, cfg.database.ptr) != 0) or mysql_set_character_set(self.handle, "utf8mb4") != 0) return error.ResetFailed;
+    if (mysql_reset_connection(self.handle) != 0) return error.ResetFailed;
+    if (cfg.database.len != 0) {
+        const match = orm_reset_defaults_match(self.handle, cfg.database.ptr);
+        if (match < 0) return error.ResetFailed;
+        if (match == 1) return;
+        if (mysql_select_db(self.handle, cfg.database.ptr) != 0) return error.ResetFailed;
+    }
+    if (mysql_set_character_set(self.handle, "utf8mb4") != 0) return error.ResetFailed;
 }
 pub fn statementTimeout(self: Db, engine: enum { mysql, mariadb }, ms: u32) !void {
     var buf: [96]u8 = undefined;
