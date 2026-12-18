@@ -1,6 +1,6 @@
 const std = @import("std");
 const orm = @import("orm");
-fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect, comptime pipeline: bool) type {
+fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect, comptime pipeline: bool, comptime inject: bool) type {
     return struct {
         const Pool = orm.Pool(Driver, 4);
         const Worker = struct {
@@ -8,6 +8,7 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect, comptime pipeli
             times: []i64,
             phases: ?[]Phase,
             errors: usize = 0,
+            injected: usize = 0,
             gate: *std.atomic.Value(bool),
 
             before_ns: u64 = 0,
@@ -46,11 +47,22 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect, comptime pipeli
                 timing.finished = std.Io.Timestamp.now(timing.io, .awake);
             }
 
+            fn interrupt(db: Driver, _: void) !void {
+                return @import("server.zig").disconnect(db);
+            }
+
             fn run(self: *Worker) void {
                 const io = self.pool.io.?;
                 while (!self.gate.load(.acquire)) std.Thread.yield() catch {};
                 for (self.times, 0..) |*ns, i| {
                     const start = std.Io.Timestamp.now(io, .awake);
+                    if (inject and i % 100 == 49) {
+                        self.pool.withConnection({}, interrupt) catch |err| {
+                            if (err == error.InterruptedWork) self.injected += 1 else self.errors += 1;
+                        };
+                        ns.* = @intCast(start.durationTo(std.Io.Timestamp.now(io, .awake)).toNanoseconds());
+                        continue;
+                    }
                     var timing = Timing{ .io = io };
                     if (if (pipeline) self.pooledRead() else self.pool.withConnection(&timing, timedRead)) {
                         const end = std.Io.Timestamp.now(io, .awake);
@@ -100,19 +112,26 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect, comptime pipeli
             std.mem.sort(i64, samples, {}, std.sort.asc(i64));
             const stats = pool.stats();
             var errors: usize = 0;
+            var injected: usize = 0;
             var before: u64 = 0;
             var query: u64 = 0;
             var after: u64 = 0;
             for (workers[0..n]) |worker| {
+                injected += worker.injected;
                 errors += worker.errors;
                 before += worker.before_ns;
                 query += worker.read_ns;
                 after += worker.after_ns;
             }
-            if (!pipeline and errors == 0) std.debug.print("mean checkout/read/return ns={d}/{d}/{d}\n", .{ before / samples.len, query / samples.len, after / samples.len });
+            if (!inject and !pipeline and errors == 0) std.debug.print("mean checkout/read/return ns={d}/{d}/{d}\n", .{ before / samples.len, query / samples.len, after / samples.len });
             std.debug.print("workers={d} ops={d} ops/s={d} errors={d} p50/p95/p99 ns={d}/{d}/{d}\n", .{ n, samples.len, @divTrunc(@as(i96, samples.len) * 1_000_000_000, elapsed), errors, samples[(samples.len * 50 - 1) / 100], samples[(samples.len * 95 - 1) / 100], samples[(samples.len * 99 - 1) / 100] });
             std.debug.print("max_ns={d} rejected={d} failures={d} reconnects={d}\n", .{ samples[samples.len - 1], stats.rejected, stats.failures, stats.reconnects });
-            if (errors != 0 or stats.acquired != samples.len or stats.active != 0 or stats.waiting != 0 or stats.failures != 0 or stats.rejected != 0) return error.InvalidStats;
+            if (inject) {
+                std.debug.print("injected disconnects={d}\n", .{injected});
+                if (injected != n * (iterations / 100) or stats.reconnects != injected) return error.RecoveryMismatch;
+                try pool.withConnection(std.heap.page_allocator, Worker.read);
+            }
+            if (errors != 0 or stats.acquired != samples.len or stats.active != 0 or stats.waiting != 0 or stats.failures != injected or stats.rejected != 0) return error.InvalidStats;
             if (phases) |data| {
                 // Reuse the latency buffer only after reporting the end-to-end distribution.
                 inline for (comptime std.meta.fieldNames(Worker.Phase)) |name| {
@@ -125,16 +144,24 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect, comptime pipeli
     };
 }
 pub fn run(init: std.process.Init, comptime Driver: type, config: anytype, comptime dialect: orm.Dialect) !void {
-    const Test = Load(Driver, dialect, false);
+    const Test = Load(Driver, dialect, false, false);
     const iters = try std.fmt.parseInt(u32, init.environ_map.get("ORM_ITERATIONS") orelse "1000", 10);
     if (iters == 0 or iters > 1_000_000) return error.InvalidIterations;
     const wait_ms = try std.fmt.parseInt(u32, init.environ_map.get("ORM_WAIT_MS") orelse "10000", 10);
+    if (dialect != .sqlite and init.environ_map.get("ORM_DISCONNECT_SWEEP") != null) {
+        if (iters % 100 != 0 or init.environ_map.get("ORM_LOAD_WORKERS") != null or init.environ_map.get("ORM_PG_PIPELINE") != null) return error.InvalidDisconnectSweep;
+        inline for (.{ false, true }) |inject| {
+            std.debug.print("{s} disconnects={}\n", .{ @tagName(dialect), inject });
+            for ([_]usize{ 1, 4, 16 }) |n| try Load(Driver, dialect, false, inject).measure(init.io, config, n, iters, wait_ms, false);
+        }
+        return;
+    }
     if (init.environ_map.get("ORM_LOAD_WORKERS")) |raw| {
         const workers = try std.fmt.parseInt(usize, raw, 10);
         if (workers == 0 or workers > 16) return error.InvalidWorkers;
         if (dialect == .postgres and init.environ_map.get("ORM_PG_PIPELINE") != null) {
             std.debug.print("PostgreSQL pool.fetchAll\n", .{});
-            try Load(Driver, dialect, true).measure(init.io, config, workers, iters, wait_ms, false);
+            try Load(Driver, dialect, true, false).measure(init.io, config, workers, iters, wait_ms, false);
         } else try Test.measure(init.io, config, workers, iters, wait_ms, true);
     } else {
         for ([_]usize{ 1, 4, 16 }) |n| try Test.measure(init.io, config, n, iters, wait_ms, false);
