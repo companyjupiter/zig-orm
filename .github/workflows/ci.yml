@@ -53,6 +53,7 @@ jobs:
           sh check-types.sh
           python3 -B tools/test_migrate.py
           sh examples/check-dev.sh
+          ORM_SECONDS=3 sh examples/check-mixed.sh
           zig build example board
           python3 examples/board/server.py --test
           zig build bench -Doptimize=ReleaseFast

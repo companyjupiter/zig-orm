@@ -52,6 +52,9 @@ pub fn build(b: *std.Build) void {
     const board = b.addExecutable(.{ .name = "board", .root_module = b.createModule(.{ .root_source_file = b.path("examples/board/store.zig"), .target = target, .optimize = optimize }) });
     board.root_module.addImport("orm", orm);
     b.step("board", "Build the SQLite users and posts example").dependOn(&b.addInstallArtifact(board, .{}).step);
+    const mixed = b.addExecutable(.{ .name = "orm-mixed", .root_module = b.createModule(.{ .root_source_file = b.path("examples/mixed.zig"), .target = target, .optimize = optimize }) });
+    mixed.root_module.addImport("orm", orm);
+    b.step("mixed", "Build the persistent mixed workload").dependOn(&b.addInstallArtifact(mixed, .{}).step);
     const soak = b.addExecutable(.{ .name = "orm-soak", .root_module = b.createModule(.{ .root_source_file = b.path("examples/soak.zig"), .target = target, .optimize = optimize }) });
     soak.root_module.addImport("orm", orm);
     b.step("soak", "Check SQLite resource cleanup").dependOn(&b.addRunArtifact(soak).step);

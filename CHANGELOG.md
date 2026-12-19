@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0
+
+### Persistent mixed-workload checks
+
+Run `ORM_SECONDS=86400 sh examples/check-mixed.sh` for a day of paced SQLite writes, reads and reopen checks. CI runs a short smoke test. A completed 120-second run verified 97,000 writes and 388,000 reads plus the final reopen. A separate 100,000-cycle resource test found no outstanding result allocations or statements. The 24-hour run was still in progress at publication.
+
+[Runbook](https://github.com/companyjupiter/zig-orm/blob/v1.2.0/docs/reliability.md) · SQLite 혼합 부하와 파일 재열기 검증을 추가했습니다. 24시간 검사는 완료된 단기 결과와 구분했습니다.
+
 ## 1.1.0
 
 ### Install from a release and build a small API
