@@ -33,6 +33,9 @@ The [server benchmarks](performance.md) cover PostgreSQL, MariaDB and MySQL. [Re
 | 1.9.0 | Server buffers | Three engine fixtures and allocation checks |
 | 1.10.0 | Prometheus and slow callbacks | Label, counter and duration tests |
 | 2.0.0 | [Native local socket reads](native.md) | Async prepared SELECT with three Linux containers |
+| 2.1.0 | [AWS Emulator plans](cloud.md) | Client-side binding on writer and reader endpoints before and after promotion |
+| 2.2.0 | [Native TCP and TLS](native.md#tcp-sessions) | Three engines, two TLS versions, negative trust and password checks |
+| 2.3.0 | [Native writes and pools](native.md#writes-transactions-and-pooling) | Transactions, rollback, resets, checkout timeout and recovery |
 
 ## Follow-up
 

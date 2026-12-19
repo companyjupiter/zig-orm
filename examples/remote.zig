@@ -33,6 +33,7 @@ fn verify(comptime d: orm.Dialect, c: orm.Native.Config, wrong_ca: []const u8, t
         try std.testing.expectEqual(1, result.len);
         try std.testing.expectEqualStrings("hello", result[0].name);
     }
+    try exercise(d, c);
     inline for (.{ "host", "password", "ca_file" }) |field| {
         var bad = c;
         @field(bad, field) = if (comptime std.mem.eql(u8, field, "ca_file")) wrong_ca else "invalid.example";
@@ -45,4 +46,89 @@ fn verify(comptime d: orm.Dialect, c: orm.Native.Config, wrong_ca: []const u8, t
             std.debug.print("rejected " ++ field ++ " {s}\n", .{@errorName(err)});
         }
     }
+}
+
+fn exercise(comptime d: orm.Dialect, c: orm.Native.Config) !void {
+    const Client = orm.Native.Client(d);
+    const M = orm.Model("native_items", struct { id: i64, name: []const u8 });
+    const Get = M.select(d, &.{ .id, .name }, .id);
+    const Work = struct {
+        const Set = struct {
+            pub const dialect = d;
+            pub const sql = if (d == .postgres) "SELECT set_config('application_name', 'pool_private', false)::text" else "SELECT CAST(@orm_probe := 'pool_private' AS CHAR)";
+            pub const Args = @Tuple(&.{});
+            pub const Row = struct { value: []const u8 };
+        };
+        const Check = struct {
+            pub const dialect = d;
+            pub const sql = if (d == .postgres) "SELECT current_setting('application_name')::text" else "SELECT CAST(COALESCE(@orm_probe,'') AS CHAR)";
+            pub const Args = Set.Args;
+            pub const Row = Set.Row;
+        };
+        fn expect(db: Client, id: i64, want: ?[]const u8) !void {
+            var rows: [1]Get.Row = undefined;
+            var bytes: [128]u8 = undefined;
+            const result = try db.fetchInto(Get, .{id}, &rows, &bytes);
+            if (want) |name| {
+                try std.testing.expectEqual(1, result.len);
+                try std.testing.expectEqualStrings(name, result[0].name);
+            } else try std.testing.expectEqual(0, result.len);
+        }
+        fn noop(_: Client, _: void) !void {}
+        fn held(db: Client, pool: *orm.Pool(Client, 2)) !void {
+            try std.testing.expectError(error.Timeout, pool.withConnection({}, noop));
+            try std.testing.expectEqual(1, pool.stats().active);
+            try expect(db, 42, "hello");
+        }
+        fn changes(db: Client, rollback: bool) !void {
+            try std.testing.expectError(error.NestedTransaction, db.transaction({}, noop));
+            try std.testing.expectEqual(1, try db.run(M.insert(d), .{ 43, "Zig's 한글" }));
+            try expect(db, 43, "Zig's 한글");
+            try std.testing.expectEqual(1, try db.run(M.update(d, .name, .id), .{ "updated", 43 }));
+            if (rollback) return error.Stop;
+        }
+        fn dirty(db: Client, _: void) !void {
+            var rows: [1]Set.Row = undefined;
+            var bytes: [128]u8 = undefined;
+            const result = try db.fetchInto(Set, .{}, &rows, &bytes);
+            try std.testing.expectEqualStrings("pool_private", result[0].value);
+        }
+        fn clean(db: Client, _: void) !void {
+            var rows: [1]Set.Row = undefined;
+            var bytes: [128]u8 = undefined;
+            const result = try db.fetchInto(Check, .{}, &rows, &bytes);
+            try std.testing.expect(!std.mem.eql(u8, "pool_private", result[0].value));
+            try expect(db, 43, "updated");
+        }
+        fn conflict(db: Client, _: void) !void {
+            _ = try db.run(M.insert(d), .{ 44, "must roll back" });
+            _ = try db.run(M.insert(d), .{ 42, "duplicate" });
+        }
+        fn fail(db: Client, _: void) !void {
+            try db.transaction({}, conflict);
+        }
+        fn verifyRecovery(db: Client, _: void) !void {
+            try expect(db, 44, null);
+            try std.testing.expectEqual(1, try db.run(M.delete(d, .id), .{43}));
+            try std.testing.expectEqual(0, try db.run(M.delete(d, .id), .{43}));
+        }
+    };
+    const db = try Client.open(c);
+    defer db.close();
+    try std.testing.expectError(error.Stop, db.transaction(true, Work.changes));
+    try Work.expect(db, 43, null);
+    try db.transaction(false, Work.changes);
+    var pool = try orm.Pool(Client, 2).initElastic(c.io, c, .{ .max = 1, .wait_ms = 25 });
+    defer pool.deinit();
+    try pool.withConnection(&pool, Work.held);
+    try std.testing.expectEqual(1, pool.stats().rejected);
+    try std.testing.expectEqual(0, pool.stats().waiting);
+    try pool.withConnection({}, Work.dirty);
+    try pool.withConnection({}, Work.clean);
+    try std.testing.expectEqual(0, pool.stats().reconnects);
+    try std.testing.expectError(error.ServerError, pool.withConnection({}, Work.fail));
+    try pool.withConnection({}, Work.verifyRecovery);
+    try std.testing.expectEqual(1, pool.stats().reconnects);
+    try Work.expect(db, 43, null);
+    try std.testing.expectEqual(0, pool.stats().active);
 }

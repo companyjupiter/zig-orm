@@ -31,6 +31,32 @@ sh examples/check-remote.sh postgres ./remote-probe
 ORM_TLS12=1 sh examples/check-remote.sh postgres ./remote-probe
 ```
 
+## Writes, transactions and pooling
+
+Use `db.run(Users.insert(.postgres), .{ id, name })` for a bound write. INSERT, UPDATE and DELETE plans with a void row type return the affected row count. A single transaction callback runs on one session. Propagate errors from the callback. A business error rolls back. Nested transactions are rejected. A query or transport failure discards the physical connection, rolling back any uncommitted work on a transactional engine. Use InnoDB for MySQL and MariaDB. An uncertain COMMIT response returns CommitOutcomeUnknown. Reconcile state before retrying any write. The driver never replays a callback.
+
+```zig
+const Work = struct {
+    fn insert(conn: Client, id: i64) !void {
+        _ = try conn.run(Users.insert(.postgres), .{ id, "Ada" });
+    }
+    fn lease(conn: Client, id: i64) !void {
+        try conn.transaction(id, insert);
+    }
+};
+var pool = try orm.Pool(Client, 8).initElastic(init.io, cfg, .{
+    .min = 1, .max = 4, .wait_ms = 500, .idle_ms = 30000,
+});
+defer pool.deinit();
+try pool.withConnection(@as(i64, 42), Work.lease);
+```
+
+The native client works with initManaged and initElastic. Keep the configuration strings and allocator alive through deinit. Use a thread-safe allocator for concurrent access. Join workers before deinit. Do not copy, close or retain a borrowed connection. Complete all asynchronous operations before returning. Checkout admission is FIFO for queued callers. The wait deadline covers queueing only. On return PostgreSQL issues DISCARD ALL. MySQL and MariaDB issue COM_RESET_CONNECTION, select the original database and restore utf8mb4. A failed reset retires the connection. The next borrower reconnects with the pool's backoff policy.
+
+The Linux CI probes run PostgreSQL 17.5, MySQL 8.4.5 and MariaDB 11.4.5 on loopback TCP for TLS 1.2 and 1.3. They check affected rows, Unicode parameters, commit visibility, callback rollback, duplicate-key failure, pool timeout and reconnect, and isolation of session variables. Cloud service latency, live Aurora failover and client certificate auth are outside this test.
+
+원격 클라이언트의 run은 INSERT, UPDATE, DELETE 실행 후 영향받은 행 수를 반환합니다. transaction 콜백이 오류를 반환하면 롤백합니다. 연결 오류 시 해당 세션을 폐기하고, COMMIT 결과가 불확실하면 CommitOutcomeUnknown을 반환합니다. 자동으로 쓰기를 반복하지 않으므로 재시도 전에 결과를 확인하세요. 풀에서 빌린 연결은 직접 닫지 말고 비동기 작업을 모두 끝낸 후 반환하세요.
+
 ## Unix sockets
 
 The optional `orm.Native.Postgres` and `orm.Native.MySql` clients use Zig std.Io streams. Each SELECT opens a fresh local Unix socket. PostgreSQL uses Parse, Bind, Describe and Execute with binary parameters and rows. The MySQL protocol uses COM_STMT_PREPARE and COM_STMT_EXECUTE for both MySQL and MariaDB. No C client is linked by the standalone [integration example](../examples/native.zig).

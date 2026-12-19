@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.0
+
+### Native prepared writes, transactions and connection pooling
+
+Native TLS sessions now support bound INSERT, UPDATE and DELETE, transaction callbacks and FIFO managed and elastic pools. Integration checks cover rollback, session isolation, admission timeout and recovery without replay.
+
+세 DB에서 원격 쓰기, 트랜잭션, FIFO 연결 풀을 지원하고 롤백, 세션 격리, 대기 시간 초과와 재연결을 검증했습니다.
+
 ## 2.2.0
 
 ### Native TCP sessions with verified TLS and password authentication

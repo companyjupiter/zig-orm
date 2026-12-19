@@ -156,33 +156,14 @@ pub const Postgres = struct {
                 else => return error.InvalidPacket,
             }
         }
-        const result = try select(r, w, P, args, rows, text);
+        const result = try select(r, w, P, args, rows, text, false);
         try frame(w, 'X', "");
         try w.flush();
         return result;
     }
-    pub fn select(r: *Reader, w: *Writer, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) ![]P.Row {
+    pub fn select(r: *Reader, w: *Writer, comptime P: type, args: P.Args, rows: []P.Row, text: []u8, tx: bool) ![]P.Row {
         if (P.dialect != .postgres or !comptime std.mem.startsWith(u8, P.sql, "SELECT ")) @compileError("expected PostgreSQL SELECT");
-        var scratch: [32768]u8 = undefined;
-        var msg = Writer.fixed(&scratch);
-        const fields = comptime std.meta.fieldNames(P.Args);
-        msg.end = 0;
-        try msg.writeByte(0);
-        try msg.writeAll(P.sql);
-        try msg.writeByte(0);
-        try msg.writeInt(u16, fields.len, .big);
-        inline for (fields) |name| try msg.writeInt(u32, oid(@FieldType(P.Args, name)), .big);
-        try frame(w, 'P', msg.buffered());
-        msg.end = 0;
-        try msg.writeAll("\x00\x00\x00\x01\x00\x01");
-        try msg.writeInt(u16, fields.len, .big);
-        inline for (fields) |name| try put(&msg, @field(args, name));
-        try msg.writeAll("\x00\x01\x00\x01");
-        try frame(w, 'B', msg.buffered());
-        try frame(w, 'D', "P\x00");
-        try frame(w, 'E', "\x00\x00\x00\x00\x00");
-        try frame(w, 'S', "");
-        try w.flush();
+        try execute(w, P, args, true);
         var count: usize = 0;
         var remaining = text;
         var described = false;
@@ -206,12 +187,72 @@ pub const Postgres = struct {
                     complete = true;
                 },
                 'Z' => {
-                    if (!described or !complete or p.len != 1 or try r.takeByte() != 'I') return error.InvalidPacket;
+                    if (!described or !complete or p.len != 1 or try r.takeByte() != @as(u8, if (tx) 'T' else 'I')) return error.InvalidPacket;
                     return rows[0..count];
                 },
                 else => return error.InvalidPacket,
             }
         }
+    }
+    fn execute(w: *Writer, comptime P: type, args: P.Args, comptime read: bool) !void {
+        var scratch: [32768]u8 = undefined;
+        var msg = Writer.fixed(&scratch);
+        const fields = comptime std.meta.fieldNames(P.Args);
+        msg.end = 0;
+        try msg.writeByte(0);
+        try msg.writeAll(P.sql);
+        try msg.writeByte(0);
+        try msg.writeInt(u16, fields.len, .big);
+        inline for (fields) |name| try msg.writeInt(u32, oid(@FieldType(P.Args, name)), .big);
+        try frame(w, 'P', msg.buffered());
+        msg.end = 0;
+        try msg.writeAll("\x00\x00\x00\x01\x00\x01");
+        try msg.writeInt(u16, fields.len, .big);
+        inline for (fields) |name| try put(&msg, @field(args, name));
+        try msg.writeAll("\x00\x01\x00\x01");
+        try frame(w, 'B', msg.buffered());
+        if (read) try frame(w, 'D', "P\x00");
+        try frame(w, 'E', "\x00\x00\x00\x00\x00");
+        try frame(w, 'S', "");
+        try w.flush();
+    }
+    pub fn run(p: *Link, comptime P: type, args: P.Args) !usize {
+        try execute(&p.tls.writer, P, args, false);
+        return finish(&p.tls.reader, p.in_transaction, true);
+    }
+    fn finish(r: *Reader, tx: bool, comptime count_rows: bool) !usize {
+        var count: ?usize = null;
+        while (true) {
+            const f = try packet(r);
+            switch (f.tag) {
+                '1', '2', 'S', 'N', 'T', 'D' => try r.discardAll(f.len),
+                'C' => {
+                    if (f.len < 2 or f.len > 128 or count != null) return error.InvalidPacket;
+                    const tag = try r.take(f.len);
+                    if (tag[tag.len - 1] != 0) return error.InvalidPacket;
+                    if (count_rows) {
+                        const i = std.mem.findScalarLast(u8, tag, ' ') orelse return error.InvalidPacket;
+                        count = try std.fmt.parseInt(usize, tag[i + 1 .. tag.len - 1], 10);
+                    } else count = 0;
+                },
+                'Z' => {
+                    if (f.len != 1 or try r.takeByte() != @as(u8, if (tx) 'T' else 'I')) return error.InvalidTransactionState;
+                    return count orelse error.InvalidPacket;
+                },
+                else => return error.InvalidPacket,
+            }
+        }
+    }
+    pub fn control(p: *Link, comptime sql: []const u8, tx: bool) !void {
+        try frame(&p.tls.writer, 'Q', sql ++ "\x00");
+        try p.tls.writer.flush();
+        _ = try finish(&p.tls.reader, tx, false);
+    }
+    pub fn ping(p: *Link) !void {
+        try control(p, "SELECT 1", false);
+    }
+    pub fn reset(p: *Link, _: Config) !void {
+        try control(p, "DISCARD ALL", false);
     }
 };
 
@@ -310,8 +351,50 @@ pub fn Client(comptime dialect: orm.Dialect) type {
             if (P.dialect != dialect) @compileError("wrong dialect");
             const p = self.link;
             if (p.broken) return error.ConnectionLost;
-            errdefer p.broken = true;
-            return Driver.select(&p.tls.reader, &p.tls.writer, P, args, rows, text);
+            errdefer p.abort();
+            return Driver.select(&p.tls.reader, &p.tls.writer, P, args, rows, text, p.in_transaction);
+        }
+        pub const PoolConfig = Config;
+        pub fn healthy(self: Self) bool {
+            if (self.link.broken or self.link.in_transaction) return false;
+            Driver.ping(self.link) catch return false;
+            return true;
+        }
+        pub fn resetSession(self: Self, c: Config) !void {
+            if (self.link.broken or self.link.in_transaction) return error.ResetFailed;
+            errdefer self.link.abort();
+            try Driver.reset(self.link, c);
+        }
+        pub fn run(self: Self, comptime P: type, args: P.Args) !usize {
+            if (P.dialect != dialect or P.Row != void) @compileError("expected a matching write plan");
+            if (comptime !std.mem.startsWith(u8, P.sql, "INSERT ") and !std.mem.startsWith(u8, P.sql, "UPDATE ") and !std.mem.startsWith(u8, P.sql, "DELETE ")) @compileError("expected INSERT, UPDATE or DELETE");
+            if (self.link.broken) return error.ConnectionLost;
+            errdefer self.link.abort();
+            return Driver.run(self.link, P, args);
+        }
+        pub fn transaction(self: Self, context: anytype, comptime callback: anytype) !void {
+            const p = self.link;
+            if (p.broken) return error.ConnectionLost;
+            if (p.in_transaction) return error.NestedTransaction;
+            Driver.control(p, "BEGIN", true) catch |err| {
+                p.abort();
+                return err;
+            };
+            p.in_transaction = true;
+            defer p.in_transaction = false;
+            callback(self, context) catch |err| {
+                if (!p.broken) Driver.control(p, "ROLLBACK", false) catch {
+                    p.abort();
+                    return error.RollbackFailed;
+                };
+                return err;
+            };
+            if (p.broken) return error.TransactionAborted;
+            Driver.control(p, "COMMIT", false) catch |err| {
+                p.abort();
+                if (err == error.ServerError) return error.TransactionAborted;
+                return error.CommitOutcomeUnknown;
+            };
         }
         pub fn fetchAsync(self: Self, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) !Io.Future(anyerror![]P.Row) {
             const Task = struct {
@@ -325,4 +408,5 @@ pub fn Client(comptime dialect: orm.Dialect) type {
 }
 test {
     _ = Auth;
+    _ = MySql;
 }

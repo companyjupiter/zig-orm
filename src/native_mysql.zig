@@ -44,6 +44,7 @@ fn number(r: *Reader) !usize {
         0...250 => |n| n,
         252 => try r.takeInt(u16, .little),
         253 => try r.takeInt(u24, .little),
+        254 => std.math.cast(usize, try r.takeInt(u64, .little)) orelse return error.Overflow,
         else => error.InvalidPacket,
     };
 }
@@ -87,7 +88,9 @@ fn validateField(bytes: []const u8, comptime T: type) !void {
     const code = try r.takeByte();
     const flags = try r.takeInt(u16, .little);
     if (base(T) == []const u8) {
-        if (code != 253 and code != 254 and code != 252 and code != 15) return error.ColumnType;
+        // MariaDB can label a text expression involving a user variable
+        // as LONG_BLOB. All blob/string variants use length-coded bytes.
+        if (code != 15 and (code < 249 or code > 254)) return error.ColumnType;
     } else if (code != kind(T) or (base(T) == i64 and flags & 32 != 0)) return error.ColumnType;
 }
 fn rowData(bytes: []const u8, comptime Row: type, remaining: *[]u8) !Row {
@@ -160,45 +163,16 @@ pub fn fetchInto(self: Db, comptime P: type, args: P.Args, rows: []P.Row, text: 
         auth = try wire.receive();
     }
     if (auth[0] != 0) return error.UnsupportedAuthentication;
-    const result = try select(wire.r, wire.w, P, args, rows, text);
+    const result = try select(wire.r, wire.w, P, args, rows, text, false);
     wire.seq = 0;
     try wire.send("\x01");
     return result;
 }
-pub fn select(r: *Reader, w: *Writer, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) ![]P.Row {
+pub fn select(r: *Reader, w: *Writer, comptime P: type, args: P.Args, rows: []P.Row, text: []u8, tx: bool) ![]P.Row {
     if ((P.dialect != .mysql and P.dialect != .mariadb) or !comptime std.mem.startsWith(u8, P.sql, "SELECT ")) @compileError("expected MySQL SELECT");
     var wire = Wire{ .r = r, .w = w };
-    var buf: [32768]u8 = undefined;
-    var m = Writer.fixed(&buf);
-    wire.seq = 0;
-    m.end = 0;
-    try m.writeByte(22);
-    try m.writeAll(P.sql);
-    try wire.send(m.buffered());
-    const ok = try wire.receive();
-    if (ok.len < 12 or ok[0] != 0) return error.InvalidPacket;
-    const id = ok[1..5].*;
     const fields = comptime std.meta.fieldNames(P.Row);
-    const names = comptime std.meta.fieldNames(P.Args);
-    if (std.mem.readInt(u16, ok[5..7], .little) != fields.len or std.mem.readInt(u16, ok[7..9], .little) != names.len) return error.ColumnCount;
-    try wire.fields(names.len);
-    try wire.fields(fields.len);
-    wire.seq = 0;
-    m.end = 0;
-    try m.writeByte(23);
-    try m.writeAll(&id);
-    try m.writeAll("\x00\x01\x00\x00\x00");
-    if (names.len != 0) {
-        var nulls: [(names.len + 7) / 8]u8 = @splat(0);
-        inline for (names, 0..) |name, i| {
-            if (@typeInfo(@FieldType(P.Args, name)) == .optional and @field(args, name) == null) nulls[i / 8] |= @as(u8, 1) << (i % 8);
-        }
-        try m.writeAll(&nulls);
-        try m.writeByte(1);
-        inline for (names) |name| try m.writeInt(u16, kind(@FieldType(P.Args, name)), .little);
-        inline for (names) |name| try put(&m, @field(args, name));
-    }
-    try wire.send(m.buffered());
+    const id = try execute(&wire, P, args, fields.len);
     var h = Reader.fixed(try wire.receive());
     if (try number(&h) != fields.len) return error.ColumnCount;
     inline for (fields) |name| try validateField(try wire.receive(), @FieldType(P.Row, name));
@@ -207,7 +181,10 @@ pub fn select(r: *Reader, w: *Writer, comptime P: type, args: P.Args, rows: []P.
     var rest = text;
     while (true) {
         const packet = try wire.receive();
-        if (eof(packet)) break;
+        if (eof(packet)) {
+            try status(std.mem.readInt(u16, packet[3..5], .little), tx);
+            break;
+        }
         if (count == rows.len) return error.RowBufferTooSmall;
         rows[count] = try rowData(packet, P.Row, &rest);
         count += 1;
@@ -282,4 +259,87 @@ pub fn login(p: *Link, c: Link.Config) !void {
         answer = try wire.receive();
     }
     if (answer[0] != 0) return error.AuthenticationFailed;
+}
+
+fn execute(wire: *Wire, comptime P: type, args: P.Args, comptime columns: usize) ![4]u8 {
+    var buf: [32768]u8 = undefined;
+    var m = Writer.fixed(&buf);
+    wire.seq = 0;
+    m.end = 0;
+    try m.writeByte(22);
+    try m.writeAll(P.sql);
+    try wire.send(m.buffered());
+    const ok = try wire.receive();
+    if (ok.len < 12 or ok[0] != 0) return error.InvalidPacket;
+    const id = ok[1..5].*;
+
+    const names = comptime std.meta.fieldNames(P.Args);
+    if (std.mem.readInt(u16, ok[5..7], .little) != columns or std.mem.readInt(u16, ok[7..9], .little) != names.len) return error.ColumnCount;
+    try wire.fields(names.len);
+    try wire.fields(columns);
+    wire.seq = 0;
+    m.end = 0;
+    try m.writeByte(23);
+    try m.writeAll(&id);
+    try m.writeAll("\x00\x01\x00\x00\x00");
+    if (names.len != 0) {
+        var nulls: [(names.len + 7) / 8]u8 = @splat(0);
+        inline for (names, 0..) |name, i| {
+            if (@typeInfo(@FieldType(P.Args, name)) == .optional and @field(args, name) == null) nulls[i / 8] |= @as(u8, 1) << (i % 8);
+        }
+        try m.writeAll(&nulls);
+        try m.writeByte(1);
+        inline for (names) |name| try m.writeInt(u16, kind(@FieldType(P.Args, name)), .little);
+        inline for (names) |name| try put(&m, @field(args, name));
+    }
+    try wire.send(m.buffered());
+
+    return id;
+}
+fn status(flags: u16, tx: bool) !void {
+    if ((flags & 1 != 0) != tx or flags & 8 != 0) return error.InvalidTransactionState;
+}
+fn okPacket(response: []const u8, tx: bool) !usize {
+    var r = Reader.fixed(response);
+    if (try r.takeByte() != 0) return error.InvalidPacket;
+    const count = try number(&r);
+    _ = try number(&r);
+    try status(try r.takeInt(u16, .little), tx);
+    return count;
+}
+pub fn run(p: *Link, comptime P: type, args: P.Args) !usize {
+    var wire = Wire{ .r = &p.tls.reader, .w = &p.tls.writer };
+    const id = try execute(&wire, P, args, 0);
+    const count = try okPacket(try wire.receive(), p.in_transaction);
+    wire.seq = 0;
+    try wire.send(&([_]u8{25} ++ id));
+    return count;
+}
+fn simple(p: *Link, body: []const u8, tx: bool) !void {
+    var wire = Wire{ .r = &p.tls.reader, .w = &p.tls.writer };
+    try wire.send(body);
+    _ = try okPacket(try wire.receive(), tx);
+}
+pub fn control(p: *Link, comptime sql: []const u8, tx: bool) !void {
+    try simple(p, "\x03" ++ sql, tx);
+}
+pub fn ping(p: *Link) !void {
+    try simple(p, "\x0e", false);
+}
+pub fn reset(p: *Link, c: Link.Config) !void {
+    try simple(p, "\x1f", false);
+    var buf: [256]u8 = undefined;
+    try simple(p, try std.fmt.bufPrint(&buf, "\x02{s}", .{c.database}), false);
+    try control(p, "SET NAMES utf8mb4", false);
+}
+
+test "MariaDB length-coded text accepts blob family but rejects numeric metadata" {
+    var metadata: [19]u8 = @splat(0);
+    metadata[6] = 12;
+    for (249..255) |code| {
+        metadata[13] = @intCast(code);
+        try validateField(&metadata, []const u8);
+    }
+    metadata[13] = 8;
+    try std.testing.expectError(error.ColumnType, validateField(&metadata, []const u8));
 }

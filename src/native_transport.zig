@@ -27,6 +27,7 @@ tx: [32768]u8,
 plain_in: [65536]u8,
 plain_out: [16384]u8,
 broken: bool = false,
+in_transaction: bool = false,
 
 pub fn connect(c: Config) !*Link {
     for ([_][]const u8{ c.host, c.user, c.database, c.password }) |v| if (v.len == 0 or std.mem.findScalar(u8, v, 0) != null) return error.InvalidConfig;
@@ -37,6 +38,7 @@ pub fn connect(c: Config) !*Link {
     p.io = c.io;
     p.allocator = c.allocator;
     p.broken = false;
+    p.in_transaction = false;
     const options: Io.net.IpAddress.ConnectOptions = .{ .mode = .stream };
     p.stream = if (c.address) |ip| try (try Io.net.IpAddress.parse(ip, c.port)).connect(c.io, options) else try host.connect(c.io, c.port, options);
     p.raw_r = p.stream.reader(c.io, &p.rx);
@@ -66,9 +68,14 @@ pub fn upgrade(p: *Link, c: Config) !void {
         .write_buffer = &p.plain_out,
     });
 }
+/// Drop a stream on partial replies. Disconnect rolls back open transactions.
+pub fn abort(p: *Link) void {
+    if (!p.broken) p.stream.close(p.io);
+    p.broken = true;
+}
 pub fn close(p: *Link) void {
     const a = p.allocator;
-    p.stream.close(p.io);
+    p.abort();
     std.crypto.secureZero(u8, std.mem.asBytes(p));
     a.destroy(p);
 }
