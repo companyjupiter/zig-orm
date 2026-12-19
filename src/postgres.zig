@@ -408,3 +408,22 @@ pub fn fetchInto(self: Db, comptime P: type, args: P.Args, rows: []P.Row, text: 
     defer cur.close();
     return owned.into(&cur, P, rows, text);
 }
+
+/// Internal transport for explicit AWS Emulator plans only.
+pub fn emulatorRead(self: Db, sql: [:0]const u8, comptime Row: type, rows: []Row, text: []u8) ![]Row {
+    const result = try self.checked(PQexec(self.handle, sql.ptr), 2);
+    defer PQclear(result);
+    const names = comptime std.meta.fieldNames(Row);
+    if (PQnfields(result) != names.len) return error.ColumnCount;
+    const n: usize = @intCast(PQntuples(result));
+    if (n > rows.len) return error.RowBufferTooSmall;
+    var rest = text;
+    for (rows[0..n], 0..) |*row, index| {
+        const i: c_int = @intCast(index);
+        inline for (names, 0..) |name, j| {
+            const value = if (PQgetisnull(result, i, j) != 0) null else PQgetvalue(result, i, j)[0..@intCast(PQgetlength(result, i, j))];
+            @field(row, name) = try @import("emulator.zig").decode(@FieldType(Row, name), value, &rest);
+        }
+    }
+    return rows[0..n];
+}

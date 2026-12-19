@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.0
+
+### AWS Emulator client-side query plans
+
+Explicit typed SELECT binding for simple-protocol endpoints. The local Aurora promotion fixture passed 16 reads. Server-side preparation remains enabled on real engines.
+
+AWS 에뮬레이터 전용 클라이언트 바인딩을 추가하고 승격 전후 16개 조회를 확인했습니다.
+
 ## 2.0.0
 
 ### Pure Zig asynchronous local database reads

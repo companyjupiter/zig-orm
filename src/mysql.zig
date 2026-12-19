@@ -436,3 +436,26 @@ pub fn fetchWithScratch(self: Db, comptime P: type, args: P.Args, rows: []P.Row,
     defer cur.close();
     return owned.into(&cur, P, rows, text);
 }
+
+extern fn mysql_fetch_lengths(*anyopaque) ?[*]const c_ulong;
+/// Internal transport for explicit AWS Emulator plans only.
+pub fn emulatorRead(self: Db, sql: [:0]const u8, comptime Row: type, rows: []Row, text: []u8) ![]Row {
+    if (mysql_real_query(self.handle, sql.ptr, sql.len) != 0) return self.failure(null, error.ExecutionFailed);
+    const result = mysql_store_result(self.handle) orelse return error.ResultFailed;
+    defer mysql_free_result(result);
+    const names = comptime std.meta.fieldNames(Row);
+    if (mysql_field_count(self.handle) != names.len) return error.ColumnCount;
+    var n: usize = 0;
+    var rest = text;
+    while (mysql_fetch_row(result)) |row| {
+        if (n == rows.len) return error.RowBufferTooSmall;
+        const lengths = mysql_fetch_lengths(result) orelse return error.FetchFailed;
+        inline for (names, 0..) |name, j| {
+            const value = if (row[j]) |ptr| ptr[0..lengths[j]] else null;
+            @field(rows[n], name) = try @import("emulator.zig").decode(@FieldType(Row, name), value, &rest);
+        }
+        n += 1;
+    }
+    if (mysql_errno(self.handle) != 0) return error.FetchFailed;
+    return rows[0..n];
+}

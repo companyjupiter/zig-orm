@@ -13,9 +13,13 @@ zig build-exe --dep orm -Mroot=examples/aurora.zig -I/usr/include/mariadb src/my
 sh examples/check-aurora.sh ./aurora
 ```
 
-AWS Emulator 1.0.1295 accepted simple SELECT 1 probes on PostgreSQL and MySQL writer and reader endpoints. Set ORM_PREPARED=1 for the stricter ORM query test. On this version PostgreSQL extended queries failed and MySQL rejected COM_STMT_PREPARE (unknown command 22). Keep real engine CI for parameter binding. This fixture cannot certify production Aurora, IAM login, TLS trust or replica consistency. CLI token generation and rejection with an invalid CA were checked locally.
+AWS Emulator 1.0.1295 supports simple SQL. Its [PostgreSQL wire handler](https://github.com/aws/aws-emulator/blob/a85a21d0147aa60a3149af74c0b8ec2727271ae7/services/common/src/sql_wire_planes/pg_wire.rs) rejects extended messages (0A000). The [MySQL handler](https://github.com/aws/aws-emulator/blob/a85a21d0147aa60a3149af74c0b8ec2727271ae7/services/common/src/sql_wire_planes/mysql_wire.rs) rejects COM_STMT_PREPARE (1047, command 22). Use ORM_SERVER_PREPARED=1 to reproduce this server limitation.
 
-로컬 에뮬레이터에서 두 엔진의 쓰기 및 읽기 엔드포인트에 단순 조회를 확인했습니다. 준비 구문은 실패했으며 실제 AWS의 IAM 로그인, 인증서 신뢰 및 복제 일관성은 별도 검증이 필요합니다.
+For this SQLite-backed emulator only, use `const plan = orm.AwsEmulator.prepare(db, P)` then `try plan.fetchInto(args, rows, text)`. This explicit client-side mode renders generated single SELECT plans with ordered placeholders, numeric literals and hex-encoded text. It supports i64, u32, bool, finite f64 and text arguments, with nullable values. It uses 32 KiB of SQL scratch. Never pass untrusted SQL. Production drivers never switch modes or replay a query on failure.
+
+The fixture verified two parameter sets per endpoint, including quoted Unicode text, before and after promotion (16 reads across both engines). Real database CI separately exercises server-side binding. Production Aurora IAM, replica consistency and failover timing require live verification.
+
+에뮬레이터가 서버 준비 구문을 지원하지 않아 로컬 전용 클라이언트 바인딩을 제공합니다. 승격 전후 두 엔진에서 총 16회 읽기를 검증했습니다. 실제 AWS IAM 로그인과 장애 전환 시간은 별도 검증이 필요합니다.
 
 ## Routing and promotion
 

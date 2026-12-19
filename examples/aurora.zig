@@ -10,12 +10,12 @@ pub fn main(init: std.process.Init) !void {
         const db = try orm.Postgres.open(try std.fmt.bufPrintSentinel(&buf, "host=127.0.0.1 port={d} dbname=ormdb user=ormadmin password=OrmLocalPass432 connect_timeout=3", .{port}, 0));
         defer db.close();
         if (!db.healthy()) return error.ProbeFailed;
-        if (init.environ_map.contains("ORM_PREPARED")) try read(db, .postgres);
+        try probe(db, .postgres, init.environ_map.contains("ORM_SERVER_PREPARED"));
     } else if (std.mem.eql(u8, args[1], "mysql")) {
         const db = try orm.MySql.open(.{ .host = "127.0.0.1", .port = port, .user = "ormadmin", .password = "OrmLocalPass432", .database = "ormdb" });
         defer db.close();
         try db.pingSql();
-        if (init.environ_map.contains("ORM_PREPARED")) try read(db, .mysql);
+        try probe(db, .mysql, init.environ_map.contains("ORM_SERVER_PREPARED"));
     } else return error.InvalidEngine;
 }
 fn read(input: anytype, comptime engine: orm.Dialect) !void {
@@ -33,4 +33,22 @@ fn read(input: anytype, comptime engine: orm.Dialect) !void {
     defer cur.close();
     const row = try cur.next() orelse return error.MissingRow;
     if (row.result != 1 or try cur.next() != null) return error.InvalidResult;
+}
+
+fn probe(db: anytype, comptime d: orm.Dialect, strict: bool) !void {
+    if (strict) return read(db, d);
+    const P = struct {
+        pub const dialect = d;
+        pub const sql = if (d == .postgres) "SELECT $1, $2" else "SELECT ?, ?";
+        pub const Args = @Tuple(&.{ i64, []const u8 });
+        pub const Row = struct { id: i64, name: []const u8 };
+    };
+    const plan = orm.AwsEmulator.prepare(db, P);
+    var rows: [1]P.Row = undefined;
+    var text: [64]u8 = undefined;
+    for ([_]i64{ 42, -7 }) |id| {
+        const name = "O'Brien; 한글";
+        const result = try plan.fetchInto(.{ id, name }, &rows, &text);
+        if (result.len != 1 or result[0].id != id or !std.mem.eql(u8, name, result[0].name)) return error.InvalidResult;
+    }
 }
