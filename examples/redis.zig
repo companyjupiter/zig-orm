@@ -47,5 +47,16 @@ pub fn main(init: std.process.Init) !void {
     try std.testing.expectEqualSlices(u8, &bytes, values[3].?);
     try std.testing.expect(try client.delete(key));
     try std.testing.expect(!try client.delete(key));
-    std.debug.print("Redis binary SET, GET, MSET, MSETNX, MGET and DEL passed\n", .{});
+    const counter = "visits";
+    try std.testing.expectEqual(5, try client.incrementBy(counter, 5));
+    try std.testing.expectEqual(-2, try client.incrementBy(counter, -7));
+    try std.testing.expect(try client.setWith(counter, "0", .{ .expiry = .{ .milliseconds = 60000 } }));
+    try std.testing.expectEqual(std.math.minInt(i64), try client.incrementBy(counter, std.math.minInt(i64)));
+    try std.testing.expectError(error.RedisError, client.incrementBy(counter, -1));
+    try std.testing.expectEqualStrings("-9223372036854775808", (try client.get(counter, &buf)).?);
+    try std.testing.expect((try client.ttl(counter)) == .milliseconds);
+    try client.set(counter, "not an integer");
+    try std.testing.expectError(error.RedisError, client.incrementBy(counter, 1));
+    try std.testing.expectEqualStrings("not an integer", (try client.get(counter, &buf)).?);
+    std.debug.print("Redis binary SET, GET, MSET, MSETNX, MGET, DEL and INCRBY passed\n", .{});
 }
