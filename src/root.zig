@@ -394,6 +394,25 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         }
 
         pub fn find(comptime d: Dialect, comptime cols: []const Field, comptime options: Options) type {
+            return project(d, cols, options, false);
+        }
+        /// Deduplicate complete projected rows before pagination.
+        pub fn findDistinct(comptime d: Dialect, comptime cols: []const Field, comptime options: Options) type {
+            for ([_]?Field{ options.order_by, options.tie_breaker }) |maybe| {
+                if (maybe) |key| {
+                    for (cols) |col| {
+                        if (col == key) break;
+                    } else @compileError("DISTINCT ordering requires a projected field");
+                }
+            }
+            return project(d, cols, options, true);
+        }
+        /// Include one row for each distinct tuple, including tuples containing NULL.
+        pub fn countDistinct(comptime d: Dialect, comptime cols: []const Field, comptime options: Options) type {
+            const Sub = findDistinct(d, cols, .{ .filters = options.filters, .combine = options.combine });
+            return Plan("SELECT COUNT(*) AS " ++ d.quote("total") ++ " FROM (" ++ Sub.sql ++ ") AS distinct_rows", Sub.Args, struct { total: i64 }, d);
+        }
+        fn project(comptime d: Dialect, comptime cols: []const Field, comptime options: Options, comptime distinct: bool) type {
             if (cols.len == 0) @compileError("empty projection");
             var field_names: [cols.len][:0]const u8 = undefined;
             var types: [cols.len]type = undefined;
@@ -406,7 +425,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 names = names ++ (if (i == 0) "" else ", ") ++ d.quote(name);
             }
             const R = @Struct(.auto, null, &field_names, &types, &@splat(.{}));
-            return readPlan(d, names, R, options);
+            return readPlan(d, if (distinct) "DISTINCT " ++ names else names, R, options);
         }
         fn existencePlan(comptime d: Dialect, comptime options: Options) type {
             // A text marker has a consistent wire type on every supported driver.

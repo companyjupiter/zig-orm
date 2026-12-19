@@ -76,6 +76,21 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
         try std.testing.expectEqual(11, (try page.next()).?.id);
         try std.testing.expect(try page.next() == null);
     }
+    {
+        _ = try db.run(Books.insert(d), .{ 12, 1, "Second" });
+        const Unique = Books.checkedSelect(d, "SELECT DISTINCT author_id FROM books WHERE id >= ? ORDER BY author_id LIMIT ?");
+        var rows = try db.query(Unique, .{ 10, 2 });
+        defer rows.close();
+        try std.testing.expectEqual(1, (try rows.next()).?.author_id);
+        try std.testing.expectEqual(2, (try rows.next()).?.author_id);
+        try std.testing.expect(try rows.next() == null);
+    }
+    {
+        var totals = try db.query(Books.countDistinct(d, &.{.author_id}, .{}), .{});
+        defer totals.close();
+        try std.testing.expectEqual(2, (try totals.next()).?.total);
+    }
+    _ = try db.run(Books.delete(d, .id), .{12});
     const Move = Books.updateFields(d, &.{ .author_id, .title }, &.{ .id, .author_id });
     try std.testing.expectEqual(1, try db.run(Move, .{ 1, "Moved", 11, 2 }));
     try std.testing.expectEqual(0, try db.run(Move, .{ 2, null, 11, 2 }));

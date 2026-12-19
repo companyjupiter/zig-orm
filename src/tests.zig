@@ -934,3 +934,29 @@ test "runtime filters keep cursor and limit bindings after any omitted predicate
         try t.expectEqual(c.expected, page.rows[0].id);
     }
 }
+
+test "distinct tuples include NULL once and count ignores pagination" {
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    _ = try db.run(U.createTable(.sqlite, .{}), .{});
+    _ = try db.run(U.insertMany(.sqlite, 5), .{ 1, "A", null, 2, "A", null, 3, "A", 20, 4, "B", 20, 5, "C", 30 });
+    const options = U.Options{ .filters = &.{.{ .field = .id, .op = .lt }}, .order_by = .name, .bind_limit = true };
+    var totals = try db.query(U.countDistinct(.sqlite, &.{ .name, .age }, options), .{5});
+    defer totals.close();
+    try t.expectEqual(3, (try totals.next()).?.total);
+    const Page = U.findDistinct(.sqlite, &.{.name}, options);
+    var page = try db.query(Page, .{ 5, 2 });
+    defer page.close();
+    try t.expectEqualStrings("A", (try page.next()).?.name);
+    try t.expectEqualStrings("B", (try page.next()).?.name);
+    try t.expect(try page.next() == null);
+    const P = U.checkedSelect(.postgres, "select distinct age from users where id >= ? order by age limit ?");
+    try t.expect(P.Args == @Tuple(&.{ i64, u32 }));
+    try t.expect(@FieldType(P.Row, "age") == ?i64);
+}
+
+test "distinct remains selectable as a model field" {
+    const Flags = orm.Model("flags", struct { distinct: bool });
+    const Q = Flags.checkedSelect(.sqlite, "SELECT distinct FROM flags");
+    try t.expectEqualStrings("SELECT \"distinct\" FROM \"flags\"", Q.sql);
+}
