@@ -29,7 +29,7 @@ extern fn mysql_stmt_errno(*Statement) c_uint;
 extern fn mysql_stmt_error(*Statement) [*:0]const u8;
 extern fn mysql_error(*Connection) [*:0]const u8;
 
-const Failure = error{ PrepareFailed, ExecutionFailed, ResultFailed, FetchFailed, UniqueViolation, ForeignKeyViolation, NotNullViolation, CheckViolation, SchemaMismatch, DatabaseBusy, Deadlock, QueryTimeout, ConnectionLost, InvalidSql };
+const Failure = error{ PrepareFailed, ExecutionFailed, ResultFailed, FetchFailed, UniqueViolation, ForeignKeyViolation, NotNullViolation, CheckViolation, SchemaMismatch, DatabaseBusy, Deadlock, QueryTimeout, ConnectionLost, ReadOnlyServer, InvalidSql };
 fn failure(self: Db, stmt: ?*Statement, fallback: Failure) Failure {
     const code = if (stmt) |st| mysql_stmt_errno(st) else mysql_errno(self.handle);
     const msg = if (stmt) |st| mysql_stmt_error(st) else mysql_error(self.handle);
@@ -43,6 +43,7 @@ fn failure(self: Db, stmt: ?*Statement, fallback: Failure) Failure {
         1213 => error.Deadlock,
         3024, 1969 => error.QueryTimeout,
         1205 => error.DatabaseBusy,
+        1792, 1836 => error.ReadOnlyServer,
         2006, 2013 => error.ConnectionLost,
         1064 => error.InvalidSql,
         else => fallback,

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.0
+
+### Reader routing and failover invalidation
+
+Explicit consistency routing, writer transactions, pre-admission fallback and pool invalidation. Both local Aurora emulator engines passed promotion and reconnect probes.
+
+읽기·쓰기 풀 라우팅 및 승격 후 연결 갱신을 추가했습니다. 실행한 콜백은 재시도하지 않습니다.
+
 ## 1.7.0
 
 ### RDS IAM connections and Aurora emulator probes

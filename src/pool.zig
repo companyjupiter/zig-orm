@@ -5,11 +5,13 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
     if (size == 0) @compileError("empty connection pool");
     return struct {
         const Self = @This();
+        pub const Connection = Driver;
         const Counter = std.atomic.Value(usize);
         const ResetProbe = @hasDecl(Driver, "healthyAfterReset") and @hasDecl(Driver, "resetSession");
         const Slot = struct {
             busy: std.atomic.Value(bool) = .init(false),
             db: ?Driver,
+            generation: usize = 0,
             born: i64 = 0,
             idle: i64 = 0,
             leased: std.atomic.Value(i64) = .init(-1),
@@ -46,6 +48,7 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
         queue: std.DoublyLinkedList = .{},
         wait_ms: u32 = 0,
         options: ?Options = null,
+        generation: Counter = .init(0),
         active: Counter = .init(0),
         waiting: Counter = .init(0),
         acquired: Counter = .init(0),
@@ -143,6 +146,11 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
             }
             return self;
         }
+        pub fn invalidate(self: *Self) void {
+            if (!Network) @compileError("only network pools can reconnect");
+            _ = self.generation.fetchAdd(1, .release);
+        }
+
         pub fn deinit(self: *Self) void {
             for (&self.slots) |*slot| {
                 std.debug.assert(!slot.busy.load(.acquire));
@@ -280,6 +288,15 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
                 }
                 defer self.release(index);
                 if (Network) {
+                    const epoch = self.generation.load(.acquire);
+                    if (slot.generation != epoch) {
+                        if (slot.db) |db| db.close();
+                        slot.db = null;
+                        slot.generation = epoch;
+                        slot.retry_at = 0;
+                        slot.delay_ms = 100;
+                        if (ResetProbe) slot.reset_at = null;
+                    }
                     if (self.options != null) self.retire(index, self.nowMs());
                     // A failed session may still hold locks and count toward the
                     // server connection limit. Retire it before opening another.

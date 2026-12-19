@@ -148,6 +148,7 @@ fn checked(self: Db, raw: ?*Result, expected: c_int) !*Result {
         const state = if (PQresultErrorField(result, 'C')) |v| std.mem.span(v) else "";
         Diagnostic.record(self.diagnostic, if (state.len == 5) .{ .postgres = state[0..5].* } else null, std.mem.span(PQresultErrorMessage(result)));
         const eql = std.mem.eql;
+        if (eql(u8, state, "25006")) return error.ReadOnlyServer;
         if (eql(u8, state, "40P01")) return error.Deadlock;
         if (eql(u8, state, "57014")) return error.QueryCanceled;
         if (eql(u8, state, "40001")) return error.SerializationFailure;

@@ -28,4 +28,12 @@ for engine in postgresql mysql; do
     "$probe" "$engine" "$1"
     "$probe" "$engine" "${2##*:}"
     echo "$engine writer + reader passed"
+    rds wait db-instance-available --db-instance-identifier "$id-reader"
+    rds failover-db-cluster --db-cluster-identifier "$id" --target-db-instance-identifier "$id-reader" >/dev/null
+    rds wait db-cluster-available --db-cluster-identifier "$id"
+    writer=$(rds describe-db-clusters --db-cluster-identifier "$id" --query 'DBClusters[0].DBClusterMembers[?IsClusterWriter].DBInstanceIdentifier' --output text)
+    test "$writer" = "$id-reader"
+    "$probe" "$engine" "$1"
+    "$probe" "$engine" "${2##*:}"
+    echo "$engine promotion + reconnect passed"
 done
