@@ -1,7 +1,7 @@
 .{
     .fingerprint = 0x2f7230ac5ac04542,
     .name = .zig_orm,
-    .version = "2.1.0",
+    .version = "2.2.0",
     .minimum_zig_version = "0.17.1",
     .paths = .{ "build.zig", "build.zig.zon", "src", "examples", "LICENSE", "CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md", "README.md", "README.ko.md", ".zigversion", ".github", "docs", "tools", "check-types.sh" },
 }

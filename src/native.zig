@@ -1,4 +1,4 @@
-//! Pure Zig local socket drivers. Each operation owns its socket and borrows caller buffers.
+//! Local one-shot socket queries and reusable TLS clients.
 const std = @import("std");
 const Io = std.Io;
 const Reader = Io.Reader;
@@ -156,6 +156,15 @@ pub const Postgres = struct {
                 else => return error.InvalidPacket,
             }
         }
+        const result = try select(r, w, P, args, rows, text);
+        try frame(w, 'X', "");
+        try w.flush();
+        return result;
+    }
+    pub fn select(r: *Reader, w: *Writer, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) ![]P.Row {
+        if (P.dialect != .postgres or !comptime std.mem.startsWith(u8, P.sql, "SELECT ")) @compileError("expected PostgreSQL SELECT");
+        var scratch: [32768]u8 = undefined;
+        var msg = Writer.fixed(&scratch);
         const fields = comptime std.meta.fieldNames(P.Args);
         msg.end = 0;
         try msg.writeByte(0);
@@ -198,8 +207,6 @@ pub const Postgres = struct {
                 },
                 'Z' => {
                     if (!described or !complete or p.len != 1 or try r.takeByte() != 'I') return error.InvalidPacket;
-                    try frame(w, 'X', "");
-                    try w.flush();
                     return rows[0..count];
                 },
                 else => return error.InvalidPacket,
@@ -217,3 +224,105 @@ test "reject malformed wire lengths and unexpected null" {
     try std.testing.expectError(error.UnexpectedNull, dataRow(&r, struct { id: i64 }, 6, &text));
 }
 pub const MySql = @import("native_mysql.zig");
+
+const Link = @import("native_transport.zig");
+const Auth = @import("native_auth.zig");
+pub const Config = Link.Config;
+
+fn login(p: *Link, c: Config) !void {
+    try frame(&p.raw_w.interface, 0, "\x04\xd2\x16\x2f");
+    try p.raw_w.interface.flush();
+    if (try p.raw_r.interface.takeByte() != 'S') return error.TlsRequired;
+    try p.upgrade(c);
+    const w = &p.tls.writer;
+    const r = &p.tls.reader;
+    var buf: [8192]u8 = undefined;
+    defer std.crypto.secureZero(u8, &buf);
+    var msg = Writer.fixed(&buf);
+    try msg.writeInt(u32, 196608, .big);
+    try msg.print("user\x00{s}\x00database\x00{s}\x00client_encoding\x00UTF8\x00\x00", .{ c.user, c.database });
+    try frame(w, 0, msg.buffered());
+    try w.flush();
+    var sasl: Auth.Scram = .{};
+    var authenticated = false;
+    var clear_sent = false;
+    while (true) {
+        const f = try packet(r);
+        switch (f.tag) {
+            'R' => {
+                if (authenticated or f.len < 4 or f.len > 4096) return error.InvalidPacket;
+                const method = try r.takeInt(u32, .big);
+                const data = try r.take(f.len - 4);
+                msg.end = 0;
+                switch (method) {
+                    0 => {
+                        if (sasl.state != .verified and !clear_sent) return error.AuthenticationRequired;
+                        authenticated = true;
+                        continue;
+                    },
+                    3 => {
+                        if (clear_sent or sasl.state != .initial) return error.AuthenticationFailed;
+                        try msg.writeAll(c.password);
+                        try msg.writeByte(0);
+                        clear_sent = true;
+                    },
+                    10 => {
+                        if (clear_sent) return error.AuthenticationFailed;
+                        try sasl.start(c.io, data, &msg);
+                    },
+                    11 => try sasl.respond(c.password, data, &msg),
+                    12 => {
+                        try sasl.verify(data);
+                        continue;
+                    },
+                    else => return error.UnsupportedAuthentication,
+                }
+                try frame(w, 'p', msg.buffered());
+                try w.flush();
+            },
+            'Z' => {
+                if (!authenticated or f.len != 1 or try r.takeByte() != 'I') return error.InvalidPacket;
+                return;
+            },
+            'K', 'S', 'N' => try r.discardAll(f.len),
+            else => return error.InvalidPacket,
+        }
+    }
+}
+
+/// A unique, single-owner remote session. All network clients require verified TLS.
+pub fn Client(comptime dialect: orm.Dialect) type {
+    if (dialect != .postgres and dialect != .mysql and dialect != .mariadb) @compileError("unsupported server");
+    return struct {
+        const Self = @This();
+        const Driver = if (dialect == .postgres) Postgres else MySql;
+        link: *Link,
+        pub fn open(c: Config) !Self {
+            const p = try Link.connect(c);
+            errdefer p.close();
+            if (dialect == .postgres) try login(p, c) else try MySql.login(p, c);
+            return .{ .link = p };
+        }
+        pub fn close(self: Self) void {
+            self.link.close();
+        }
+        pub fn fetchInto(self: Self, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) ![]P.Row {
+            if (P.dialect != dialect) @compileError("wrong dialect");
+            const p = self.link;
+            if (p.broken) return error.ConnectionLost;
+            errdefer p.broken = true;
+            return Driver.select(&p.tls.reader, &p.tls.writer, P, args, rows, text);
+        }
+        pub fn fetchAsync(self: Self, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) !Io.Future(anyerror![]P.Row) {
+            const Task = struct {
+                fn call(db: Self, a: P.Args, out: []P.Row, buf: []u8) anyerror![]P.Row {
+                    return db.fetchInto(P, a, out, buf);
+                }
+            };
+            return self.link.io.concurrent(Task.call, .{ self, args, rows, text });
+        }
+    };
+}
+test {
+    _ = Auth;
+}

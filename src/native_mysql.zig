@@ -23,7 +23,7 @@ const Wire = struct {
     }
     fn receive(self: *Wire) ![]const u8 {
         const n = try self.r.takeInt(u24, .little);
-        if (n == 0 or n > self.r.buffer.len) return error.InvalidPacket;
+        if (n == 0 or n > 32768 or n > self.r.buffer.len) return error.InvalidPacket;
         if (try self.r.takeByte() != self.seq) return error.InvalidSequence;
         self.seq +%= 1;
         const bytes = try self.r.take(n);
@@ -160,6 +160,16 @@ pub fn fetchInto(self: Db, comptime P: type, args: P.Args, rows: []P.Row, text: 
         auth = try wire.receive();
     }
     if (auth[0] != 0) return error.UnsupportedAuthentication;
+    const result = try select(wire.r, wire.w, P, args, rows, text);
+    wire.seq = 0;
+    try wire.send("\x01");
+    return result;
+}
+pub fn select(r: *Reader, w: *Writer, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) ![]P.Row {
+    if ((P.dialect != .mysql and P.dialect != .mariadb) or !comptime std.mem.startsWith(u8, P.sql, "SELECT ")) @compileError("expected MySQL SELECT");
+    var wire = Wire{ .r = r, .w = w };
+    var buf: [32768]u8 = undefined;
+    var m = Writer.fixed(&buf);
     wire.seq = 0;
     m.end = 0;
     try m.writeByte(22);
@@ -203,6 +213,73 @@ pub fn fetchInto(self: Db, comptime P: type, args: P.Args, rows: []P.Row, text: 
         count += 1;
     }
     wire.seq = 0;
-    try wire.send("\x01");
+    try wire.send(&([_]u8{25} ++ id));
     return rows[0..count];
+}
+
+const Link = @import("native_transport.zig");
+pub fn login(p: *Link, c: Link.Config) !void {
+    const auth = @import("native_auth.zig");
+    var wire = Wire{ .r = &p.raw_r.interface, .w = &p.raw_w.interface };
+    var hello = Reader.fixed(try wire.receive());
+    if (try hello.takeByte() != 10) return error.UnsupportedProtocol;
+    _ = try hello.takeSentinel(0);
+    try hello.discardAll(4);
+    var salt: [20]u8 = undefined;
+    try hello.readSliceAll(salt[0..8]);
+    try hello.discardAll(1);
+    const low = try hello.takeInt(u16, .little);
+    if (low & 0x800 == 0) return error.TlsRequired;
+    try hello.discardAll(3);
+    const high = try hello.takeInt(u16, .little);
+    if (high & 8 == 0) return error.UnsupportedAuthentication;
+    if (try hello.takeByte() != 21) return error.InvalidChallenge;
+    try hello.discardAll(10);
+    try hello.readSliceAll(salt[8..]);
+    try hello.discardAll(1);
+    const advertised = try hello.takeSentinel(0);
+    const plugin: []const u8 = if (std.mem.eql(u8, advertised, "caching_sha2_password")) "caching_sha2_password" else if (std.mem.eql(u8, advertised, "mysql_native_password")) "mysql_native_password" else return error.UnsupportedAuthentication;
+    var buf: [8192]u8 = undefined;
+    defer std.crypto.secureZero(u8, &buf);
+    var m = Writer.fixed(&buf);
+    try m.writeInt(u32, 0x00088a09, .little);
+    try m.writeInt(u32, 32768, .little);
+    try m.writeByte(45);
+    try m.writeAll(&@as([23]u8, @splat(0)));
+    try wire.send(m.buffered());
+    try p.upgrade(c);
+    wire.r = &p.tls.reader;
+    wire.w = &p.tls.writer;
+    var proof: [32]u8 = undefined;
+    defer std.crypto.secureZero(u8, &proof);
+    const value = try auth.mysql(&proof, plugin, c.password, &salt);
+    try m.writeAll(c.user);
+    try m.writeByte(0);
+    try m.writeByte(@intCast(value.len));
+    try m.writeAll(value);
+    try m.print("{s}\x00{s}\x00", .{ c.database, plugin });
+    try wire.send(m.buffered());
+    var answer = try wire.receive();
+    var caching = std.mem.eql(u8, plugin, "caching_sha2_password");
+    if (answer[0] == 0xfe) {
+        var switch_msg = Reader.fixed(answer[1..]);
+        const name = try switch_msg.takeSentinel(0);
+        caching = std.mem.eql(u8, name, "caching_sha2_password");
+        try wire.send(try auth.mysql(&proof, name, c.password, try switch_msg.take(20)));
+        answer = try wire.receive();
+    }
+    if (caching and answer.len == 2 and answer[0] == 1) {
+        switch (answer[1]) {
+            3 => {},
+            4 => {
+                m.end = 0;
+                try m.writeAll(c.password);
+                try m.writeByte(0);
+                try wire.send(m.buffered());
+            },
+            else => return error.UnsupportedAuthentication,
+        }
+        answer = try wire.receive();
+    }
+    if (answer[0] != 0) return error.AuthenticationFailed;
 }

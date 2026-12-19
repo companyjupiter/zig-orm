@@ -105,6 +105,14 @@ jobs:
           else
             sh examples/check-native-mysql.sh "$ENGINE" ./native-probe
           fi
+      - name: Pure Zig TCP and verified TLS
+        if: matrix.suite == 'mysql' || matrix.suite == 'mariadb' || matrix.suite == 'postgres'
+        env:
+          ENGINE: ${{ matrix.suite }}
+        run: |
+          zig build-exe --dep orm -Mroot=examples/remote.zig -Morm=src/root.zig -femit-bin=remote-probe
+          timeout 180 sh examples/check-remote.sh "$ENGINE" ./remote-probe
+          ORM_TLS12=1 timeout 180 sh examples/check-remote.sh "$ENGINE" ./remote-probe
       - name: Test embedded DuckDB
         if: matrix.suite == 'duckdb'
         run: |

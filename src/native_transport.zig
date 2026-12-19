@@ -1,0 +1,74 @@
+//! Stable storage for TLS and both layers of stream buffers.
+const std = @import("std");
+const Io = std.Io;
+const Tls = @import("vendor/tls_client.zig");
+const Link = @This();
+pub const Config = struct {
+    io: Io,
+    allocator: std.mem.Allocator,
+    host: []const u8,
+    port: u16,
+    user: []const u8,
+    database: []const u8,
+    password: []const u8,
+    /// Absolute PEM path. Defaults to the system trust store.
+    ca_file: ?[]const u8 = null,
+    /// Optional numeric destination. TLS always verifies host.
+    address: ?[]const u8 = null,
+};
+stream: Io.net.Stream,
+io: Io,
+allocator: std.mem.Allocator,
+raw_r: Io.net.Stream.Reader,
+raw_w: Io.net.Stream.Writer,
+tls: Tls,
+rx: [32768]u8,
+tx: [32768]u8,
+plain_in: [65536]u8,
+plain_out: [16384]u8,
+broken: bool = false,
+
+pub fn connect(c: Config) !*Link {
+    for ([_][]const u8{ c.host, c.user, c.database, c.password }) |v| if (v.len == 0 or std.mem.findScalar(u8, v, 0) != null) return error.InvalidConfig;
+    if (c.port == 0) return error.InvalidConfig;
+    const host = try Io.net.HostName.init(c.host);
+    const p = try c.allocator.create(Link);
+    errdefer c.allocator.destroy(p);
+    p.io = c.io;
+    p.allocator = c.allocator;
+    p.broken = false;
+    const options: Io.net.IpAddress.ConnectOptions = .{ .mode = .stream };
+    p.stream = if (c.address) |ip| try (try Io.net.IpAddress.parse(ip, c.port)).connect(c.io, options) else try host.connect(c.io, c.port, options);
+    p.raw_r = p.stream.reader(c.io, &p.rx);
+    p.raw_w = p.stream.writer(c.io, &p.tx);
+    return p;
+}
+pub fn upgrade(p: *Link, c: Config) !void {
+    if (p.raw_r.interface.bufferedLen() != 0) return error.UnexpectedPlaintext;
+    const now = Io.Timestamp.now(c.io, .real);
+    var roots: std.crypto.Certificate.Bundle = .empty;
+    defer roots.deinit(c.allocator);
+    if (c.ca_file) |path| {
+        if (!std.fs.path.isAbsolute(path)) return error.InvalidCaPath;
+        try roots.addCertsFromFilePathAbsolute(c.allocator, c.io, now, path);
+        if (roots.map.count() == 0) return error.EmptyCa;
+    } else try roots.rescan(c.allocator, c.io, now);
+    var lock: Io.RwLock = .init;
+    var entropy: [Tls.Options.entropy_len]u8 = undefined;
+    defer std.crypto.secureZero(u8, &entropy);
+    try c.io.randomSecure(&entropy);
+    p.tls = try Tls.init(&p.raw_r.interface, &p.raw_w.interface, .{
+        .entropy = &entropy,
+        .realtime_now = now,
+        .host = .{ .explicit = c.host },
+        .ca = .{ .bundle = .{ .gpa = c.allocator, .io = c.io, .lock = &lock, .bundle = &roots } },
+        .read_buffer = &p.plain_in,
+        .write_buffer = &p.plain_out,
+    });
+}
+pub fn close(p: *Link) void {
+    const a = p.allocator;
+    p.stream.close(p.io);
+    std.crypto.secureZero(u8, std.mem.asBytes(p));
+    a.destroy(p);
+}

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.0
+
+### Native TCP sessions with verified TLS and password authentication
+
+Persistent Pure Zig PostgreSQL, MySQL and MariaDB reads over TCP. TLS 1.2 and 1.3 integration probes check hostname, trust root and password rejection. Includes an adapted Zig 0.17.1 TLS client under MIT.
+
+원격 TCP, TLS 및 비밀번호 인증을 구현하고 세 DB에서 호스트명, CA, 비밀번호 거부를 검증합니다.
+
 ## 2.1.0
 
 ### AWS Emulator client-side query plans

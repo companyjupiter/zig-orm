@@ -1,0 +1,62 @@
+#!/bin/sh
+# Disposable TLS server with no host credentials or public listener.
+set -eu
+engine=$1
+binary=$2
+case "$engine" in
+ postgres) image=postgres:17.5-alpine; port=5432; user=postgres ;;
+ mysql) image=mysql:8.4.5; port=3306; user=mysql ;;
+ mariadb) image=mariadb:11.4.5; port=3306; user=mysql ;;
+ *) exit 2 ;;
+esac
+tmp=$(mktemp -d)
+db=
+cleanup(){
+    if test -n "$db"; then docker rm -f "$db" >/dev/null; fi
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+tmp=$(cd "$tmp" && pwd -P)
+(
+ cd "$tmp"
+ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=fixture-root -keyout root.key -out root.pem 2>/dev/null
+ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=wrong-root -keyout wrong.key -out wrong.pem 2>/dev/null
+ openssl req -new -newkey rsa:2048 -nodes -subj /CN=localhost -keyout server.key -out server.csr 2>/dev/null
+ printf 'subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' >extensions
+ openssl x509 -req -in server.csr -CA root.pem -CAkey root.key -CAcreateserial -days 1 -extfile extensions -out server.pem
+)
+export ORM_PASSWORD=$(openssl rand -hex 24)
+export ORM_WRONG_CA="$tmp/wrong.pem" ORM_CA="$tmp/root.pem" ORM_ENGINE="$engine"
+boot='chown "$1" /tmp/server.key && chmod 600 /tmp/server.key && shift && exec docker-entrypoint.sh "$@"'
+if [ "$engine" = postgres ]; then
+ set -- -e POSTGRES_USER=fixture -e POSTGRES_PASSWORD="$ORM_PASSWORD" -e POSTGRES_DB=fixture "$image" -c "$boot" init "$user" postgres -c ssl=on -c ssl_cert_file=/tmp/server.pem -c ssl_key_file=/tmp/server.key -c password_encryption=scram-sha-256
+else
+ set -- -e MYSQL_RANDOM_ROOT_PASSWORD=yes -e MYSQL_DATABASE=fixture -e MYSQL_USER=fixture -e MYSQL_PASSWORD="$ORM_PASSWORD" "$image" -c "$boot" init "$user" --ssl-ca=/tmp/root.pem --ssl-cert=/tmp/server.pem --ssl-key=/tmp/server.key
+fi
+if [ "${ORM_TLS12:-}" = 1 ]; then
+ if [ "$engine" = postgres ]; then set -- "$@" -c ssl_max_protocol_version=TLSv1.2
+ else set -- "$@" --tls-version=TLSv1.2
+ fi
+fi
+db=$(docker create -p 127.0.0.1::"$port" --entrypoint sh "$@")
+for file in root.pem server.pem server.key; do docker cp "$tmp/$file" "$db:/tmp/$file"; done
+docker start "$db" >/dev/null
+for i in $(seq 1 90); do
+ if [ "$engine" = postgres ]; then
+    if docker exec "$db" pg_isready -h127.0.0.1 -U fixture >/dev/null 2>&1; then break; fi
+ else
+    if docker exec -e MYSQL_PWD="$ORM_PASSWORD" "$db" "$engine" -h127.0.0.1 -ufixture fixture -e 'SELECT 1' >/dev/null 2>&1; then break; fi
+ fi
+ if [ "$(docker inspect -f '{{.State.Running}}' "$db")" != true ]; then exit 1; fi
+ sleep 1
+done
+sql="CREATE TABLE native_items(id BIGINT PRIMARY KEY,name VARCHAR(128)); INSERT INTO native_items VALUES(42,'hello');"
+if [ "$engine" = postgres ]; then
+ docker exec "$db" psql -U fixture -v ON_ERROR_STOP=1 -c "$sql"
+else
+ docker exec -e MYSQL_PWD="$ORM_PASSWORD" "$db" "$engine" -ufixture fixture -e "$sql"
+fi
+ORM_PORT=$(docker inspect -f "{{(index (index .NetworkSettings.Ports \"$port/tcp\") 0).HostPort}}" "$db")
+export ORM_PORT
+"$binary"
+echo "$engine remote passed"
