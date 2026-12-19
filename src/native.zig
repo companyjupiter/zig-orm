@@ -352,45 +352,45 @@ pub fn Client(comptime dialect: orm.Dialect) type {
             const p = self.link;
             if (p.broken) return error.ConnectionLost;
             errdefer p.abort();
-            return Driver.select(&p.tls.reader, &p.tls.writer, P, args, rows, text, p.in_transaction);
+            return p.timed([]P.Row, Driver.select, .{ &p.tls.reader, &p.tls.writer, P, args, rows, text, p.in_transaction });
         }
         pub const PoolConfig = Config;
         pub fn healthy(self: Self) bool {
             if (self.link.broken or self.link.in_transaction) return false;
-            Driver.ping(self.link) catch return false;
+            self.link.timed(void, Driver.ping, .{self.link}) catch return false;
             return true;
         }
         pub fn resetSession(self: Self, c: Config) !void {
             if (self.link.broken or self.link.in_transaction) return error.ResetFailed;
             errdefer self.link.abort();
-            try Driver.reset(self.link, c);
+            try self.link.timed(void, Driver.reset, .{ self.link, c });
         }
         pub fn run(self: Self, comptime P: type, args: P.Args) !usize {
             if (P.dialect != dialect or P.Row != void) @compileError("expected a matching write plan");
             if (comptime !std.mem.startsWith(u8, P.sql, "INSERT ") and !std.mem.startsWith(u8, P.sql, "UPDATE ") and !std.mem.startsWith(u8, P.sql, "DELETE ")) @compileError("expected INSERT, UPDATE or DELETE");
             if (self.link.broken) return error.ConnectionLost;
             errdefer self.link.abort();
-            return Driver.run(self.link, P, args);
+            return self.link.timed(usize, Driver.run, .{ self.link, P, args });
         }
         pub fn transaction(self: Self, context: anytype, comptime callback: anytype) !void {
             const p = self.link;
             if (p.broken) return error.ConnectionLost;
             if (p.in_transaction) return error.NestedTransaction;
-            Driver.control(p, "BEGIN", true) catch |err| {
+            p.timed(void, Driver.control, .{ p, "BEGIN", true }) catch |err| {
                 p.abort();
                 return err;
             };
             p.in_transaction = true;
             defer p.in_transaction = false;
             callback(self, context) catch |err| {
-                if (!p.broken) Driver.control(p, "ROLLBACK", false) catch {
+                if (!p.broken) p.timed(void, Driver.control, .{ p, "ROLLBACK", false }) catch {
                     p.abort();
                     return error.RollbackFailed;
                 };
                 return err;
             };
             if (p.broken) return error.TransactionAborted;
-            Driver.control(p, "COMMIT", false) catch |err| {
+            p.timed(void, Driver.control, .{ p, "COMMIT", false }) catch |err| {
                 p.abort();
                 if (err == error.ServerError) return error.TransactionAborted;
                 return error.CommitOutcomeUnknown;

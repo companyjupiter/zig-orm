@@ -1,6 +1,6 @@
 # zig-orm
 
-[v2.3.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v2.3.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Documentation](https://companyjupiter.github.io/zig-orm/) · [API](https://companyjupiter.github.io/zig-orm/api/)
+[v2.4.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v2.4.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Documentation](https://companyjupiter.github.io/zig-orm/) · [API](https://companyjupiter.github.io/zig-orm/api/)
 
 [Owned results and operations](docs/usage.md) · [Benchmarks](docs/performance.md) · [Migrations](docs/migrations.md) · [Developer tools](docs/developer.md) · [Observability](docs/observability.md) · [Mixed workloads](docs/reliability.md)
 
@@ -31,7 +31,7 @@ Having trouble? Run `python3 tools/doctor.py` from the repository root. [Setup a
 Run this in your project root and commit the updated `build.zig.zon`.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v2.3.0/zig-orm-2.3.0.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v2.4.0/zig-orm-2.4.0.tar.gz
 ```
 
 In [build.zig](examples/quickstart/build.zig), after creating `exe` with the standard `target` and `optimize` options, add the module.

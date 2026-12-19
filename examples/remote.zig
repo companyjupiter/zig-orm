@@ -34,6 +34,7 @@ fn verify(comptime d: orm.Dialect, c: orm.Native.Config, wrong_ca: []const u8, t
         try std.testing.expectEqualStrings("hello", result[0].name);
     }
     try exercise(d, c);
+    try timeoutProbe(d, c);
     inline for (.{ "host", "password", "ca_file" }) |field| {
         var bad = c;
         @field(bad, field) = if (comptime std.mem.eql(u8, field, "ca_file")) wrong_ca else "invalid.example";
@@ -131,4 +132,54 @@ fn exercise(comptime d: orm.Dialect, c: orm.Native.Config) !void {
     try std.testing.expectEqual(1, pool.stats().reconnects);
     try Work.expect(db, 43, null);
     try std.testing.expectEqual(0, pool.stats().active);
+}
+
+fn timeoutProbe(comptime d: orm.Dialect, c: orm.Native.Config) !void {
+    const Client = orm.Native.Client(d);
+    const Slow = struct {
+        pub const dialect = d;
+        pub const sql = if (d == .postgres) "SELECT 1::bigint FROM pg_sleep(3)" else "SELECT CAST(SLEEP(3) AS SIGNED)";
+        pub const Row = struct { v: i64 };
+        pub const Args = @Tuple(&.{});
+    };
+    const Work = struct {
+        fn slow(db: Client, _: void) !void {
+            var rows: [1]Slow.Row = undefined;
+            var pending = try db.fetchAsync(Slow, .{}, &rows, &.{});
+            _ = try pending.await(db.link.io);
+        }
+        fn write(db: Client, attempts: *usize) !void {
+            const W = struct {
+                pub const dialect = d;
+                pub const sql = if (d == .postgres) "UPDATE native_items SET name='hello' WHERE id=42 AND (SELECT true FROM pg_sleep(2))" else "UPDATE native_items SET name='hello' WHERE id=42 AND SLEEP(2)=0";
+                pub const Row = void;
+                pub const Args = @Tuple(&.{});
+            };
+            attempts.* += 1;
+            _ = try db.run(W, .{});
+        }
+        fn fast(db: Client, _: void) !void {
+            const Items = orm.Model("native_items", struct { id: i64, name: []const u8 });
+            const Select = Items.select(d, &.{.id}, .id);
+            var rows: [1]Select.Row = undefined;
+            const result = try db.fetchInto(Select, .{42}, &rows, &.{});
+            try std.testing.expectEqual(1, result.len);
+        }
+    };
+    var config = c;
+    config.query_timeout_ms = 400;
+    var pool = try orm.Pool(Client, 1).initManaged(c.io, config, 1000);
+    defer pool.deinit();
+    const start = std.Io.Timestamp.now(c.io, .awake);
+    try std.testing.expectError(error.QueryTimeout, pool.withConnection({}, Work.slow));
+    const elapsed = start.durationTo(std.Io.Timestamp.now(c.io, .awake)).toMilliseconds();
+    try std.testing.expect(elapsed >= 350 and elapsed < 2500);
+    try pool.withConnection({}, Work.fast);
+    try std.testing.expectEqual(1, pool.stats().reconnects);
+    var attempts: usize = 0;
+    try std.testing.expectError(error.QueryTimeout, pool.withConnection(&attempts, Work.write));
+    try pool.withConnection({}, Work.fast);
+    try std.testing.expectEqual(1, attempts);
+    try std.testing.expectEqual(2, pool.stats().reconnects);
+    std.debug.print("timeout {d}ms, replacement query passed\n", .{elapsed});
 }

@@ -11,6 +11,8 @@ pub const Config = struct {
     user: []const u8,
     database: []const u8,
     password: []const u8,
+    /// Deadline per SQL exchange, independent of the checkout wait. Zero disables it.
+    query_timeout_ms: u32 = 0,
     /// Absolute PEM path. Defaults to the system trust store.
     ca_file: ?[]const u8 = null,
     /// Optional numeric destination. TLS always verifies host.
@@ -26,6 +28,7 @@ rx: [32768]u8,
 tx: [32768]u8,
 plain_in: [65536]u8,
 plain_out: [16384]u8,
+query_timeout_ms: u32,
 broken: bool = false,
 in_transaction: bool = false,
 
@@ -37,6 +40,7 @@ pub fn connect(c: Config) !*Link {
     errdefer c.allocator.destroy(p);
     p.io = c.io;
     p.allocator = c.allocator;
+    p.query_timeout_ms = c.query_timeout_ms;
     p.broken = false;
     p.in_transaction = false;
     const options: Io.net.IpAddress.ConnectOptions = .{ .mode = .stream };
@@ -78,4 +82,24 @@ pub fn close(p: *Link) void {
     p.abort();
     std.crypto.secureZero(u8, std.mem.asBytes(p));
     a.destroy(p);
+}
+
+// Only the caller closes the socket, after joining the timer. This prevents
+// a late shutdown from affecting a newly opened connection reusing its fd.
+fn interrupt(io: Io, stream: Io.net.Stream, deadline: Io.Timeout) bool {
+    deadline.sleep(io) catch return false;
+    stream.shutdown(io, .both) catch {};
+    return true;
+}
+pub fn timed(p: *Link, comptime Result: type, comptime operation: anytype, args: anytype) anyerror!Result {
+    if (p.broken) return error.ConnectionLost;
+    if (p.query_timeout_ms == 0) return @call(.auto, operation, args);
+    const timeout: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(p.query_timeout_ms) } };
+    var timer = try p.io.concurrent(interrupt, .{ p.io, p.stream, timeout.toDeadline(p.io) });
+    const result = @call(.auto, operation, args);
+    if (timer.cancel(p.io)) {
+        p.abort();
+        return error.QueryTimeout;
+    }
+    return result;
 }

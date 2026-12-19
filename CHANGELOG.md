@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.0
+
+### Native query deadlines and pool recovery
+
+Set query_timeout_ms for reads, writes, transaction commands and pool maintenance. Timed-out sockets are retired. Writes are never replayed. Three engines passed timeout and recovery probes on TLS 1.2 and 1.3.
+
+세 DB의 읽기와 쓰기 시간 초과, 연결 교체와 중복 실행 방지를 검증했습니다.
+
 ## 2.3.0
 
 ### Native prepared writes, transactions and connection pooling
