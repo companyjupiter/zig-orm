@@ -6,6 +6,8 @@ io: std.Io,
 context: ?*anyopaque = null,
 emit: ?*const fn (?*anyopaque, Event) void = null,
 slow_ms: ?u32 = null,
+metrics: ?*Prometheus = null,
+on_slow: ?*const fn (?*anyopaque, Event) void = null,
 
 pub const Operation = enum { SELECT, INSERT, UPDATE, DELETE, OTHER };
 pub const Event = struct {
@@ -56,7 +58,10 @@ pub const Timer = struct {
         const elapsed = timer.instant.durationTo(std.Io.Timestamp.now(obs.io, .awake)).toNanoseconds();
         const slow = if (obs.slow_ms) |ms| elapsed >= @as(i96, ms) * 1_000_000 else false;
         if (slow) std.log.warn("slow database operation {s} {s} {d} us", .{ @tagName(timer.engine), @tagName(timer.op), @divTrunc(elapsed, 1000) });
-        if (obs.emit) |emit| emit(obs.context, .{ .engine = timer.engine, .operation = timer.op, .failed = timer.failed, .start_ns = timer.start, .elapsed_ns = elapsed, .slow = slow });
+        const event: Event = .{ .engine = timer.engine, .operation = timer.op, .failed = timer.failed, .start_ns = timer.start, .elapsed_ns = elapsed, .slow = slow };
+        if (obs.metrics) |m| m.record(event);
+        if (slow) if (obs.on_slow) |cb| cb(obs.context, event);
+        if (obs.emit) |emit| emit(obs.context, event);
     }
 };
 
@@ -67,4 +72,68 @@ pub fn begin(observer: ?*const Observer, comptime d: Dialect, comptime sql: []co
         break :blk Operation.OTHER;
     };
     return .{ .observer = o, .instant = std.Io.Timestamp.now(o.io, .awake), .start = std.Io.Timestamp.now(o.io, .real).toNanoseconds(), .engine = d, .op = op };
+}
+/// Bounded labels. Counters can be sampled concurrently with query execution.
+pub const Prometheus = struct {
+    const Counter = std.atomic.Value(usize);
+    const Cell = struct {
+        calls: Counter = .init(0),
+        errors: Counter = .init(0),
+        slow: Counter = .init(0),
+        micros: Counter = .init(0),
+    };
+    cells: [std.meta.tags(Dialect).len][std.meta.tags(Operation).len]Cell = @splat(@splat(.{})),
+
+    pub fn record(self: *Prometheus, event: Event) void {
+        const cell = &self.cells[@backingInt(event.engine)][@backingInt(event.operation)];
+        _ = cell.calls.fetchAdd(1, .monotonic);
+        if (event.failed) _ = cell.errors.fetchAdd(1, .monotonic);
+        if (event.slow) _ = cell.slow.fetchAdd(1, .monotonic);
+        _ = cell.micros.fetchAdd(std.math.lossyCast(usize, @divTrunc(event.elapsed_ns, 1000)), .monotonic);
+    }
+
+    pub fn write(self: *const Prometheus, writer: *std.Io.Writer) !void {
+        inline for (.{ "calls", "errors", "slow", "micros" }, .{ "queries_total", "query_errors_total", "slow_queries_total", "query_duration_seconds_total" }) |field, name| {
+            try writer.writeAll("# TYPE zig_orm_" ++ name ++ " counter\n");
+            for (std.meta.tags(Dialect), 0..) |engine, i| {
+                for (std.meta.tags(Operation), 0..) |op, j| {
+                    const cell = &self.cells[i][j];
+                    if (cell.calls.load(.monotonic) == 0) continue;
+                    const n = @field(cell, field).load(.monotonic);
+                    try writer.print("zig_orm_" ++ name ++ "{{engine=\"{s}\",operation=\"{s}\"}} ", .{ @tagName(engine), @tagName(op) });
+                    if (comptime std.mem.eql(u8, field, "micros")) {
+                        try writer.print("{d}.{d:0>6}\n", .{ n / 1000000, n % 1000000 });
+                    } else try writer.print("{d}\n", .{n});
+                }
+            }
+        }
+    }
+    pub fn writePool(pool: anytype, writer: *std.Io.Writer) !void {
+        const stats = pool.stats();
+        inline for (comptime std.meta.fieldNames(@TypeOf(stats))) |name| {
+            const gauge = comptime std.mem.eql(u8, name, "active") or std.mem.eql(u8, name, "waiting");
+            const metric = "zig_orm_pool_" ++ name ++ (if (gauge) "" else "_total");
+            try writer.print("# TYPE " ++ metric ++ (if (gauge) " gauge" else " counter") ++ "\n" ++ metric ++ " {d}\n", .{@field(stats, name)});
+        }
+        try writer.print("# TYPE zig_orm_pool_overdue gauge\nzig_orm_pool_overdue {d}\n", .{pool.overdue()});
+    }
+};
+
+test "Prometheus durations, errors and slow events" {
+    var m: Prometheus = .{};
+    m.record(.{ .engine = .postgres, .operation = .SELECT, .elapsed_ns = 2345678000, .failed = true, .slow = true, .start_ns = 0 });
+    var bytes: [2048]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&bytes);
+    try m.write(&w);
+    for ([_][]const u8{ "query_duration_seconds_total{engine=\"postgres\",operation=\"SELECT\"} 2.345678\n", "slow_queries_total{engine=\"postgres\",operation=\"SELECT\"} 1\n", "query_errors_total{engine=\"postgres\",operation=\"SELECT\"} 1\n" }) |needle| try std.testing.expect(std.mem.find(u8, w.buffered(), needle) != null);
+    const Fake = struct {
+        pub fn stats(_: @This()) struct { active: usize, acquired: usize } {
+            return .{ .active = 1, .acquired = 4 };
+        }
+        pub fn overdue(_: @This()) usize {
+            return 1;
+        }
+    };
+    try Prometheus.writePool(Fake{}, &w);
+    try std.testing.expect(std.mem.find(u8, w.buffered(), "zig_orm_pool_acquired_total 4\n") != null);
 }

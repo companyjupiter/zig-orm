@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.10.0
+
+### Prometheus query and pool metrics
+
+Export query counts, errors, slow events, cumulative duration and pool state. Use the dedicated slow callback alongside OTLP event traces.
+
+Prometheus 쿼리·풀 지표와 느린 쿼리 전용 콜백을 추가했습니다.
+
 ## 1.9.0
 
 ### Caller-owned server query buffers

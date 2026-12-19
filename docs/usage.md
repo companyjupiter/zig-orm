@@ -203,3 +203,9 @@ The compile-time capacity bounds runtime max. The first min slots open immediate
 Postgres and MySql (including MariaDB) expose the same `db.fetchInto(Plan, args, rows, text)` as SQLite. Discard both buffers on error. Text borrows the caller buffer. Use disjoint storage. MySQL also offers `db.fetchWithScratch(Plan, args, rows, text, scratch)` with a separate 16-byte aligned byte slice for column bindings and values. Size for all bindings and each column's largest value plus alignment. Undersized buffers return ScratchTooSmall. Up to 16 parameter bindings use stack space.
 
 In the one-row fixtures in examples/buffers.zig, the Zig fixed-buffer allocator used 344 bytes for PostgreSQL and 336 for each Connector/C engine via fetchAll. fetchInto used zero Zig result allocator bytes, copying 30 and 23 bytes of text respectively. The projections differ. This excludes client-library allocations, the supplied buffers and stack space. The default MySQL cursor still allocates C bindings. Use fetchWithScratch to avoid those allocations.
+
+## Prometheus and slow traces
+
+Keep an `orm.Observer.Prometheus` value at a stable address and set Observer.metrics to its pointer. Pass the observer to the driver. In your HTTP metrics handler call `try metrics.write(writer)` and optionally `try orm.Observer.Prometheus.writePool(&pool, writer)` once per response. Flush the writer and serve as text/plain version 0.0.4. Use one pool per endpoint. Counters are relaxed snapshots. Query duration is accumulated at microsecond precision. Close cursors to finish measurements.
+
+Set slow_ms and on_slow for a dedicated slow-event callback. The existing emit callback still receives every event. Both receive the same context and can serialize Event.otlp. Callbacks execute inline and must be thread-safe. Keep exporter network traffic outside the callback. Labels contain engine and operation only.
