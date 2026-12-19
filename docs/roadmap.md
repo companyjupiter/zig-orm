@@ -17,10 +17,17 @@ These milestones describe source changes. Publication is a separate maintainer a
 
 The [server benchmarks](performance.md) cover PostgreSQL, MariaDB and MySQL. [Reusable reads and pool recovery](usage.md) are exercised in the driver examples. See [migration CLI](migrations.md) for server history and locking. Experimental engines remain outside the stable compatibility promise.
 
-## Next milestones
+## 1.x releases
 
-These priorities are proposals, not release commitments.
+| Version | Scope | Verification |
+|---|---|---|
+| 1.0.7 | SingleRead callbacks and query fixes | [Paired PostgreSQL tests](performance.md#single-read-callback-comparison) |
+| 1.1.0 | Archive installation and [local REST example](../examples/board/README.md) | Fresh Zig consumer, HTTP create, read, update and delete |
+| 1.2.0 | [SQLite mixed workloads](reliability.md) | Verified revisions, reopen checks, allocation checks |
+| 1.3.0 | [PostgreSQL recovery](reliability.md#postgresql-restart-and-disconnects) | Million-row scan, server restart, socket interruption |
+| 1.4.0 | [Published guides and API](developer.md#build-the-documentation-site) | Generated site and Pages deployment |
+| 1.5.0 | [Setup diagnostics and feedback](feedback.md) | Offline probe, paired log validation and issue forms |
 
-| Priority | Work | Acceptance test |
-| --- | --- | --- |
-| P1 | Measure contention and outages | Publish throughput, error counts and p50/p95/p99 latency for one, four and sixteen workers with a fixed connection budget. |
+## Follow-up
+
+Triage external reports when available. Reproduce the reported environment before attributing a change to user feedback. Expand repeated tests to varied keys and sustained multi-writer traffic.

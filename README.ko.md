@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.4.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.4.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [공식 문서](https://companyjupiter.github.io/zig-orm/ko.html) · [API](https://companyjupiter.github.io/zig-orm/api/)
+[v1.5.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.5.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [공식 문서](https://companyjupiter.github.io/zig-orm/ko.html) · [API](https://companyjupiter.github.io/zig-orm/api/)
 
 [결과 소유권과 DB 운영](docs/usage.md) · [성능 측정](docs/performance.md) · [마이그레이션](docs/migrations.md) · [개발 도구](docs/developer.md) · [관측과 부하 검사](docs/observability.md) · [장시간 부하 검사](docs/reliability.md)
 
@@ -22,12 +22,14 @@ zig build run
 
 메모리에 테이블을 만들고 사용자 한 명을 저장한 뒤 이름을 조회해 `Hello, Ada!`를 출력합니다. 프로그램이 종료되면 데이터도 사라집니다.
 
+설치가 잘 되지 않으면 저장소 루트에서 `python3 tools/doctor.py`를 실행하세요. [설치 진단 및 제보](docs/feedback.md) · [성능 결과 비교](docs/feedback.md#compare-paired-latency-samples)
+
 ## 내 프로젝트에 추가하기
 
 프로젝트 루트에서 아래 명령을 실행하고 변경된 `build.zig.zon`을 커밋하세요.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v1.4.0/zig-orm-1.4.0.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v1.5.0/zig-orm-1.5.0.tar.gz
 ```
 
 앱의 [build.zig](examples/quickstart/build.zig)에서 `target`, `optimize`를 설정하고 실행 파일 `exe`를 만든 뒤 모듈을 연결하세요.

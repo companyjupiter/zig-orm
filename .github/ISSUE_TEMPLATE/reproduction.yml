@@ -1,0 +1,40 @@
+name: Report a problem / 문제 제보
+description: Installation, correctness or performance problems
+title: "[Report] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English and Korean are welcome. Never include passwords, connection strings, private data or access tokens. Report security issues privately using SECURITY.md.
+        한글로 작성하셔도 됩니다. 비밀번호, 접속 정보, 개인정보, 토큰을 제외하세요. 보안 문제는 SECURITY.md에 따라 비공개로 제보하세요.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area / 유형
+      options:
+        - Installation
+        - Query or data
+        - Performance or reliability
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Versions and driver / 버전 및 드라이버
+      description: Share the reviewed output of python3 tools/doctor.py or list your OS, Zig, zig-orm, database and driver versions.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction / 재현 단계
+      description: Include a small example with synthetic data and the exact command. For performance include worker count, pool size and paired measurements.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and observed behavior / 예상 및 실제 동작
+    validations:
+      required: true

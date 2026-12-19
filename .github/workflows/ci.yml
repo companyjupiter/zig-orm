@@ -52,6 +52,8 @@ jobs:
           zig build test --summary all
           sh check-types.sh
           python3 -B tools/test_migrate.py
+          python3 tools/doctor.py
+          python3 -B tools/test_compare.py
           sh examples/check-dev.sh
           ORM_SECONDS=3 sh examples/check-mixed.sh
           zig build example board

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.0
+
+### Installation diagnostics and paired benchmark reports
+
+Run `python3 tools/doctor.py` in a checkout to check the Zig pin and a real in-memory SQLite insert and read. No report is sent. Use `tools/compare.py` to count faster pairs, ties and the median paired saving in existing ORM logs. Invalid and interrupted samples are rejected.
+
+[Setup and comparisons](https://companyjupiter.github.io/zig-orm/feedback.html) · [Report a problem or request an improvement](https://github.com/companyjupiter/zig-orm/issues/new/choose)
+
+설치 진단과 성능 비교 도구, 한영 제보 양식을 추가했습니다. 기존 설치 및 측정 요구를 반영한 변경입니다. 외부 사용자가 제출한 이슈를 해결했다는 의미는 아닙니다.
+
 ## 1.4.0
 
 ### Published guides and generated API reference

@@ -1,0 +1,16 @@
+name: Request an improvement / 개선 요청
+description: Share a real use case and the result you need
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you building? / 사용 사례
+      description: Please omit secrets and personally identifying information.
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: Current obstacle and desired behavior / 불편한 점과 기대하는 동작
+    validations:
+      required: true
