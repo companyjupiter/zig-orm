@@ -1,0 +1,68 @@
+name: Documentation
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  site:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Resolve published release
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/tags/${{ steps.version.outputs.tag }}
+      - name: Install Zig and SQLite
+        run: |
+          version=$(cat .zigversion)
+          archive="zig-x86_64-linux-$version.tar.xz"
+          checksum=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+          for base in https://zig.linus.dev/zig https://zig.squirl.dev "https://ziglang.org/download/$version"; do
+            if curl -fsSL --connect-timeout 10 --max-time 120 "$base/$archive" -o "$RUNNER_TEMP/zig.tar.xz" &&
+               echo "$checksum  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -; then
+              break
+            fi
+          done
+          echo "$checksum  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/zig"
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components=1
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+          sudo apt-get update -qq
+          sudo apt-get install -y libsqlite3-dev
+      - name: Build and check the guides and API
+        run: |
+          python3 -m venv "$RUNNER_TEMP/docs"
+          "$RUNNER_TEMP/docs/bin/pip" install Markdown==3.8.2
+          "$RUNNER_TEMP/docs/bin/python" tools/build_site.py
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: zig-out/site
+  deploy:
+    needs: site
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deploy

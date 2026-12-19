@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0
+
+### Published guides and generated API reference
+
+Browse the [documentation](https://companyjupiter.github.io/zig-orm/), [한국어 안내](https://companyjupiter.github.io/zig-orm/ko.html) and [Zig API reference](https://companyjupiter.github.io/zig-orm/api/). GitHub Pages builds from the latest release after successful publication. The build checks guide anchors and the API source archive.
+
+릴리스 후 한영 문서와 Zig 컴파일러가 생성한 API 레퍼런스를 자동으로 배포합니다. 로컬 미리보기 방법도 개발자 문서에 추가했습니다.
+
 ## 1.3.0
 
 ### Million-row PostgreSQL restart verification

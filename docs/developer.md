@@ -35,3 +35,16 @@ python3 -m http.server --bind 127.0.0.1 --directory zig-out/docs 8000
 ```
 
 Open http://127.0.0.1:8000/ for the generated Zig reference. In another terminal run `zig build rest` then `./zig-out/bin/orm-rest`. GET http://127.0.0.1:8080/users or /users/2 to query SQLite. This is a single-threaded, read-only loopback demo using an in-memory database. Stop with Ctrl+C. Run `sh examples/check-dev.sh` for the end-to-end check.
+
+## Build the documentation site
+
+The [English](https://companyjupiter.github.io/zig-orm/) and [Korean](https://companyjupiter.github.io/zig-orm/ko.html) guides include a compiler-generated [API reference](https://companyjupiter.github.io/zig-orm/api/). Successful releases trigger a Pages build from the latest published tag. The documentation workflow can also be run manually to refresh that tag.
+
+```sh
+python3 -m venv .zig-cache/docs-env
+.zig-cache/docs-env/bin/pip install Markdown==3.8.2
+.zig-cache/docs-env/bin/python tools/build_site.py
+python3 -m http.server --bind 127.0.0.1 --directory zig-out/site 8000
+```
+
+Open http://127.0.0.1:8000/ in a browser. The API uses WebAssembly and loads its source archive over HTTP. Use a clean checkout when building for publication.
