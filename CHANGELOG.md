@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.0
+
+### Elastic network connection pools
+
+Pool.initElastic adds runtime bounds, lazy growth, idle reaping, lifetime rotation and overdue lease reporting. See docs/usage.md.
+
+네트워크 풀에 실행 시 크기 설정, 유휴 연결 회수, 수명 관리와 장기 점유 감지를 추가했습니다.
+
 ## 1.5.0
 
 ### Installation diagnostics and paired benchmark reports

@@ -192,3 +192,8 @@ Use `.subquery` for inline IN (SELECT ...), or `.cte` for WITH. The source must 
 For an explicit lifecycle use `const Notes = Entry.tracked(.sqlite, .id);` with required i64 created_at and updated_at plus ?i64 deleted_at. Use a unique non-managed key. The database clock supplies Unix seconds. Bind all ordinary fields in declaration order to `Notes.add`. Pass the new value then the key to `Notes.change(.body)`. Pass just the key to `Notes.softDelete` and `Notes.restore`. `Notes.visible(&.{.id, .body})` returns active rows.
 
 소프트 삭제와 자동 시간 기록은 tracked API를 선택한 경우에 적용됩니다. 일반 find, 관계 조회와 집계에는 삭제된 행도 포함됩니다. 일반 delete는 실제 데이터를 삭제합니다. 시간 단위는 초이므로 같은 초에 수정한 값은 같을 수 있습니다.
+
+## Elastic network pools
+
+Use `orm.Pool(orm.Postgres, 32).initElastic(io, config, .{ .min = 2, .max = 12, .wait_ms = 500, .idle_ms = 30000, .lifetime_ms = 600000, .leak_ms = 5000 })`.
+The compile-time capacity bounds runtime max. The first min slots open immediately. Additional connections open on demand. Checkout retires expired connections before reuse. Schedule `pool.reap()` periodically to close idle surplus during quiet periods. `pool.overdue()` counts long checkouts including cleanup, without interrupting callbacks. Zero disables each lifecycle threshold. Keep config alive and join all callers including maintenance before deinit.

@@ -10,6 +10,10 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
         const Slot = struct {
             busy: std.atomic.Value(bool) = .init(false),
             db: ?Driver,
+            born: i64 = 0,
+            idle: i64 = 0,
+            leased: std.atomic.Value(i64) = .init(-1),
+            used: bool = false,
             retry_at: i64 = 0,
             delay_ms: u32 = 100,
             reset_at: if (ResetProbe) ?std.Io.Timestamp else void = if (ResetProbe) null else {},
@@ -41,12 +45,78 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
         mutex: std.Io.Mutex = .init,
         queue: std.DoublyLinkedList = .{},
         wait_ms: u32 = 0,
+        options: ?Options = null,
         active: Counter = .init(0),
         waiting: Counter = .init(0),
         acquired: Counter = .init(0),
         rejected: Counter = .init(0),
         reconnects: Counter = .init(0),
         failures: Counter = .init(0),
+        pub const Options = struct {
+            min: usize = 1,
+            max: usize = size,
+            wait_ms: u32 = 1000,
+            idle_ms: u32 = 0,
+            lifetime_ms: u32 = 0,
+            leak_ms: u32 = 0,
+        };
+
+        fn limit(self: *const Self) usize {
+            return if (self.options) |o| o.max else size;
+        }
+        fn nowMs(self: *const Self) i64 {
+            return std.Io.Timestamp.now(self.io.?, .awake).toMilliseconds();
+        }
+
+        pub fn initElastic(io: std.Io, config: if (Network) Driver.PoolConfig else noreturn, o: Options) !Self {
+            if (o.max > size or o.max == 0 or o.min > o.max) return error.InvalidPoolSize;
+            var self: Self = .{ .config = config, .slots = @splat(.{ .db = null }), .options = o, .io = io, .wait_ms = o.wait_ms };
+            errdefer self.deinit();
+            for (self.slots[0..o.min]) |*slot| {
+                slot.db = try Driver.open(config);
+                slot.born = self.nowMs();
+                slot.idle = slot.born;
+                slot.used = true;
+            }
+            return self;
+        }
+
+        pub fn overdue(self: *const Self) usize {
+            const o = self.options orelse return 0;
+            if (o.leak_ms == 0) return 0;
+            const now = self.nowMs();
+            var count: usize = 0;
+            for (self.slots[0..o.max]) |*slot| {
+                const start = slot.leased.load(.acquire);
+                if (start >= 0 and now - start >= o.leak_ms) count += 1;
+            }
+            return count;
+        }
+
+        fn retire(self: *Self, index: usize, now: i64) void {
+            const o = self.options.?;
+            const slot = &self.slots[index];
+            const expired = o.lifetime_ms > 0 and now - slot.born >= o.lifetime_ms;
+            const idle = index >= o.min and o.idle_ms > 0 and now - slot.idle >= o.idle_ms;
+            if (expired or idle) {
+                if (slot.db) |db| db.close();
+                slot.db = null;
+                if (ResetProbe) slot.reset_at = null;
+            }
+        }
+
+        /// Call periodically when traffic stops. Never interrupts a lease.
+        pub fn reap(self: *Self) void {
+            const o = self.options orelse return;
+            const now = self.nowMs();
+            for (self.slots[o.min..o.max], o.min..) |*slot, i| {
+                if (self.waiting.load(.monotonic) != 0) break;
+                if (slot.busy.cmpxchgStrong(false, true, .acquire, .monotonic) != null) continue;
+                defer self.release(i);
+                self.retire(i, now);
+            }
+        }
+
         pub const Stats = struct { active: usize, waiting: usize, acquired: usize, rejected: usize, reconnects: usize, failures: usize };
         /// Independent relaxed loads. A snapshot can span concurrent changes.
         pub fn stats(self: *const Self) Stats {
@@ -97,7 +167,7 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
         // claim can therefore take a free slot but never a reservation.
         fn checkoutCallback(self: *Self, io: std.Io) !usize {
             if (self.waiting.load(.monotonic) == 0) {
-                for (&self.slots, 0..) |*slot, index| {
+                for (self.slots[0..self.limit()], 0..) |*slot, index| {
                     if (slot.busy.load(.monotonic)) continue;
                     if (slot.busy.cmpxchgStrong(false, true, .acquire, .monotonic) == null) return index;
                 }
@@ -111,7 +181,7 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
             const deadline = timeout.toDeadline(io);
             try self.mutex.lock(io);
             defer self.mutex.unlock(io);
-            for (&self.slots, 0..) |*slot, index| {
+            for (self.slots[0..self.limit()], 0..) |*slot, index| {
                 if (slot.busy.cmpxchgStrong(false, true, .acquire, .monotonic) == null) return index;
             }
             var waiter: Waiter = .{};
@@ -201,14 +271,16 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
             else
                 null;
             var unavailable = false;
-            for (0..size) |offset| {
-                const index = ((reserved orelse 0) + offset) % size;
+            const capacity = self.limit();
+            for (0..capacity) |offset| {
+                const index = ((reserved orelse 0) + offset) % capacity;
                 const slot = &self.slots[index];
                 if (index != reserved) {
                     if (slot.busy.cmpxchgStrong(false, true, .acquire, .monotonic) != null) continue;
                 }
                 defer self.release(index);
                 if (Network) {
+                    if (self.options != null) self.retire(index, self.nowMs());
                     // A failed session may still hold locks and count toward the
                     // server connection limit. Retire it before opening another.
                     if (slot.db) |db| {
@@ -232,7 +304,9 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
                             unavailable = true;
                             continue;
                         };
-                        _ = self.reconnects.fetchAdd(1, .monotonic);
+                        if (self.options != null) slot.born = self.nowMs();
+                        if (self.options == null or slot.used) _ = self.reconnects.fetchAdd(1, .monotonic);
+                        slot.used = true;
                         slot.delay_ms = 100;
                     }
                 }
@@ -241,6 +315,11 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
                     continue;
                 }
                 // Never replay a callback: a write may already have committed.
+                if (self.options != null) slot.leased.store(self.nowMs(), .release);
+                defer if (self.options != null) {
+                    slot.leased.store(-1, .release);
+                    slot.idle = self.nowMs();
+                };
                 admitted = true;
                 _ = self.acquired.fetchAdd(1, .monotonic);
                 _ = self.active.fetchAdd(1, .monotonic);
@@ -421,4 +500,41 @@ test "managed pool immediate checkout skips clock and never takes reserved slots
     try t.expectEqual(second, available);
     pool.release(available);
     pool.release(waiter.index);
+}
+
+test "elastic growth, runtime cap, leak detection and retirement" {
+    const F = struct {
+        pub const PoolConfig = *usize;
+        count: PoolConfig,
+        pub fn open(c: PoolConfig) !@This() {
+            c.* += 1;
+            return .{ .count = c };
+        }
+        pub fn healthy(_: @This()) bool {
+            return true;
+        }
+        pub fn close(db: @This()) void {
+            db.count.* -= 1;
+        }
+        fn work(_: @This(), _: void) !void {}
+        fn nested(db: @This(), p: *Pool(@This(), 3)) !void {
+            try p.withConnection({}, work);
+            try std.testing.expectEqual(2, db.count.*);
+            p.slots[0].leased.store(p.nowMs() - 10, .release);
+            try std.testing.expectEqual(1, p.overdue());
+            p.slots[1].idle -= 100;
+            p.reap();
+            try std.testing.expectEqual(1, db.count.*);
+        }
+    };
+    var n: usize = 0;
+    const P = Pool(F, 3);
+    try std.testing.expectError(error.InvalidPoolSize, P.initElastic(std.testing.io, &n, .{ .max = 4 }));
+    var p = try P.initElastic(std.testing.io, &n, .{ .max = 2, .idle_ms = 50, .lifetime_ms = 100000, .leak_ms = 5 });
+    defer p.deinit();
+    try p.withConnection(&p, F.nested);
+    try std.testing.expectEqual(0, p.overdue());
+    p.slots[0].born -= 100000;
+    try p.withConnection({}, F.work);
+    try std.testing.expectEqual(1, p.stats().reconnects);
 }
