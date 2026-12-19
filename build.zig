@@ -17,6 +17,9 @@ pub fn build(b: *std.Build) void {
         const pg = b.addExecutable(.{ .name = "pg-example", .root_module = b.createModule(.{ .root_source_file = b.path("examples/postgres.zig"), .target = target, .optimize = optimize }) });
         pg.root_module.addImport("orm", orm);
         b.installArtifact(pg);
+        const restart = b.addExecutable(.{ .name = "pg-restart", .root_module = b.createModule(.{ .root_source_file = b.path("examples/restart.zig"), .target = target, .optimize = optimize }) });
+        restart.root_module.addImport("orm", orm);
+        b.step("pg-restart", "Build the PostgreSQL restart probe").dependOn(&b.addInstallArtifact(restart, .{}).step);
         const crdb = b.addExecutable(.{ .name = "cockroach-example", .root_module = b.createModule(.{ .root_source_file = b.path("examples/cockroach.zig"), .target = target, .optimize = optimize }) });
         crdb.root_module.addImport("orm", orm);
         b.installArtifact(crdb);

@@ -76,6 +76,9 @@ jobs:
         run: |
           sudo apt-get install -y libpq-dev
           zig build -Dsqlite=false -Dpostgres=true
+          zig build pg-restart -Dsqlite=false -Dpostgres=true
+          python3 examples/check-restart.py
+          ORM_DISCONNECT_SWEEP=1 ORM_ITERATIONS=100 sh examples/check-postgres.sh
           ORM_ITERATIONS=50 ORM_SOAK_CYCLES=100 sh examples/check-postgres.sh
           ORM_PG_SINGLE_READ=1 ORM_PG_POINT=1 ORM_LOAD_WORKERS=16 ORM_ITERATIONS=50 ORM_SOAK_CYCLES=100 sh examples/check-postgres.sh
           ORM_PG_PIPELINE=1 ORM_LOAD_WORKERS=16 ORM_ITERATIONS=50 ORM_SOAK_CYCLES=100 sh examples/check-postgres.sh

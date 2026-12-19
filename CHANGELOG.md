@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0
+
+### Million-row PostgreSQL restart verification
+
+A disposable PostgreSQL 17.5 database now exercises a live managed pool across a server stop and restart. The probe verified 102 reads, zero callback invocations during downtime, one successful reconnect and all 1,000,000 values after recovery. CI also interrupts 1% of leased sockets in a separate sweep.
+
+[Reproduction guide](https://github.com/companyjupiter/zig-orm/blob/v1.3.0/docs/reliability.md#postgresql-restart-and-disconnects) · PostgreSQL 100만 행의 값과 합계를 확인하고 서버 중단 중 콜백 차단과 재시작 후 연결 복구를 검증했습니다.
+
 ## 1.2.0
 
 ### Persistent mixed-workload checks

@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.2.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.2.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[v1.3.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.3.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 [Owned results and operations](docs/usage.md) · [Benchmarks](docs/performance.md) · [Migrations](docs/migrations.md) · [Developer tools](docs/developer.md) · [Observability](docs/observability.md) · [Mixed workloads](docs/reliability.md)
 
@@ -27,7 +27,7 @@ Expected output is `Hello, Ada!`. The example creates a table in memory, inserts
 Run this in your project root and commit the updated `build.zig.zon`.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v1.2.0/zig-orm-1.2.0.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v1.3.0/zig-orm-1.3.0.tar.gz
 ```
 
 In [build.zig](examples/quickstart/build.zig), after creating `exe` with the standard `target` and `optimize` options, add the module.
