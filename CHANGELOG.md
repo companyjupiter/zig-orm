@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.6.0
+
+### Automatic RDS IAM authentication for Pure Zig drivers
+
+Sign each physical login with SigV4 using supplied keys or a refresh callback. Test temporary credentials over TLS and Aurora endpoint promotion in AWS Emulator.
+
+Pure Zig에서 연결마다 SigV4로 IAM 토큰을 생성합니다. 임시 자격 증명과 AWS Emulator의 Aurora 승격 전후 로그인을 검증했습니다.
+
 ## 2.5.0
 
 ### Mutual TLS and automated Zig TLS change tracking

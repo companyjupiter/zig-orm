@@ -73,4 +73,5 @@ else
  docker exec -e MYSQL_PWD="$root_password" "$db" "$engine" -uroot -e "ALTER USER 'fixture'@'%' REQUIRE X509"
 fi
 ORM_MTLS=1 "$binary"
+python3 examples/iam_fixture.py "$binary" "$tmp/server.pem" "$tmp/server.key"
 echo "$engine remote passed"

@@ -268,6 +268,7 @@ pub const MySql = @import("native_mysql.zig");
 
 const Link = @import("native_transport.zig");
 const Auth = @import("native_auth.zig");
+pub const Iam = @import("native_iam.zig");
 pub const ClientIdentity = @import("native_identity.zig");
 pub const Config = Link.Config;
 
@@ -305,9 +306,14 @@ fn login(p: *Link, c: Config) !void {
                     },
                     3 => {
                         if (clear_sent or sasl.state != .initial) return error.AuthenticationFailed;
-                        try msg.writeAll(c.password);
-                        try msg.writeByte(0);
+                        if (c.password.len > 65535) return error.PasswordTooLong;
+                        try w.writeByte('p');
+                        try w.writeInt(u32, @intCast(c.password.len + 5), .big);
+                        try w.writeAll(c.password);
+                        try w.writeByte(0);
+                        try w.flush();
                         clear_sent = true;
+                        continue;
                     },
                     10 => {
                         if (clear_sent) return error.AuthenticationFailed;
@@ -343,7 +349,16 @@ pub fn Client(comptime dialect: orm.Dialect) type {
         pub fn open(c: Config) !Self {
             const p = try Link.connect(c);
             errdefer p.close();
-            if (dialect == .postgres) try login(p, c) else try MySql.login(p, c);
+            var credential = c;
+            const token = if (c.iam != null) try c.allocator.alloc(u8, 65535) else null;
+            defer if (token) |storage| {
+                std.crypto.secureZero(u8, storage);
+                c.allocator.free(storage);
+            };
+            if (c.iam) |iam| {
+                credential.password = try iam.sign(c.host, c.port, c.user, Io.Timestamp.now(c.io, .real).toSeconds(), token.?);
+            }
+            if (dialect == .postgres) try login(p, credential) else try MySql.login(p, credential);
             return .{ .link = p };
         }
         pub fn close(self: Self) void {
@@ -409,6 +424,7 @@ pub fn Client(comptime dialect: orm.Dialect) type {
     };
 }
 test {
+    _ = Iam;
     _ = ClientIdentity;
     _ = Auth;
     _ = MySql;

@@ -15,6 +15,18 @@ pub fn main(init: std.process.Init) !void {
     };
     inline for (.{ orm.Dialect.postgres, orm.Dialect.mysql, orm.Dialect.mariadb }) |engine| {
         if (std.mem.eql(u8, env.get("ORM_ENGINE").?, @tagName(engine))) {
+            if (env.contains("ORM_IAM_FIXTURE")) {
+                var c = cfg;
+                c.password = "";
+                c.iam = .{ .region = "us-east-1", .source = .{ .credentials = .{
+                    .access_key = "EXAMPLEONLY",
+                    .secret_key = "example-secret",
+                    .session_token = &@as([2048]u8, @splat(47)),
+                } } };
+                const db = try orm.Native.Client(engine).open(c);
+                db.close();
+                return;
+            }
             if (env.contains("ORM_MTLS")) return mutual(engine, cfg, env.get("ORM_CERT").?, env.get("ORM_KEY").?);
             return verify(engine, cfg, env.get("ORM_WRONG_CA").?, env.contains("ORM_TLS12"));
         }

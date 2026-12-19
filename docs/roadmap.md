@@ -36,6 +36,9 @@ The [server benchmarks](performance.md) cover PostgreSQL, MariaDB and MySQL. [Re
 | 2.1.0 | [AWS Emulator plans](cloud.md) | Client-side binding on writer and reader endpoints before and after promotion |
 | 2.2.0 | [Native TCP and TLS](native.md#tcp-sessions) | Three engines, two TLS versions, negative trust and password checks |
 | 2.3.0 | [Native writes and pools](native.md#writes-transactions-and-pooling) | Transactions, rollback, resets, checkout timeout and recovery |
+| 2.4.0 | [Native query timeouts](native.md#query-timeouts) | Interrupted queries and pool replacement |
+| 2.5.0 | [Client certificates](native.md#client-certificates) | Mutual TLS 1.2 and 1.3, daily upstream checks |
+| 2.6.0 | [Native RDS IAM](cloud.md#native-iam-verification) | SigV4, credential rotation and emulator promotion |
 
 ## Follow-up
 

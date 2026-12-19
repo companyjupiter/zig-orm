@@ -15,16 +15,35 @@ for attempt in 1 2 3 4 5; do
     docker cp "$name:/home/emulator/.aws/emulator/19297" "$tmp/" && rds describe-db-clusters >/dev/null && break
 done
 test -s "$AWS_SHARED_CREDENTIALS_FILE"
+iam_probe() {
+    [ -n "${ORM_IAM_PROBE:-}" ] || return 0
+    AWS_ACCESS_KEY_ID=$(aws configure get aws_access_key_id) \
+    AWS_SECRET_ACCESS_KEY=$(aws configure get aws_secret_access_key) \
+        "$ORM_IAM_PROBE" "$engine" "$1"
+}
 for engine in postgresql mysql; do
     id=orm-$engine
     rds create-db-cluster --engine aurora-$engine --db-cluster-identifier "$id" --master-username ormadmin \
-        --master-user-password OrmLocalPass432 --database-name ormdb >/dev/null
+        --master-user-password OrmLocalPass432 --database-name ormdb --enable-iam-database-authentication >/dev/null
     for role in writer reader; do
         rds create-db-instance --engine aurora-$engine --db-cluster-identifier "$id" --db-instance-identifier "$id-$role" --db-instance-class db.r6g.large >/dev/null
     done
     rds wait db-cluster-available --db-cluster-identifier "$id"
     ports=$(rds describe-db-clusters --db-cluster-identifier "$id" --query 'DBClusters[0].[Port,ReaderEndpoint]' --output text)
     set -- $ports
+    if [ -n "${ORM_IAM_PROBE:-}" ]; then
+        if [ "$engine" = postgresql ]; then
+            docker run --rm --network "container:$name" -e PGPASSWORD=OrmLocalPass432 postgres:17.5-alpine \
+                psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$1" -U ormadmin ormdb \
+                -c 'CREATE USER iamuser WITH LOGIN' -c 'GRANT rds_iam TO iamuser'
+        else
+            docker run --rm --network "container:$name" -e MYSQL_PWD=OrmLocalPass432 mysql:8.4.5 \
+                mysql -h127.0.0.1 -P"$1" -uormadmin ormdb \
+                -e "CREATE USER 'iamuser'@'%' IDENTIFIED WITH AWSAuthenticationPlugin AS 'RDS'"
+        fi
+    fi
+    iam_probe "$1"
+    iam_probe "${2##*:}"
     "$probe" "$engine" "$1"
     "$probe" "$engine" "${2##*:}"
     echo "$engine writer + reader passed"
@@ -33,6 +52,8 @@ for engine in postgresql mysql; do
     rds wait db-cluster-available --db-cluster-identifier "$id"
     writer=$(rds describe-db-clusters --db-cluster-identifier "$id" --query 'DBClusters[0].DBClusterMembers[?IsClusterWriter].DBInstanceIdentifier' --output text)
     test "$writer" = "$id-reader"
+    iam_probe "$1"
+    iam_probe "${2##*:}"
     "$probe" "$engine" "$1"
     "$probe" "$engine" "${2##*:}"
     echo "$engine promotion + reconnect passed"

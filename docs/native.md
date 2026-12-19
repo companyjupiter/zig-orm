@@ -21,7 +21,11 @@ var text: [256]u8 = undefined;
 const found = try db.fetchInto(Plan, .{42}, &rows, &text);
 ```
 
-Each session owns one stream. Use it serially and close exactly once. Await or cancel fetchAsync before any reuse. Errors during a query retire the stream to avoid reusing partial responses. The caller controls credentials. PostgreSQL supports SCRAM-SHA-256 (password bytes supplied as-is) and password exchange within TLS. MySQL supports caching_sha2_password and mysql_native_password. IAM token generation is outside this API. Set `query_timeout_ms` on Native.Config to bound each read, write, transaction command, ping and reset on an established session. Zero disables the timer. A deadline requires Io.concurrent support. It excludes connection setup, pool admission and time in the application callback. On expiry the driver interrupts the socket, retires the connection and reports QueryTimeout. A timeout during COMMIT returns CommitOutcomeUnknown. A timed-out write can have succeeded. Check durable state before retrying. Closing a connection does not guarantee immediate server-side query cancellation.
+Each session owns one stream. Use it serially and close exactly once. Await or cancel fetchAsync before any reuse. Errors during a query retire the stream to avoid reusing partial responses. The caller controls credentials. PostgreSQL supports SCRAM-SHA-256 (password bytes supplied as-is) and password exchange within TLS. MySQL supports caching_sha2_password and mysql_native_password. See [automatic IAM login](#automatic-iam-login) for RDS.
+
+## Query timeouts
+
+Set `query_timeout_ms` on Native.Config to bound each read, write, transaction command, ping and reset on an established session. Zero disables the timer. A deadline requires Io.concurrent support. It excludes connection setup, pool admission and time in the application callback. On expiry the driver interrupts the socket, retires the connection and reports QueryTimeout. A timeout during COMMIT returns CommitOutcomeUnknown. A timed-out write can have succeeded. Check durable state before retrying. Closing a connection does not guarantee immediate server-side query cancellation.
 
 For client certificate authentication and transport flushing, src/vendor/tls_client.zig adapts the Zig 0.17.1 standard TLS client under its included MIT license. Review these changes against upstream when upgrading Zig. See [remote probe](../examples/remote.zig). To run with Docker and OpenSSL, build the probe and choose postgres, mysql or mariadb.
 
@@ -116,3 +120,26 @@ For arm64 Docker use aarch64-linux.
 원격 접속에는 orm.Native.Client와 데이터베이스 DNS 이름을 사용합니다. 클라이언트가 TLS 인증서와 호스트명을 확인합니다. CA 파일은 절대 경로로 지정하며 생략하면 시스템 신뢰 저장소를 사용합니다. PostgreSQL의 SCRAM-SHA-256과 MySQL 계열의 caching_sha2_password 및 mysql_native_password를 지원합니다. 연결 하나는 순차적으로 사용하세요. 기존 로컬 Unix 소켓 조회 API는 그대로 사용할 수 있습니다.
 
 query_timeout_ms는 연결 후 SQL 작업별 제한 시간입니다. 0은 비활성화입니다. 시간 초과 시 연결을 폐기하고 쓰기를 자동 재시도하지 않습니다. 연결 설정과 풀 대기는 별도입니다.
+
+## Automatic IAM login
+
+Use an IAM-enabled DB user and the exact RDS endpoint, port, region and CA bundle. Leave password empty. The Pure Zig path signs locally without an AWS CLI dependency.
+
+```zig
+const cfg: orm.Native.Config = .{
+    .io = init.io, .allocator = init.gpa,
+    .host = "cluster.example.us-east-1.rds.amazonaws.com",
+    .port = 5432, .user = "app", .database = "app",
+    .ca_file = "/etc/rds/global-bundle.pem",
+    .query_timeout_ms = 3000,
+    .iam = .{ .region = "us-east-1", .source = .{
+        .credentials = try orm.Native.Iam.Credentials.fromEnv(init.environ_map),
+    } },
+};
+const db = try orm.Native.Client(.postgres).open(cfg);
+defer db.close();
+```
+
+Credentials.fromEnv borrows AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and optional AWS_SESSION_TOKEN. For rotating credentials, replace .credentials with `.provider = .{ .context = ctx, .load = load }`. The callback signature is `fn (?*anyopaque) anyerror!orm.Native.Iam.Credentials`. Make it thread-safe and keep returned bytes valid through signing. Supply your own SDK or role refresh logic if required. The driver signs a fresh 900-second token for each physical connection, including pool replacements. Reusing an established session does not trigger a new login. Keep the clock synchronized. Never log tokens or credentials. MySQL clear-password exchanges require verified TLS and IAM mode.
+
+See [AWS Emulator verification](cloud.md#native-iam-verification).

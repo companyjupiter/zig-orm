@@ -11,6 +11,7 @@ pub const Config = struct {
     user: []const u8,
     database: []const u8,
     password: []const u8 = "",
+    iam: ?@import("native_iam.zig") = null,
     identity: ?@import("native_identity.zig") = null,
     /// Deadline per SQL exchange, independent of the checkout wait. Zero disables it.
     query_timeout_ms: u32 = 0,
@@ -35,7 +36,7 @@ in_transaction: bool = false,
 
 pub fn connect(c: Config) !*Link {
     for ([_][]const u8{ c.host, c.user, c.database }) |v| if (v.len == 0 or std.mem.findScalar(u8, v, 0) != null) return error.InvalidConfig;
-    if ((c.identity == null and c.password.len == 0) or std.mem.findScalar(u8, c.password, 0) != null) return error.InvalidConfig;
+    if ((c.identity == null and c.iam == null and c.password.len == 0) or (c.iam != null and c.password.len != 0) or std.mem.findScalar(u8, c.password, 0) != null) return error.InvalidConfig;
     if (c.port == 0) return error.InvalidConfig;
     const host = try Io.net.HostName.init(c.host);
     const p = try c.allocator.create(Link);

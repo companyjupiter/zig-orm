@@ -215,11 +215,14 @@ pub fn login(p: *Link, c: Link.Config) !void {
     try hello.readSliceAll(salt[8..]);
     try hello.discardAll(1);
     const advertised = try hello.takeSentinel(0);
-    const plugin: []const u8 = if (std.mem.eql(u8, advertised, "caching_sha2_password")) "caching_sha2_password" else if (std.mem.eql(u8, advertised, "mysql_native_password")) "mysql_native_password" else return error.UnsupportedAuthentication;
-    var buf: [8192]u8 = undefined;
+    const direct = c.iam != null and std.mem.eql(u8, advertised, "mysql_clear_password");
+    const plugin: []const u8 = if (direct) "mysql_clear_password" else if (std.mem.eql(u8, advertised, "caching_sha2_password")) "caching_sha2_password" else if (std.mem.eql(u8, advertised, "mysql_native_password")) "mysql_native_password" else return error.UnsupportedAuthentication;
+    const extended = direct and high & 32 != 0;
+    if (direct and !extended and c.password.len >= 255) return error.UnsupportedAuthentication;
+    var buf: [66560]u8 = undefined;
     defer std.crypto.secureZero(u8, &buf);
     var m = Writer.fixed(&buf);
-    try m.writeInt(u32, 0x00088a09, .little);
+    try m.writeInt(u32, if (extended) 0x00288a09 else 0x00088a09, .little);
     try m.writeInt(u32, 32768, .little);
     try m.writeByte(45);
     try m.writeAll(&@as([23]u8, @splat(0)));
@@ -229,11 +232,26 @@ pub fn login(p: *Link, c: Link.Config) !void {
     wire.w = &p.tls.writer;
     var proof: [32]u8 = undefined;
     defer std.crypto.secureZero(u8, &proof);
-    const value = try auth.mysql(&proof, plugin, c.password, &salt);
     try m.writeAll(c.user);
     try m.writeByte(0);
-    try m.writeByte(@intCast(value.len));
-    try m.writeAll(value);
+    if (direct) {
+        const n = c.password.len + 1;
+        if (extended and n >= 251) {
+            if (n <= 65535) {
+                try m.writeByte(252);
+                try m.writeInt(u16, @intCast(n), .little);
+            } else {
+                try m.writeByte(253);
+                try m.writeInt(u24, @intCast(n), .little);
+            }
+        } else try m.writeByte(@intCast(n));
+        try m.writeAll(c.password);
+        try m.writeByte(0);
+    } else {
+        const value = try auth.mysql(&proof, plugin, c.password, &salt);
+        try m.writeByte(@intCast(value.len));
+        try m.writeAll(value);
+    }
     try m.print("{s}\x00{s}\x00", .{ c.database, plugin });
     try wire.send(m.buffered());
     var answer = try wire.receive();
@@ -242,7 +260,12 @@ pub fn login(p: *Link, c: Link.Config) !void {
         var switch_msg = Reader.fixed(answer[1..]);
         const name = try switch_msg.takeSentinel(0);
         caching = std.mem.eql(u8, name, "caching_sha2_password");
-        try wire.send(try auth.mysql(&proof, name, c.password, try switch_msg.take(20)));
+        if (c.iam != null and std.mem.eql(u8, name, "mysql_clear_password")) {
+            m.end = 0;
+            try m.writeAll(c.password);
+            try m.writeByte(0);
+            try wire.send(m.buffered());
+        } else try wire.send(try auth.mysql(&proof, name, c.password, try switch_msg.take(20)));
         answer = try wire.receive();
     }
     if (caching and answer.len == 2 and answer[0] == 1) {

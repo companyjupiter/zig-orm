@@ -2,7 +2,7 @@
 
 For PostgreSQL pass libpq conninfo with `sslmode=verify-full sslrootcert=/path/to/bundle.pem`. For MySQL set `Config.tls_ca` to the CA file. Use the database DNS hostname. Test your Connector/C version and auth plugins before deployment.
 
-For IAM use `orm.Pool(orm.Rds.Iam(orm.Postgres), 8).initManaged(io, config, 5000)` or substitute `orm.MySql`. Supply an `orm.Rds.Config` with io, thread-safe allocator, region, host, port, user, database and ca. Each new physical connection invokes AWS CLI v2 generate-db-auth-token via PATH with the process identity. No tokens are cached. Keep config alive. The pool callback receives a wrapper with a `.db` field. Configure AWS credentials and IAM DB access separately. Signing is synchronous and outside the checkout wait timeout.
+For [Pure Zig IAM](native.md#automatic-iam-login), use Native.Config.iam. For the C-backed drivers use `orm.Pool(orm.Rds.Iam(orm.Postgres), 8).initManaged(io, config, 5000)` or substitute `orm.MySql`. Supply an `orm.Rds.Config` with io, thread-safe allocator, region, host, port, user, database and ca. Each new physical connection invokes AWS CLI v2 generate-db-auth-token via PATH with the process identity. No tokens are cached. Keep config alive. The pool callback receives a wrapper with a `.db` field. Configure AWS credentials and IAM DB access separately. Signing is synchronous and outside the checkout wait timeout.
 
 ## Local smoke test
 
@@ -28,3 +28,16 @@ Construct `orm.Router(WriterPool, ReaderPool){ .writer = &primary, .reader = &re
 ConnectionLost or ReadOnlyServer propagated through the router automatically invalidates both pools without replay. After receiving a promotion notification call `router.failover()`. The next checkout on each slot retires its old connection, clears backoff and reopens against its configured hostname. Active work finishes on its original connection. DNS convergence and promotion detection are external. For libpq conninfo consider target_session_attrs=read-write on the writer. Use restricted reader DB credentials.
 
 The emulator script checks both engines before and after promoting the second instance, verifies its control-plane role and reconnects to both ports. Pool invalidation and non-replay are tested separately with simulated outages.
+
+## Native IAM verification
+
+With the local image and aurora binary above, run from the repository root.
+
+```sh
+zig build-exe --dep orm -Mroot=examples/iam.zig -Morm=src/root.zig -femit-bin=iam-probe
+ORM_IAM_PROBE=./iam-probe sh examples/check-aurora.sh ./aurora
+```
+
+AWS Emulator 1.0.1295 published 127.0.0.1 as the signing host. Using localhost for the token failed even though TLS accepted both names. The fixture provisions a separate PostgreSQL rds_iam role member and MySQL AWSAuthenticationPlugin user. Across writer and reader endpoints before and after promotion, all eight IAM logins and timed health checks succeeded and all eight wrong-region tokens were rejected. The CLI only sets up local resources and reads emulator keys. Pure Zig signs the tokens.
+
+AWS Emulator에서 두 엔진의 승격 전후 쓰기·읽기 엔드포인트 8곳에 IAM으로 연결했고, 리전이 다른 토큰 8건은 모두 거부됐습니다. 실제 AWS 권한 정책과 장애 전환 시간은 검증 범위에 포함되지 않습니다. 클라이언트 인증서와 강제 시간 초과는 별도의 PostgreSQL, MySQL, MariaDB 컨테이너에서 검증합니다.
