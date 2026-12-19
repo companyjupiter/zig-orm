@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.6.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.6.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Documentation](https://companyjupiter.github.io/zig-orm/) · [API](https://companyjupiter.github.io/zig-orm/api/)
+[v1.7.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.7.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Documentation](https://companyjupiter.github.io/zig-orm/) · [API](https://companyjupiter.github.io/zig-orm/api/)
 
 [Owned results and operations](docs/usage.md) · [Benchmarks](docs/performance.md) · [Migrations](docs/migrations.md) · [Developer tools](docs/developer.md) · [Observability](docs/observability.md) · [Mixed workloads](docs/reliability.md)
 
@@ -29,7 +29,7 @@ Having trouble? Run `python3 tools/doctor.py` from the repository root. [Setup a
 Run this in your project root and commit the updated `build.zig.zon`.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v1.6.0/zig-orm-1.6.0.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v1.7.0/zig-orm-1.7.0.tar.gz
 ```
 
 In [build.zig](examples/quickstart/build.zig), after creating `exe` with the standard `target` and `optimize` options, add the module.
@@ -269,3 +269,5 @@ For one atomic batch, pass a nonempty slice of `orm.Redis.Entry` to `try client.
 ## License
 
 [MIT](LICENSE) © 2026 companyjupiter
+
+[Elastic pools](docs/usage.md#elastic-network-pools) and [RDS authentication and Aurora Emulator results](docs/cloud.md) cover pool maintenance, TLS, IAM and the limits of the local smoke tests.

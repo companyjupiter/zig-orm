@@ -49,7 +49,7 @@ fn failure(self: Db, stmt: ?*Statement, fallback: Failure) Failure {
     };
 }
 
-pub const Config = struct { host: [:0]const u8, user: [:0]const u8, password: [:0]const u8, database: [:0]const u8, port: u16 = 3306, connect_seconds: u32 = 5, io_seconds: u32 = 30 };
+pub const Config = struct { host: [:0]const u8, user: [:0]const u8, password: [:0]const u8, database: [:0]const u8, port: u16 = 3306, connect_seconds: u32 = 5, io_seconds: u32 = 30, tls_ca: ?[:0]const u8 = null };
 pub const PoolConfig = Config;
 extern fn orm_disable_reconnect(*Connection) c_int;
 extern fn orm_timeouts(*Connection, c_uint, c_uint) c_int;
@@ -62,13 +62,26 @@ pub fn healthyAfterReset(self: Db) bool {
 pub fn healthy(self: Db) bool {
     return mysql_ping(self.handle) == 0 and orm_in_transaction(self.handle) == 0;
 }
+extern fn orm_tls(*Connection, [*:0]const u8) c_int;
+extern fn mysql_get_ssl_cipher(*Connection) ?[*:0]const u8;
+pub fn pingSql(self: Db) !void {
+    if (mysql_real_query(self.handle, "SELECT 1", 8) != 0) return error.ExecutionFailed;
+    const result = mysql_store_result(self.handle) orelse return error.ResultFailed;
+    defer mysql_free_result(result);
+    const row = mysql_fetch_row(result) orelse return error.MissingRow;
+    if (!std.mem.eql(u8, std.mem.span(row[0] orelse return error.MissingRow), "1")) return error.InvalidResult;
+}
 pub fn open(cfg: Config) !Db {
     for ([_][:0]const u8{ cfg.host, cfg.user, cfg.password, cfg.database }) |v| if (std.mem.findScalar(u8, v, 0) != null) return error.InvalidConfig;
     const conn = mysql_init(null) orelse return error.OutOfMemory;
     errdefer mysql_close(conn);
     if (orm_timeouts(conn, cfg.connect_seconds, cfg.io_seconds) != 0) return error.InvalidConfig;
     if (orm_disable_reconnect(conn) != 0) return error.InvalidConfig;
+    if (cfg.tls_ca) |ca| {
+        if (ca.len == 0 or std.mem.findScalar(u8, ca, 0) != null or orm_tls(conn, ca.ptr) != 0) return error.InvalidConfig;
+    }
     _ = mysql_real_connect(conn, cfg.host.ptr, cfg.user.ptr, cfg.password.ptr, cfg.database.ptr, cfg.port, null, 0) orelse return error.ConnectionFailed;
+    if (cfg.tls_ca != null and mysql_get_ssl_cipher(conn) == null) return error.TlsRequired;
     if (mysql_set_character_set(conn, "utf8mb4") != 0) return error.CharsetFailed;
     return .{ .handle = conn };
 }

@@ -1,5 +1,5 @@
 //! Typed query plans and database adapters. See docs/compatibility.md for the 1.x contract.
-pub const version = "1.6.0";
+pub const version = "1.7.0";
 const std = @import("std");
 pub const Db = @import("sqlite.zig");
 pub const Dialect = enum {
@@ -704,4 +704,8 @@ pub const Observer = @import("telemetry.zig");
 pub const Redis = @import("redis.zig");
 test {
     _ = Redis;
+}
+pub const Rds = @import("rds.zig");
+test {
+    _ = Rds;
 }

@@ -389,3 +389,15 @@ pub fn savepoint(self: Db, comptime name: []const u8, context: anytype, comptime
     if (PQtransactionStatus(self.handle) != .in_transaction) return error.TransactionRequired;
     return @import("savepoint.zig").run(self, .postgres, control, name, context, callback);
 }
+
+extern fn PQconnectdbParams([*]const ?[*:0]const u8, [*]const ?[*:0]const u8, c_int) ?*Conn;
+/// Separate fields keep tokens and credentials out of conninfo syntax.
+pub fn openVerified(host: [:0]const u8, port: [:0]const u8, user: [:0]const u8, database: [:0]const u8, ca: [:0]const u8, password: [:0]const u8) !Db {
+    const keys = [_]?[*:0]const u8{ "host", "port", "user", "dbname", "sslrootcert", "password", "sslmode", "connect_timeout", "gssencmode", null };
+    const values = [_]?[*:0]const u8{ host.ptr, port.ptr, user.ptr, database.ptr, ca.ptr, password.ptr, "verify-full", "5", "disable", null };
+    for ([_][:0]const u8{ host, port, user, database, ca, password }) |v| if (v.len == 0 or std.mem.findScalar(u8, v, 0) != null) return error.InvalidConfig;
+    const conn = PQconnectdbParams(&keys, &values, 0) orelse return error.OutOfMemory;
+    errdefer PQfinish(conn);
+    if (PQstatus(conn) != 0) return error.ConnectionFailed;
+    return .{ .handle = conn };
+}

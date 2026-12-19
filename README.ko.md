@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.6.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.6.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [공식 문서](https://companyjupiter.github.io/zig-orm/ko.html) · [API](https://companyjupiter.github.io/zig-orm/api/)
+[v1.7.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.7.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [공식 문서](https://companyjupiter.github.io/zig-orm/ko.html) · [API](https://companyjupiter.github.io/zig-orm/api/)
 
 [결과 소유권과 DB 운영](docs/usage.md) · [성능 측정](docs/performance.md) · [마이그레이션](docs/migrations.md) · [개발 도구](docs/developer.md) · [관측과 부하 검사](docs/observability.md) · [장시간 부하 검사](docs/reliability.md)
 
@@ -29,7 +29,7 @@ zig build run
 프로젝트 루트에서 아래 명령을 실행하고 변경된 `build.zig.zon`을 커밋하세요.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v1.6.0/zig-orm-1.6.0.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v1.7.0/zig-orm-1.7.0.tar.gz
 ```
 
 앱의 [build.zig](examples/quickstart/build.zig)에서 `target`, `optimize`를 설정하고 실행 파일 `exe`를 만든 뒤 모듈을 연결하세요.
@@ -257,3 +257,5 @@ SET, GET, DEL마다 소켓을 새로 엽니다. 클라이언트를 사용하는 
 ## 라이선스
 
 [MIT](LICENSE) © 2026 companyjupiter
+
+[동적 연결 풀](docs/usage.md#elastic-network-pools)과 [RDS 인증 및 Aurora 에뮬레이터 결과](docs/cloud.md)에서 연결 회수, TLS, IAM과 로컬 테스트의 한계를 확인할 수 있습니다.

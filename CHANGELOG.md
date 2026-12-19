@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.0
+
+### RDS IAM connections and Aurora emulator probes
+
+Per-connection AWS CLI signing and TLS configuration. Local simple SQL passed on four emulator endpoints. Prepared queries failed on this emulator. See docs/cloud.md for limitations.
+
+연결마다 IAM 토큰을 생성합니다. 에뮬레이터의 단순 SQL은 통과했으며 실제 AWS 로그인은 미검증입니다.
+
 ## 1.6.0
 
 ### Elastic network connection pools

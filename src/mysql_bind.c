@@ -165,3 +165,10 @@ int orm_reset_defaults_match(MYSQL *conn, const char *database) {
     mysql_free_result(res);
     return match;
 }
+
+int orm_tls(MYSQL *conn, const char *ca) {
+    my_bool yes = 1;
+    return mysql_options(conn, MYSQL_OPT_SSL_CA, ca) ||
+           mysql_options(conn, MYSQL_OPT_SSL_ENFORCE, &yes) ||
+           mysql_options(conn, MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &yes);
+}
