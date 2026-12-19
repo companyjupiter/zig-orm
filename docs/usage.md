@@ -197,3 +197,9 @@ For an explicit lifecycle use `const Notes = Entry.tracked(.sqlite, .id);` with 
 
 Use `orm.Pool(orm.Postgres, 32).initElastic(io, config, .{ .min = 2, .max = 12, .wait_ms = 500, .idle_ms = 30000, .lifetime_ms = 600000, .leak_ms = 5000 })`.
 The compile-time capacity bounds runtime max. The first min slots open immediately. Additional connections open on demand. Checkout retires expired connections before reuse. Schedule `pool.reap()` periodically to close idle surplus during quiet periods. `pool.overdue()` counts long checkouts including cleanup, without interrupting callbacks. Zero disables each lifecycle threshold. Keep config alive and join all callers including maintenance before deinit.
+
+## Server result buffers
+
+Postgres and MySql (including MariaDB) expose the same `db.fetchInto(Plan, args, rows, text)` as SQLite. Discard both buffers on error. Text borrows the caller buffer. Use disjoint storage. MySQL also offers `db.fetchWithScratch(Plan, args, rows, text, scratch)` with a separate 16-byte aligned byte slice for column bindings and values. Size for all bindings and each column's largest value plus alignment. Undersized buffers return ScratchTooSmall. Up to 16 parameter bindings use stack space.
+
+In the one-row fixtures in examples/buffers.zig, the Zig fixed-buffer allocator used 344 bytes for PostgreSQL and 336 for each Connector/C engine via fetchAll. fetchInto used zero Zig result allocator bytes, copying 30 and 23 bytes of text respectively. The projections differ. This excludes client-library allocations, the supplied buffers and stack space. The default MySQL cursor still allocates C bindings. Use fetchWithScratch to avoid those allocations.

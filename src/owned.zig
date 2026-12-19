@@ -41,3 +41,37 @@ pub fn collect(rows_cursor: anytype, allocator: std.mem.Allocator, comptime P: t
     }
     return .{ .arena = arena, .rows = rows.items };
 }
+
+pub fn into(cursor: anytype, comptime Plan: type, rows: []Plan.Row, text: []u8) ![]Plan.Row {
+    var used: usize = 0;
+    var count: usize = 0;
+    while (try cursor.next()) |value| {
+        if (count == rows.len) return error.RowBufferTooSmall;
+        var row = value;
+        inline for (comptime std.meta.fieldNames(Plan.Row)) |field| {
+            const T = @FieldType(Plan.Row, field);
+            if (T == Blob or T == ?Blob) {
+                const maybe: ?Blob = @field(row, field);
+                if (maybe) |v| {
+                    if (v.bytes.len > text.len - used) return error.TextBufferTooSmall;
+                    const dest = text[used..][0..v.bytes.len];
+                    @memcpy(dest, v.bytes);
+                    @field(row, field) = Blob{ .bytes = dest };
+                    used += dest.len;
+                }
+            } else if (T == []const u8 or T == ?[]const u8) {
+                const maybe: ?[]const u8 = @field(row, field);
+                if (maybe) |bytes| {
+                    if (bytes.len > text.len - used) return error.TextBufferTooSmall;
+                    const dest = text[used..][0..bytes.len];
+                    @memcpy(dest, bytes);
+                    @field(row, field) = dest;
+                    used += bytes.len;
+                }
+            }
+        }
+        rows[count] = row;
+        count += 1;
+    }
+    return rows[0..count];
+}

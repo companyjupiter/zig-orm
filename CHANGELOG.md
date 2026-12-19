@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.0
+
+### Caller-owned server query buffers
+
+PostgreSQL, MySQL and MariaDB support fetchInto. Connector/C also supports aligned scratch buffers. Integration tests measure Zig allocator use and exercise insufficient capacity.
+
+서버 DB 결과 버퍼 재사용과 Zig 할당량 측정 테스트를 추가했습니다. DB 라이브러리 자체 할당은 제외합니다.
+
 ## 1.8.0
 
 ### Reader routing and failover invalidation

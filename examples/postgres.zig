@@ -95,6 +95,7 @@ pub fn main(init: std.process.Init) !void {
     try @import("totals.zig").verify(db, .postgres, Users);
     const Find = Users.select(.postgres, &.{ .id, .name, .active, .score }, .id);
     {
+        try @import("buffers.zig").verify(db, Find, .{-1}, name);
         var rows = try db.query(Find, .{-1});
         defer rows.close();
         const row = (try rows.next()).?;

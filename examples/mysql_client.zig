@@ -67,6 +67,7 @@ pub fn main(init: std.process.Init) !void {
     try std.testing.expectEqual(2, try db.run(Items.onDuplicateUpdate(.mysql, .active), .{ -7, "", true, null, false }));
     _ = try db.run(Items.insert(.mariadb), .{ 8, "", true, null });
     {
+        try @import("buffers.zig").verify(db, Items.select(.mysql, &.{.name}, .id), .{-7}, name);
         var rows = try db.query(Items.find(.mysql, &.{ .id, .name, .active, .score }, .{ .filters = &.{.{ .field = .id, .op = .gte }}, .order_by = .id }), .{-7});
         defer rows.close();
         const first = (try rows.next()).?;

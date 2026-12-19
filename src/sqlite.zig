@@ -183,37 +183,7 @@ fn queryImpl(self: Db, comptime Plan: type, args: Plan.Args) !Cursor(Plan.Row) {
 pub fn fetchInto(self: Db, comptime Plan: type, args: Plan.Args, rows: []Plan.Row, text: []u8) ![]Plan.Row {
     var cursor = try self.query(Plan, args);
     defer cursor.close();
-    var used: usize = 0;
-    var count: usize = 0;
-    while (try cursor.next()) |value| {
-        if (count == rows.len) return error.RowBufferTooSmall;
-        var row = value;
-        inline for (comptime std.meta.fieldNames(Plan.Row)) |field| {
-            const T = @FieldType(Plan.Row, field);
-            if (T == types.Blob or T == ?types.Blob) {
-                const maybe: ?types.Blob = @field(row, field);
-                if (maybe) |v| {
-                    if (v.bytes.len > text.len - used) return error.TextBufferTooSmall;
-                    const dest = text[used..][0..v.bytes.len];
-                    @memcpy(dest, v.bytes);
-                    @field(row, field) = types.Blob{ .bytes = dest };
-                    used += dest.len;
-                }
-            } else if (T == []const u8 or T == ?[]const u8) {
-                const maybe: ?[]const u8 = @field(row, field);
-                if (maybe) |bytes| {
-                    if (bytes.len > text.len - used) return error.TextBufferTooSmall;
-                    const dest = text[used..][0..bytes.len];
-                    @memcpy(dest, bytes);
-                    @field(row, field) = dest;
-                    used += bytes.len;
-                }
-            }
-        }
-        rows[count] = row;
-        count += 1;
-    }
-    return rows[0..count];
+    return @import("owned.zig").into(&cursor, Plan, rows, text);
 }
 
 pub fn Cursor(comptime Row: type) type {

@@ -1,3 +1,4 @@
+#include <stdint.h>
 #include <mysql.h>
 #include <mysqld_error.h>
 #include <stdlib.h>
@@ -26,7 +27,8 @@ int orm_execute(MYSQL_STMT *stmt, const struct param *params, size_t n,
         if (mysql_stmt_attr_set(stmt, STMT_ATTR_PREBIND_PARAMS, &count)) return 1;
     } else if (mysql_stmt_param_count(stmt) != n) return 1;
     if (!n) return mysql_stmt_execute(stmt);
-    MYSQL_BIND *binds = calloc(n, sizeof(*binds));
+    MYSQL_BIND local[16] = {0};
+    MYSQL_BIND *binds = n <= 16 ? local : calloc(n, sizeof(*binds));
     if (!binds) return 1;
     for (size_t i = 0; i < n; i++) {
         binds[i].buffer_type = types[params[i].kind];
@@ -37,7 +39,7 @@ int orm_execute(MYSQL_STMT *stmt, const struct param *params, size_t n,
     }
     int failed = mysql_stmt_bind_param(stmt, binds) ||
         (sql ? mariadb_stmt_execute_direct(stmt, sql, len) : mysql_stmt_execute(stmt));
-    free(binds);
+    if (binds != local) free(binds);
     return failed;
 }
 
@@ -47,14 +49,24 @@ void orm_free_columns(MYSQL_BIND *cols, size_t n) {
 }
 
 // Result buffers must stay at stable addresses when Zig moves the cursor.
-int orm_columns(MYSQL_STMT *stmt, const int *kinds, size_t n, MYSQL_BIND **out) {
+int orm_columns(MYSQL_STMT *stmt, const int *kinds, size_t n, MYSQL_BIND **out, unsigned char *scratch, size_t capacity) {
     my_bool update = 1;
     if (mysql_stmt_attr_set(stmt, STMT_ATTR_UPDATE_MAX_LENGTH, &update) ||
         mysql_stmt_store_result(stmt)) return 1;
     MYSQL_RES *meta = mysql_stmt_result_metadata(stmt);
     if (!meta) return 1;
     MYSQL_FIELD *fields = mysql_fetch_fields(meta);
-    MYSQL_BIND *cols = calloc(n, sizeof(*cols));
+    MYSQL_BIND *cols;
+    if (scratch) {
+        if (n > capacity / sizeof(*cols)) {
+            mysql_free_result(meta);
+            return 3;
+        }
+        cols = (MYSQL_BIND *)scratch;
+        memset(cols, 0, n * sizeof(*cols));
+        scratch += n * sizeof(*cols);
+        capacity -= n * sizeof(*cols);
+    } else cols = calloc(n, sizeof(*cols));
     int status = 1;
     if (!cols) goto done;
     for (size_t i = 0; i < n; i++) {
@@ -88,7 +100,17 @@ int orm_columns(MYSQL_STMT *stmt, const int *kinds, size_t n, MYSQL_BIND **out) 
         default: goto done;
         }
         status = 1;
-        b->buffer = malloc(b->buffer_length ? b->buffer_length : 1);
+        size_t bytes = b->buffer_length ? b->buffer_length : 1;
+        if (scratch) {
+            size_t pad = (8 - ((uintptr_t)scratch % 8)) % 8;
+            if (pad > capacity || bytes > capacity - pad) {
+                status = 3;
+                goto done;
+            }
+            b->buffer = scratch + pad;
+            scratch += pad + bytes;
+            capacity -= pad + bytes;
+        } else b->buffer = malloc(bytes);
         if (!b->buffer) goto done;
         b->length = &b->length_value;
         b->is_null = &b->is_null_value;
@@ -99,7 +121,7 @@ int orm_columns(MYSQL_STMT *stmt, const int *kinds, size_t n, MYSQL_BIND **out) 
     status = 0;
 done:
     mysql_free_result(meta);
-    if (status && cols) orm_free_columns(cols, n);
+    if (status && cols && !scratch) orm_free_columns(cols, n);
     return status;
 }
 

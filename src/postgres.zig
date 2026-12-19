@@ -402,3 +402,9 @@ pub fn openVerified(host: [:0]const u8, port: [:0]const u8, user: [:0]const u8, 
     if (PQstatus(conn) != 0) return error.ConnectionFailed;
     return .{ .handle = conn };
 }
+
+pub fn fetchInto(self: Db, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) ![]P.Row {
+    var cur = try self.query(P, args);
+    defer cur.close();
+    return owned.into(&cur, P, rows, text);
+}

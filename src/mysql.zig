@@ -205,7 +205,7 @@ fn runImpl(self: Db, comptime P: type, args: P.Args) !u64 {
 
 const Columns = opaque {};
 const Kind = @FieldType(Param, "kind");
-extern fn orm_columns(*Statement, [*]const Kind, usize, **Columns) c_int;
+extern fn orm_columns(*Statement, [*]const Kind, usize, **Columns, ?[*]u8, usize) c_int;
 extern fn orm_free_columns(*Columns, usize) void;
 extern fn orm_cell(*Columns, usize, **const anyopaque, *c_ulong) c_int;
 extern fn mysql_stmt_fetch(*Statement) c_int;
@@ -226,9 +226,9 @@ pub fn query(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
 fn queryImpl(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
     const stmt = try self.execute(P, args, true);
     errdefer _ = mysql_stmt_close(stmt);
-    return self.cursor(P, stmt, null);
+    return self.cursor(P, stmt, null, null);
 }
-fn cursor(self: Db, comptime P: type, stmt: *Statement, active: ?*bool) !Cursor(P.Row) {
+fn cursor(self: Db, comptime P: type, stmt: *Statement, active: ?*bool, scratch: ?[]align(16) u8) !Cursor(P.Row) {
     const fields = comptime std.meta.fieldNames(P.Row);
     if (mysql_stmt_field_count(stmt) != fields.len) return error.ColumnCount;
     var kinds: [fields.len]Kind = undefined;
@@ -240,8 +240,9 @@ fn cursor(self: Db, comptime P: type, stmt: *Statement, active: ?*bool) !Cursor(
         else => @compileError("unsupported MySQL result type"),
     };
     var cols: *Columns = undefined;
-    switch (orm_columns(stmt, &kinds, kinds.len, &cols)) {
-        0 => return .{ .db = self, .stmt = stmt, .cols = cols, .active = active },
+    switch (orm_columns(stmt, &kinds, kinds.len, &cols, if (scratch) |b| b.ptr else null, if (scratch) |b| b.len else 0)) {
+        0 => return .{ .db = self, .stmt = stmt, .cols = cols, .active = active, .borrowed = scratch != null },
+        3 => return error.ScratchTooSmall,
         2 => return error.ColumnType,
         else => return self.failure(stmt, error.ResultFailed),
     }
@@ -252,6 +253,7 @@ pub fn Cursor(comptime Row: type) type {
         db: Db,
         stmt: *Statement,
         cols: *Columns,
+        borrowed: bool = false,
         active: ?*bool,
         done: bool = false,
         pub fn close(self: @This()) void {
@@ -260,7 +262,7 @@ pub fn Cursor(comptime Row: type) type {
                 _ = mysql_stmt_free_result(self.stmt);
                 flag.* = false;
             } else _ = mysql_stmt_close(self.stmt);
-            orm_free_columns(self.cols, std.meta.fieldNames(Row).len);
+            if (!self.borrowed) orm_free_columns(self.cols, std.meta.fieldNames(Row).len);
         }
         /// Text borrows the current row until the next fetch or close.
         pub fn next(self: *@This()) !?Row {
@@ -399,7 +401,7 @@ pub fn PreparedRead(comptime P: type) type {
             if (self.active) return error.CursorActive;
             errdefer _ = mysql_stmt_free_result(self.stmt);
             try self.db.bindExecute(P, self.stmt, args, false);
-            const rows = try self.db.cursor(P, self.stmt, &self.active);
+            const rows = try self.db.cursor(P, self.stmt, &self.active, null);
             self.active = true;
             return rows;
         }
@@ -410,4 +412,27 @@ pub fn PreparedRead(comptime P: type) type {
 pub fn savepoint(self: Db, comptime name: []const u8, context: anytype, comptime callback: anytype) !void {
     if (orm_in_transaction(self.handle) == 0) return error.TransactionRequired;
     return @import("savepoint.zig").run(self, .mysql, exec, name, context, callback);
+}
+
+pub fn fetchInto(self: Db, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) ![]P.Row {
+    var cur = try self.query(P, args);
+    defer cur.close();
+    return owned.into(&cur, P, rows, text);
+}
+
+/// Caller supplies stable, disjoint buffers. Up to 16 arguments use stack bindings.
+pub fn fetchWithScratch(self: Db, comptime P: type, args: P.Args, rows: []P.Row, text: []u8, scratch: []align(16) u8) ![]P.Row {
+    var timer = Observer.begin(self.observer, P.dialect, P.sql);
+    defer Observer.Timer.finish(timer);
+    errdefer if (timer) |*t| {
+        t.failed = true;
+    };
+    if (scratch.len == 0) return error.ScratchTooSmall;
+    const stmt = try self.execute(P, args, true);
+    var cur = self.cursor(P, stmt, null, scratch) catch |err| {
+        _ = mysql_stmt_close(stmt);
+        return err;
+    };
+    defer cur.close();
+    return owned.into(&cur, P, rows, text);
 }
