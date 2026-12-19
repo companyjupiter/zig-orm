@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.0.7 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.7) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
+[v1.1.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.1.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
 
 [결과 소유권과 DB 운영](docs/usage.md) · [성능 측정](docs/performance.md) · [마이그레이션](docs/migrations.md) · [개발 도구](docs/developer.md) · [관측과 부하 검사](docs/observability.md)
 
@@ -12,7 +12,7 @@ Zig 구조체로 SQL을 생성하고 쿼리 인자와 조회 결과의 타입을
 
 [Zig 0.17.1](https://ziglang.org/download/)과 SQLite 3.35.0 이상이 필요합니다. SQLite가 큰따옴표 문자열 해석을 끄는 설정을 지원해야 합니다. 기본 빌드는 SQLite와 libc를 링크합니다. SQLite를 제외하려면 `-Dsqlite=false`를 사용하세요. Ubuntu에서는 `sudo apt install libsqlite3-dev`를, macOS에서는 `xcode-select --install`을 실행하세요.
 
-저장소 접근 권한이 있다면 다음 명령으로 [독립 예제](examples/quickstart)를 실행할 수 있습니다. 별도 DB 서버는 필요 없습니다.
+다음 명령으로 [독립 예제](examples/quickstart)를 실행할 수 있습니다. 별도 DB 서버는 필요 없습니다.
 
 ```sh
 git clone https://github.com/companyjupiter/zig-orm.git
@@ -24,17 +24,10 @@ zig build run
 
 ## 내 프로젝트에 추가하기
 
-앱과 `zig-orm` 폴더가 같은 상위 디렉터리에 있다면 앱의 `build.zig.zon`에서 `.dependencies` 안에 다음 항목을 넣으세요. 상대 경로의 기준은 이 파일입니다.
-
-```zig
-.zig_orm = .{ .path = "../zig-orm" },
-```
-
-Git 의존성으로 고정하려면 위 항목을 직접 추가하는 대신 앱 디렉터리에서 아래 명령을 실행하세요. 옆 폴더에 체크아웃한 커밋이 원격에 푸시돼 있고 Zig에서 저장소에 접근할 수 있어야 합니다. 변경된 `build.zig.zon`도 커밋하세요. 비공개 저장소에서 인증 문제가 생기면 Git으로 복제한 뒤 위의 로컬 경로를 사용하세요.
+프로젝트 루트에서 아래 명령을 실행하고 변경된 `build.zig.zon`을 커밋하세요.
 
 ```sh
-commit=$(git -C ../zig-orm rev-parse HEAD)
-zig fetch --save=zig_orm "git+https://github.com/companyjupiter/zig-orm.git#$commit"
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v1.1.0/zig-orm-1.1.0.tar.gz
 ```
 
 앱의 [build.zig](examples/quickstart/build.zig)에서 `target`, `optimize`를 설정하고 실행 파일 `exe`를 만든 뒤 모듈을 연결하세요.
@@ -45,6 +38,10 @@ exe.root_module.addImport("orm", dep.module("orm"));
 ```
 
 이제 `const orm = @import("orm");`으로 불러올 수 있습니다. [전체 main.zig](examples/quickstart/src/main.zig)에서 DB 연결부터 테이블 생성, 저장, 조회, 종료까지 확인하세요.
+
+## 실전 예제
+
+[사용자와 게시글 REST API](examples/board/README.md)에서 SQLite 등록, 수정, 조회, 삭제를 실습하세요.
 
 ## 데이터를 다루기 전에
 
@@ -95,6 +92,9 @@ zig build test
 sh check-types.sh
 zig build example
 ```
+
+<details>
+<summary>기본 키 조회 24쌍 모두 개선됐습니다. 전체 측정 이력과 제한 사항을 펼쳐 보세요.</summary>
 
 ## PostgreSQL 단일 조회 콜백 (v1.0.7)
 
@@ -232,6 +232,8 @@ Apple M5 Pro · macOS 26.7.3 · Docker Engine 29.4.0 · Zig 0.17.1 ReleaseSafe �
 </details>
 
 [커넥션 풀 연결 복구 실험](docs/performance.md#pool-disconnect-sweep)에서 세 DB의 대여 소켓 중 1%를 끊고 복구 횟수와 지연 시간을 측정했습니다.
+
+</details>
 
 ## 로컬 Redis 프로토타입
 

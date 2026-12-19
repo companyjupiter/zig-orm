@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.0
+
+### Install from a release and build a small API
+
+```sh
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v1.1.0/zig-orm-1.1.0.tar.gz
+```
+
+Both READMEs now lead with installation and usage. The [REST example](https://github.com/companyjupiter/zig-orm/tree/v1.1.0/examples/board) uses a Zig SQLite store and a local Python HTTP server. CI checks user and post creation, editing, retrieval, deletion and invalid input. Compiler support is documented for Zig 0.17.1.
+
+저장소를 복제하지 않고 릴리스 파일로 설치할 수 있습니다. 사용자와 게시글을 관리하는 로컬 REST 예제와 자동 검사를 추가했습니다.
+
 ## 1.0.7
 
 ### PostgreSQL SingleRead callbacks

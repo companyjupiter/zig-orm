@@ -19,3 +19,9 @@ The package name is zig_orm and the exported module is orm. The source version i
 5. Run the consumer tests and your application integration suite before deployment. Rolling back a package does not undo DDL. Restore data or run a reviewed migration separately.
 
 1.x에서는 문서화된 API와 바인딩 순서, 결과 소유권을 유지합니다. 오류 종류는 추가될 수 있으므로 기본 분기를 두세요. 기존 DB는 백업한 뒤 복제본에서 먼저 검증하세요. 패키지 버전을 되돌려도 스키마는 자동 복구되지 않습니다. DuckDB와 CockroachDB는 실험 단계입니다.
+
+### Compiler support
+
+Use the exact Zig version in `.zigversion` (0.17.1 for this release). CI checks Linux, macOS and Windows. Other compiler versions are unverified. Re-run the consumer contract before changing compilers. For offline development use `.zig_orm = .{ .path = "../zig-orm" }` in the app manifest's dependencies.
+
+현재 검증한 컴파일러는 Zig 0.17.1입니다. 다른 버전은 소비자 테스트를 먼저 실행하세요.

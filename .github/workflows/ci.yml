@@ -53,7 +53,8 @@ jobs:
           sh check-types.sh
           python3 -B tools/test_migrate.py
           sh examples/check-dev.sh
-          zig build example
+          zig build example board
+          python3 examples/board/server.py --test
           zig build bench -Doptimize=ReleaseFast
           zig build load soak -Doptimize=ReleaseSafe
           ORM_LOAD_WORKERS=4 zig build load -Doptimize=ReleaseSafe

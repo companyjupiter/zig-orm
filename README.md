@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.0.7 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.7) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[v1.1.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.1.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 [Owned results and operations](docs/usage.md) · [Benchmarks](docs/performance.md) · [Migrations](docs/migrations.md) · [Developer tools](docs/developer.md) · [Observability](docs/observability.md)
 
@@ -12,7 +12,7 @@ Build SQL from Zig structs at compile time. Each query defines its SQL, argument
 
 Use [Zig 0.17.1](https://ziglang.org/download/) and the system SQLite library (3.35.0 or newer with DQS configuration support). SQLite and libc are linked by default. Use `-Dsqlite=false` to omit SQLite. On Ubuntu install `libsqlite3-dev`. On macOS install the Xcode Command Line Tools.
 
-With access to this repository, run the standalone [quickstart](examples/quickstart) without a database server.
+Run the standalone [quickstart](examples/quickstart) without a database server.
 
 ```sh
 git clone https://github.com/companyjupiter/zig-orm.git
@@ -24,17 +24,10 @@ Expected output is `Hello, Ada!`. The example creates a table in memory, inserts
 
 ## Add to an existing project
 
-For a local checkout next to your app, add this entry inside `.dependencies` in the app's `build.zig.zon`. The path is relative to that file.
-
-```zig
-.zig_orm = .{ .path = "../zig-orm" },
-```
-
-For a Git dependency, use the following command **instead** from the app directory if Zig can access the repository. It pins the commit from your adjacent checkout. Use a pushed, clean commit and commit the updated manifest. For a private repository, the local path works with an authenticated Git clone.
+Run this in your project root and commit the updated `build.zig.zon`.
 
 ```sh
-commit=$(git -C ../zig-orm rev-parse HEAD)
-zig fetch --save=zig_orm "git+https://github.com/companyjupiter/zig-orm.git#$commit"
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v1.1.0/zig-orm-1.1.0.tar.gz
 ```
 
 In [build.zig](examples/quickstart/build.zig), after creating `exe` with the standard `target` and `optimize` options, add the module.
@@ -55,6 +48,10 @@ while (try rows.next()) |user| {
     std.debug.print("{s}\n", .{user.name});
 }
 ```
+
+## Build an application
+
+Try the [users and posts REST example](examples/board/README.md) for SQLite create, update, read and delete operations.
 
 ## Before writing data
 
@@ -107,6 +104,9 @@ zig build test
 sh check-types.sh
 zig build example
 ```
+
+<details>
+<summary>Primary-key latency fell in all 24 pairs. Expand for full results and limitations.</summary>
 
 ## PostgreSQL single-read callbacks in v1.0.7
 
@@ -244,6 +244,8 @@ Apple M5 Pro · macOS 26.7.3 · Docker Engine 29.4.0 · Zig 0.17.1 ReleaseSafe �
 </details>
 
 [Pool disconnect sweep](docs/performance.md#pool-disconnect-sweep) measures recovery and tail latency after interrupting 1% of leased sockets across three servers.
+
+</details>
 
 ## Local Redis prototype
 
