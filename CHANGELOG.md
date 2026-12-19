@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.7.0
+
+### RSA client authentication and PEM certificate chains
+
+Support RSA-PSS with SHA-256, unencrypted PKCS#1 and PKCS#8 keys and leaf-first PEM chains in the Pure Zig TLS driver.
+
+Pure Zig TLS 드라이버에서 RSA-PSS와 PEM 인증서 체인, 암호화되지 않은 PKCS#1 및 PKCS#8 키를 지원합니다.
+
 ## 2.6.0
 
 ### Automatic RDS IAM authentication for Pure Zig drivers

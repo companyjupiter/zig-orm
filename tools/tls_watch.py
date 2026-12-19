@@ -11,7 +11,7 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parents[1]
 LOCK = BASE / "src/vendor/tls-review.json"
 FILES = ("tls/Client.zig", "tls.zig", "Certificate.zig", "Certificate/Bundle.zig")
-VENDOR = ("src/vendor/tls_client.zig", "src/native_identity.zig", "src/native_transport.zig")
+VENDOR = ("src/vendor/tls_client.zig", "src/native_identity.zig", "src/native_rsa.zig", "src/native_transport.zig")
 
 
 def digest(data):

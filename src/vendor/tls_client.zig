@@ -1,5 +1,5 @@
 // Adapted from Zig 0.17.1 std.crypto.tls.Client (MIT, see LICENSE-Zig).
-// Handle client certificate requests, sign with a configured P-256 identity
+// Handle client certificate requests, sign with a configured RSA or P-256 identity
 // and flush the encrypted transport after each application write.
 const builtin = @import("builtin");
 const native_endian = builtin.cpu.arch.endian();
@@ -142,7 +142,7 @@ pub const Options = struct {
     /// Populated when `error.TlsAlert` is returned from `init`.
     alert: ?*tls.Alert = null,
 
-    pub const entropy_len = 240;
+    pub const entropy_len = 272;
 };
 
 pub const InitError = error{
@@ -308,7 +308,7 @@ pub fn init(input: *Reader, output: *Writer, options: Options) InitError!Client 
         signing_hash.update(host);
     }
     var cert_buf: [15000]u8 = undefined;
-    var proof_buf: [96]u8 = undefined;
+    var proof_buf: [520]u8 = undefined;
     // * Flip back and forth between the two cleartext buffers in order to keep
     //   the previous certificate in memory so that it can be verified by the
     //   next one.
@@ -614,6 +614,7 @@ pub fn init(input: *Reader, output: *Writer, options: Options) InitError!Client 
                     .certificate_request => {
                         if (requested_certificate) return error.TlsUnexpectedMessage;
                         var can_sign = false;
+                        const scheme = if (options.identity) |id| id.scheme() else 0x0403;
                         switch (tls_version) {
                             .tls_1_3 => {
                                 if (cipher_state != .handshake or handshake_state != .certificate) return error.TlsUnexpectedMessage;
@@ -626,7 +627,7 @@ pub fn init(input: *Reader, output: *Writer, options: Options) InitError!Client 
                                     const kind = exts.decode(u16);
                                     const len = exts.decode(u16);
                                     var data = try exts.sub(len);
-                                    if (kind == 13) can_sign = try supportsP256(&data);
+                                    if (kind == 13) can_sign = try supportsScheme(&data, scheme);
                                 }
                                 if (!hsd.eof()) return error.TlsIllegalParameter;
                             },
@@ -636,7 +637,7 @@ pub fn init(input: *Reader, output: *Writer, options: Options) InitError!Client 
                                 const n = hsd.decode(u8);
                                 try hsd.ensure(n);
                                 const types = hsd.slice(n);
-                                can_sign = try supportsP256(&hsd) and mem.findScalar(u8, types, 64) != null;
+                                can_sign = try supportsScheme(&hsd, scheme) and mem.findScalar(u8, types, if (scheme == 0x0804) 1 else 64) != null;
                             },
                             else => return error.TlsUnexpectedMessage,
                         }
@@ -813,7 +814,7 @@ pub fn init(input: *Reader, output: *Writer, options: Options) InitError!Client 
                                 if (options.identity) |id| {
                                     signing_hash.update(prefix);
                                     signing_hash.update(public_key_bytes);
-                                    const proof = id.proof(signing_hash.peek(), &proof_buf) catch return error.TlsIllegalParameter;
+                                    const proof = id.proof(signing_hash.peek(), options.entropy[240..272], &proof_buf) catch return error.TlsIllegalParameter;
                                     p.transcript_hash.update(proof);
                                     try sendHandshake(output, proof);
                                 }
@@ -933,7 +934,7 @@ pub fn init(input: *Reader, output: *Writer, options: Options) InitError!Client 
                                             h.update(&pad);
                                             h.update("TLS 1.3, client CertificateVerify\x00");
                                             h.update(&p.transcript_hash.peek());
-                                            const proof = id.proof(h.peek(), &proof_buf) catch return error.TlsIllegalParameter;
+                                            const proof = id.proof(h.peek(), options.entropy[240..272], &proof_buf) catch return error.TlsIllegalParameter;
                                             try msg.writeAll(proof);
                                             p.transcript_hash.update(proof);
                                         }
@@ -1855,14 +1856,14 @@ test "zero-length key_update body" {
     ));
 }
 
-fn supportsP256(d: *tls.Decoder) InitError!bool {
+fn supportsScheme(d: *tls.Decoder, scheme: u16) InitError!bool {
     try d.ensure(2);
     const len = d.decode(u16);
     if (len % 2 != 0) return error.TlsIllegalParameter;
     var list = try d.sub(len);
     try list.ensure(len);
     var ok = false;
-    while (!list.eof()) if (list.decode(u16) == 0x0403) {
+    while (!list.eof()) if (list.decode(u16) == scheme) {
         ok = true;
     };
     return ok;

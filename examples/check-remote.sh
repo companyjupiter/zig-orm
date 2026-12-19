@@ -29,6 +29,13 @@ tmp=$(cd "$tmp" && pwd -P)
  openssl req -new -key client.key -subj /CN=fixture -out client.csr
  printf 'extendedKeyUsage=clientAuth\nbasicConstraints=CA:FALSE\n' >client-ext
  openssl x509 -req -in client.csr -CA root.pem -CAkey root.key -CAcreateserial -days 1 -extfile client-ext -outform DER -out cert.der
+ openssl x509 -inform DER -in cert.der -out ec.pem
+ openssl pkcs8 -topk8 -nocrypt -in client.key -out ec8.pem
+ openssl req -new -newkey rsa:2048 -nodes -subj /CN=fixture -keyout rsa.key -out rsa.csr 2>/dev/null
+ openssl x509 -req -in rsa.csr -CA root.pem -CAkey root.key -CAcreateserial -days 1 -extfile client-ext -out rsa.pem
+ openssl rsa -in rsa.key -traditional -out rsa1.pem
+ openssl pkcs8 -topk8 -nocrypt -in rsa.key -out rsa8.pem
+ cat rsa.pem root.pem >chain.pem
 )
 export ORM_CERT="$tmp/cert.der" ORM_KEY="$tmp/client.der"
 root_password=$(openssl rand -hex 24)
@@ -73,5 +80,8 @@ else
  docker exec -e MYSQL_PWD="$root_password" "$db" "$engine" -uroot -e "ALTER USER 'fixture'@'%' REQUIRE X509"
 fi
 ORM_MTLS=1 "$binary"
+for pair in ec.pem:client.key ec.pem:ec8.pem rsa.pem:rsa1.pem chain.pem:rsa8.pem; do
+ ORM_CERT="$tmp/${pair%:*}" ORM_KEY="$tmp/${pair#*:}" ORM_MTLS=1 "$binary"
+done
 python3 examples/iam_fixture.py "$binary" "$tmp/server.pem" "$tmp/server.key"
 echo "$engine remote passed"

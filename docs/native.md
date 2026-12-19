@@ -37,7 +37,7 @@ ORM_TLS12=1 sh examples/check-remote.sh postgres ./remote-probe
 
 ## Client certificates
 
-Configure `identity` on Native.Config. The identity borrows an ECDSA P-256 private key and a leaf-first DER certificate chain (omit the root). The encoded Certificate handshake must fit 15,000 bytes. Keep this storage alive through pool deinit, restrict file permissions, and erase private key storage on release. An identity requires the server to request a client certificate. Server trust and hostname checks remain mandatory. PostgreSQL supports certificate-only login with an empty password and a matching server cert rule. MySQL and MariaDB use an account password and REQUIRE X509.
+Configure `identity` on Native.Config. The identity borrows an ECDSA P-256 or RSA private key and a leaf-first DER certificate chain (omit the root). The encoded Certificate handshake must fit 15,000 bytes. Keep this storage alive through pool deinit, restrict file permissions, and erase private key storage on release. An identity requires the server to request a client certificate. Server trust and hostname checks remain mandatory. PostgreSQL supports certificate-only login with an empty password and a matching server cert rule. MySQL and MariaDB use an account password and REQUIRE X509.
 
 ```zig
 const identity = try orm.Native.ClientIdentity.fromSec1(&.{leaf_der}, sec1_key_der);
@@ -47,13 +47,23 @@ const session = try Client.open(secure);
 defer session.close();
 ```
 
-Use an unencrypted SEC1 DER private key with named prime256v1 parameters. The caller can also supply the 32-byte scalar via the key field. The driver does not parse PEM or encrypted key containers. The test script generates short-lived credentials and checks rejected connections with missing or mismatched keys on both TLS versions.
+Use an unencrypted SEC1 DER private key with named prime256v1 parameters. The caller can also supply the 32-byte scalar via the key field. For RSA DER keys use fromPkcs1. For unencrypted PKCS#8 DER use fromPkcs8. RSA requires a standard RSA encryption key with 2048, 3072 or 4096 bits, exponent 65537 and a peer offering rsa_pss_rsae_sha256. Encrypted key containers are unsupported.
+
+For PEM, supply up to 16 leaf-first certificates and one unencrypted PRIVATE KEY, RSA PRIVATE KEY or EC PRIVATE KEY. The decoded private key must fit 4096 bytes. Keep storage at a stable address until all connections and pools are closed, then wipe the original key input as well.
+
+```zig
+var storage: orm.Native.ClientIdentity.PemStorage = .{};
+defer storage.deinit();
+cfg.identity = try orm.Native.ClientIdentity.fromPem(&storage, chain_pem, key_pem);
+```
+
+The test script generates short-lived credentials and checks rejected connections with missing or mismatched keys on both TLS versions.
 
 ### TLS maintenance
 
 The daily [TLS Watch workflow](https://github.com/companyjupiter/zig-orm/actions/workflows/tls-watch.yml) compares the Zig stable version, stable source checksum and four upstream development files (TLS client, TLS definitions, certificate parser and trust bundle) with src/vendor/tls-review.json. It verifies the official source archive before reading it. Changes or retrieval failures fail the job. No upstream code is executed or merged. Run `python3 tools/tls_watch.py --online` for the same comparison. CI checks the installed files and the local adapter without network access. Review upstream diffs and security notices, port relevant fixes, rerun both TLS versions and update the reviewed hashes in the same commit. This detects changes in the monitored files and releases. It does not classify CVEs or cover every transitive dependency.
 
-클라이언트 인증서는 ECDSA P-256과 DER 인증서 체인을 지원합니다. 개인 키는 암호화되지 않은 SEC1 DER 또는 32바이트 키를 사용하세요. PostgreSQL 인증서 단독 로그인과 MySQL·MariaDB의 비밀번호 및 인증서 조합을 검증했습니다. TLS Watch는 매일 Zig 배포 및 TLS 관련 파일 변경을 확인하며 패치 적용은 코드 검토 후 진행합니다.
+클라이언트 인증서는 ECDSA P-256과 RSA, DER 및 PEM 체인을 지원합니다. 개인 키는 암호화되지 않은 SEC1, PKCS#1 또는 PKCS#8 형식을 사용하세요. PostgreSQL 인증서 단독 로그인과 MySQL·MariaDB의 비밀번호 및 인증서 조합을 검증했습니다. TLS Watch는 매일 Zig 배포 및 TLS 관련 파일 변경을 확인하며 패치 적용은 코드 검토 후 진행합니다.
 
 ## Writes, transactions and pooling
 

@@ -204,15 +204,31 @@ fn mutual(comptime d: orm.Dialect, c: orm.Native.Config, cert_path: []const u8, 
     const dir = std.Io.Dir.cwd();
     const cert = try dir.readFileAlloc(c.io, cert_path, c.allocator, .limited(16384));
     defer c.allocator.free(cert);
-    const key = try dir.readFileAlloc(c.io, key_path, c.allocator, .limited(1024));
+    const key = try dir.readFileAlloc(c.io, key_path, c.allocator, .limited(8192));
     defer c.allocator.free(key);
     defer std.crypto.secureZero(u8, key);
     var cfg = c;
-    cfg.identity = try orm.Native.ClientIdentity.fromSec1(&.{cert}, key);
+    var storage: orm.Native.ClientIdentity.PemStorage = .{};
+    defer storage.deinit();
+    const pem = std.mem.startsWith(u8, cert, "-----");
+    cfg.identity = if (pem) try orm.Native.ClientIdentity.fromPem(&storage, cert, key) else try orm.Native.ClientIdentity.fromSec1(&.{cert}, key);
     if (d == .postgres) cfg.password = "";
     const db = try Client.open(cfg);
     defer db.close();
     try std.testing.expect(db.healthy());
+    if (pem) {
+        if (cfg.identity.?.rsa != null) {
+            const exponent = cfg.identity.?.rsa.?.d;
+            const index = @intFromPtr(exponent.ptr) - @intFromPtr(&storage.secret);
+            storage.secret[index + exponent.len - 1] ^= 1;
+            if (Client.open(cfg)) |bad| {
+                bad.close();
+                return error.WrongKeyAccepted;
+            } else |err| if (err != error.TlsIllegalParameter) return err;
+        }
+        std.debug.print("PEM {s} accepted\n", .{key_path});
+        return;
+    }
     try exercise(d, cfg);
     if (Client.open(c)) |bad| {
         bad.close();
