@@ -18,13 +18,15 @@ pub fn main(init: std.process.Init) !void {
             if (env.contains("ORM_IAM_FIXTURE")) {
                 var c = cfg;
                 c.password = "";
-                c.iam = .{ .region = "us-east-1", .source = .{ .credentials = .{
-                    .access_key = "EXAMPLEONLY",
-                    .secret_key = "example-secret",
-                    .session_token = &@as([2048]u8, @splat(47)),
-                } } };
-                const db = try orm.Native.Client(engine).open(c);
-                db.close();
+                c.iam = .{ .region = "us-east-1" };
+                for (0..2) |_| {
+                    const db = try orm.Native.Client(engine).open(c);
+                    db.close();
+                }
+                if (orm.Native.Client(engine).open(c)) |bad| {
+                    bad.close();
+                    return error.StaleCredentialsAccepted;
+                } else |err| if (err != error.CredentialRefreshFailed) return err;
                 return;
             }
             if (env.contains("ORM_MTLS")) return mutual(engine, cfg, env.get("ORM_CERT").?, env.get("ORM_KEY").?);

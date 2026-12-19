@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.8.0
+
+### Callback-free IAM credential refresh
+
+Resolve AWS CLI credentials or reread a rotating JSON file before each physical login. Fail closed on refresh errors. Verified 24 distinct local STS sessions in AWS Emulator.
+
+새 연결마다 AWS CLI 또는 교체되는 JSON 파일에서 자격 증명을 다시 읽습니다. 갱신 실패 시 기존 키를 재사용하지 않습니다. AWS Emulator에서 서로 다른 STS 세션 24개를 확인했습니다.
+
 ## 2.7.0
 
 ### RSA client authentication and PEM certificate chains

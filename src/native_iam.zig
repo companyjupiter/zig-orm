@@ -16,10 +16,12 @@ pub const Credentials = struct {
 };
 region: []const u8,
 source: union(enum) {
+    automatic,
+    process_file: []const u8,
     credentials: Credentials,
     /// Called per physical open. Borrowed bytes must survive the signing call.
     provider: struct { context: ?*anyopaque = null, load: *const fn (?*anyopaque) anyerror!Credentials },
-},
+} = .automatic,
 
 fn escape(w: *Writer, value: []const u8) !void {
     const hex = "0123456789ABCDEF";
@@ -41,6 +43,7 @@ fn timestamp(seconds: i64) ![16]u8 {
 /// Returns a token borrowing storage. Zero the entire buffer after login.
 pub fn sign(self: Iam, host: []const u8, port: u16, user: []const u8, seconds: i64, storage: []u8) ![]const u8 {
     const c = switch (self.source) {
+        .automatic, .process_file => return error.RequiresIo,
         .credentials => |v| v,
         .provider => |p| try p.load(p.context),
     };
@@ -124,4 +127,103 @@ test "provider rotates temporary credentials and propagates refresh failures" {
         try std.testing.expect(token.len > 4096);
     }
     try std.testing.expectError(error.RefreshFailed, auth.sign("db.example.org", 3306, "fixture", 1797682926, &buf));
+}
+
+const Export = struct {
+    Version: u8,
+    AccessKeyId: []const u8,
+    SecretAccessKey: []const u8,
+    SessionToken: ?[]const u8 = null,
+    Expiration: ?[]const u8 = null,
+
+    fn parse(a: std.mem.Allocator, raw: []const u8, now: i64) !Credentials {
+        const value = std.json.parseFromSliceLeaky(Export, a, raw, .{ .ignore_unknown_fields = true }) catch return error.InvalidCredentials;
+        if (value.Version != 1 or value.AccessKeyId.len == 0 or value.SecretAccessKey.len == 0) return error.InvalidCredentials;
+        if (value.Expiration) |exp| {
+            // AWS CLI process format uses ISO 8601 UTC seconds.
+            if (exp.len < 20 or exp[4] != '-' or exp[7] != '-' or exp[10] != 'T' or exp[13] != ':' or exp[16] != ':') return error.InvalidExpiration;
+            const suffix = exp[19..];
+            if (!std.mem.eql(u8, suffix, "Z") and !std.mem.eql(u8, suffix, "+00:00")) return error.InvalidExpiration;
+            const date = exp[0..4].* ++ exp[5..7].* ++ exp[8..13].* ++ exp[14..16].* ++ exp[17..19].*;
+            for (date, 0..) |b, i| if (i != 8 and !std.ascii.isDigit(b)) return error.InvalidExpiration;
+            const year = try std.fmt.parseInt(u16, exp[0..4], 10);
+            const month = try std.fmt.parseInt(u8, exp[5..7], 10);
+            const day = try std.fmt.parseInt(u8, exp[8..10], 10);
+            if (month == 0 or month > 12 or day == 0 or day > std.time.epoch.getDaysInMonth(year, @fromBackingInt(@intCast(month)))) return error.InvalidExpiration;
+            if (try std.fmt.parseInt(u8, exp[11..13], 10) > 23 or try std.fmt.parseInt(u8, exp[14..16], 10) > 59 or try std.fmt.parseInt(u8, exp[17..19], 10) > 59) return error.InvalidExpiration;
+            const current = try timestamp(now);
+            if (std.mem.order(u8, &date, current[0..15]) != .gt) return error.ExpiredCredentials;
+        }
+        return .{ .access_key = value.AccessKeyId, .secret_key = value.SecretAccessKey, .session_token = value.SessionToken };
+    }
+};
+
+/// Resolve credentials immediately before each physical login. No shared cache.
+pub fn signConnection(self: Iam, io: std.Io, allocator: std.mem.Allocator, host: []const u8, port: u16, user: []const u8, storage: []u8) ![]const u8 {
+    if (self.source != .automatic and self.source != .process_file)
+        return self.sign(host, port, user, std.Io.Timestamp.now(io, .real).toSeconds(), storage);
+    const scratch = try allocator.alloc(u8, 512 * 1024);
+    defer allocator.free(scratch);
+    defer std.crypto.secureZero(u8, scratch);
+    var fixed = std.heap.FixedBufferAllocator.init(scratch);
+    const a = fixed.allocator();
+    const raw = switch (self.source) {
+        .automatic => blk: {
+            const result = try std.process.run(a, io, .{
+                .argv = &.{ "aws", "configure", "export-credentials", "--format", "process", "--no-cli-pager", "--no-cli-auto-prompt" },
+                .stdout_limit = .limited(65536),
+                .stderr_limit = .limited(16384),
+                .timeout = .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(30000) } },
+            });
+            if (result.term != .exited or result.term.exited != 0) return error.CredentialRefreshFailed;
+            break :blk result.stdout;
+        },
+        .process_file => |path| blk: {
+            const buf = try a.alloc(u8, 65537);
+            const data = try std.Io.Dir.cwd().readFile(io, path, buf);
+            if (data.len == buf.len) return error.InvalidCredentials;
+            break :blk data;
+        },
+        else => unreachable,
+    };
+    const now = std.Io.Timestamp.now(io, .real).toSeconds();
+    var resolved = self;
+    resolved.source = .{ .credentials = try Export.parse(a, raw, now) };
+    return resolved.sign(host, port, user, now, storage);
+}
+
+test "automatic credentials reject stale exports and propagate temporary tokens" {
+    const raw =
+        \\{"Version":1,"AccessKeyId":"EXAMPLE","SecretAccessKey":"example-secret","SessionToken":"temp","Expiration":"2026-01-01T00:00:00+00:00"}
+    ;
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const fresh = try Export.parse(a, raw, 1767225599);
+    try std.testing.expectEqualStrings("temp", fresh.session_token.?);
+    try std.testing.expectError(error.ExpiredCredentials, Export.parse(a, raw, 1767225600));
+    try std.testing.expectError(error.InvalidCredentials, Export.parse(a, "{}", 0));
+    var invalid = raw[0..raw.len].*;
+    invalid[std.mem.find(u8, raw, "01-01T").?] = '9';
+    try std.testing.expectError(error.InvalidExpiration, Export.parse(a, &invalid, 0));
+}
+
+test "a fresh credential file is read at every physical login without fallback" {
+    const io = std.testing.io;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = "session.json";
+    try tmp.dir.writeFile(io, .{ .sub_path = path, .data = "" });
+    const absolute = try tmp.dir.realPathFileAlloc(io, path, a);
+    defer a.free(absolute);
+    const auth: Iam = .{ .region = "us-east-1", .source = .{ .process_file = absolute } };
+    var buf: [2048]u8 = undefined;
+    inline for (.{ "FIRST", "SECOND" }) |id| {
+        try tmp.dir.writeFile(io, .{ .sub_path = path, .data = "{\"Version\":1,\"AccessKeyId\":\"" ++ id ++ "\",\"SecretAccessKey\":\"example\"}" });
+        const token = try auth.signConnection(io, a, "db.example.org", 5432, "app", &buf);
+        try std.testing.expect(std.mem.find(u8, token, "Credential=" ++ id ++ "%2F") != null);
+    }
+    try tmp.dir.writeFile(io, .{ .sub_path = path, .data = "{}" });
+    try std.testing.expectError(error.InvalidCredentials, auth.signConnection(io, a, "db.example.org", 5432, "app", &buf));
 }

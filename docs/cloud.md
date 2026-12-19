@@ -38,6 +38,8 @@ zig build-exe --dep orm -Mroot=examples/iam.zig -Morm=src/root.zig -femit-bin=ia
 ORM_IAM_PROBE=./iam-probe sh examples/check-aurora.sh ./aurora
 ```
 
-AWS Emulator 1.0.1295 published 127.0.0.1 as the signing host. Using localhost for the token failed even though TLS accepted both names. The fixture provisions a separate PostgreSQL rds_iam role member and MySQL AWSAuthenticationPlugin user. Across writer and reader endpoints before and after promotion, all eight IAM logins and timed health checks succeeded and all eight wrong-region tokens were rejected. The CLI only sets up local resources and reads emulator keys. Pure Zig signs the tokens.
+AWS Emulator 1.0.1295 published 127.0.0.1 as the signing host. Using localhost for the token failed even though TLS accepted both names. The fixture provisions a separate PostgreSQL rds_iam role member and MySQL AWSAuthenticationPlugin user. The local CLI profile requests a new STS session from the emulator on each credential lookup. Across both engines, writer and reader endpoints before and after promotion, 16 successful logins and health checks plus eight wrong-region rejections used 24 distinct STS access key IDs. Pure Zig signs the database tokens. This does not measure live AWS IAM policy enforcement, elapsed session expiry or failover time.
 
-AWS Emulator에서 두 엔진의 승격 전후 쓰기·읽기 엔드포인트 8곳에 IAM으로 연결했고, 리전이 다른 토큰 8건은 모두 거부됐습니다. 실제 AWS 권한 정책과 장애 전환 시간은 검증 범위에 포함되지 않습니다. 클라이언트 인증서와 강제 시간 초과는 별도의 PostgreSQL, MySQL, MariaDB 컨테이너에서 검증합니다.
+The emulator did not send CertificateRequest in eight TLS connections. With an RSA PEM identity configured the driver refused all eight. The positive mutual TLS tests use real PostgreSQL, MySQL and MariaDB containers with TLS 1.2 and TLS 1.3.
+
+AWS Emulator에서 승격 전후 두 엔진의 쓰기·읽기 엔드포인트를 테스트했습니다. 서로 다른 STS 세션 24개로 정상 로그인 16건과 잘못된 리전 거부 8건을 확인했습니다. 에뮬레이터가 클라이언트 인증서를 요청하지 않아 인증서 필수 연결은 8건 모두 거부됐습니다. 상호 TLS 성공은 별도 DB 컨테이너에서 검증했습니다.

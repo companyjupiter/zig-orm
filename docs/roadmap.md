@@ -39,6 +39,8 @@ The [server benchmarks](performance.md) cover PostgreSQL, MariaDB and MySQL. [Re
 | 2.4.0 | [Native query timeouts](native.md#query-timeouts) | Interrupted queries and pool replacement |
 | 2.5.0 | [Client certificates](native.md#client-certificates) | Mutual TLS 1.2 and 1.3, daily upstream checks |
 | 2.6.0 | [Native RDS IAM](cloud.md#native-iam-verification) | SigV4, credential rotation and emulator promotion |
+| 2.7.0 | [RSA and PEM](native.md#client-certificates) | RSA-PSS, PEM chains, PKCS#1 and PKCS#8 |
+| 2.8.0 | [Automatic credential refresh](native.md#credential-refresh) | AWS CLI v2, rotating files and local STS sessions |
 
 ## Follow-up
 

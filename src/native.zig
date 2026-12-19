@@ -347,8 +347,7 @@ pub fn Client(comptime dialect: orm.Dialect) type {
         const Driver = if (dialect == .postgres) Postgres else MySql;
         link: *Link,
         pub fn open(c: Config) !Self {
-            const p = try Link.connect(c);
-            errdefer p.close();
+            try Link.validate(c);
             var credential = c;
             const token = if (c.iam != null) try c.allocator.alloc(u8, 65535) else null;
             defer if (token) |storage| {
@@ -356,8 +355,10 @@ pub fn Client(comptime dialect: orm.Dialect) type {
                 c.allocator.free(storage);
             };
             if (c.iam) |iam| {
-                credential.password = try iam.sign(c.host, c.port, c.user, Io.Timestamp.now(c.io, .real).toSeconds(), token.?);
+                credential.password = try iam.signConnection(c.io, c.allocator, c.host, c.port, c.user, token.?);
             }
+            const p = try Link.connect(c);
+            errdefer p.close();
             if (dialect == .postgres) try login(p, credential) else try MySql.login(p, credential);
             return .{ .link = p };
         }

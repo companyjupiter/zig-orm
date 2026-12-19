@@ -133,7 +133,7 @@ query_timeout_ms는 연결 후 SQL 작업별 제한 시간입니다. 0은 비활
 
 ## Automatic IAM login
 
-Use an IAM-enabled DB user and the exact RDS endpoint, port, region and CA bundle. Leave password empty. The Pure Zig path signs locally without an AWS CLI dependency.
+Use an IAM-enabled DB user and the exact RDS endpoint, port, region and CA bundle. Leave password empty. The driver signs locally in Zig. With only region set, it resolves credentials through AWS CLI v2 before opening the socket.
 
 ```zig
 const cfg: orm.Native.Config = .{
@@ -142,14 +142,21 @@ const cfg: orm.Native.Config = .{
     .port = 5432, .user = "app", .database = "app",
     .ca_file = "/etc/rds/global-bundle.pem",
     .query_timeout_ms = 3000,
-    .iam = .{ .region = "us-east-1", .source = .{
-        .credentials = try orm.Native.Iam.Credentials.fromEnv(init.environ_map),
-    } },
+    .iam = .{ .region = "us-east-1" },
 };
 const db = try orm.Native.Client(.postgres).open(cfg);
 defer db.close();
 ```
 
-Credentials.fromEnv borrows AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and optional AWS_SESSION_TOKEN. For rotating credentials, replace .credentials with `.provider = .{ .context = ctx, .load = load }`. The callback signature is `fn (?*anyopaque) anyerror!orm.Native.Iam.Credentials`. Make it thread-safe and keep returned bytes valid through signing. Supply your own SDK or role refresh logic if required. The driver signs a fresh 900-second token for each physical connection, including pool replacements. Reusing an established session does not trigger a new login. Keep the clock synchronized. Never log tokens or credentials. MySQL clear-password exchanges require verified TLS and IAM mode.
+### Credential refresh
+
+Each new connection (including a pool replacement) runs `aws configure export-credentials --format process` through a trusted PATH. Configure a renewable role or other non-interactive source in AWS CLI v2. The CLI handles credential renewal. Static environment keys do not rotate themselves. Expired SSO logins may require signing in again. This synchronous operation adds process startup time to connection setup. It runs outside the query deadline. Reuse a pool.
+
+For a CLI-free deployment, use `.source = .{ .process_file = "/run/secrets/aws.json" }`. A trusted sidecar must atomically replace the private file with AWS process-format JSON, Version 1, AccessKeyId, SecretAccessKey, optional SessionToken and optional Expiration (UTC seconds ending in Z or +00:00). Maximum 64 KiB. Credentials are reread on every open. Errors and expired exports fail the connection without falling back to earlier keys.
+
+To supply fixed keys use `.source = .{ .credentials = try orm.Native.Iam.Credentials.fromEnv(init.environ_map) }`. Credentials.fromEnv borrows AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and optional AWS_SESSION_TOKEN. For custom refresh logic, replace .credentials with `.provider = .{ .context = ctx, .load = load }`. The callback signature is `fn (?*anyopaque) anyerror!orm.Native.Iam.Credentials`. Make it thread-safe and keep returned bytes valid through signing. The driver signs a fresh 900-second token for each physical connection, including pool replacements. Reusing an established session does not trigger a new login. Keep the clock synchronized. Never log tokens or credentials. MySQL clear-password exchanges require verified TLS and IAM mode.
 
 See [AWS Emulator verification](cloud.md#native-iam-verification).
+
+
+기본 설정은 새 물리 연결을 열기 전에 AWS CLI v2에서 자격 증명을 가져옵니다. 갱신 가능한 역할이나 프로필을 설정하세요. 정적 키는 자동 변경되지 않습니다. CLI 없이 사용하려면 외부에서 갱신하는 JSON 파일을 process_file로 지정할 수 있습니다. 풀에서 이미 연결된 세션을 빌릴 때는 다시 인증하지 않습니다.

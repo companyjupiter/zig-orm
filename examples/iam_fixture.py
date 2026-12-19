@@ -7,6 +7,8 @@ import ssl
 import struct
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 from datetime import datetime, timezone
 from urllib.parse import parse_qsl, quote, urlencode
 
@@ -21,7 +23,7 @@ def read(conn, n):
     return bytes(out)
 
 
-def check(raw, port):
+def check(raw, port, access):
     assert raw.endswith(b"\0")
     host, query = raw[:-1].decode().split("/?")
     assert host == f"localhost:{port}"
@@ -35,7 +37,7 @@ def check(raw, port):
     assert fields == {
         "Action": "connect", "DBUser": "fixture", "X-Amz-Date": stamp,
         "X-Amz-Algorithm": "AWS4-HMAC-SHA256", "X-Amz-Expires": "900",
-        "X-Amz-Credential": "EXAMPLEONLY/" + scope,
+        "X-Amz-Credential": access + "/" + scope,
         "X-Amz-SignedHeaders": "host", "X-Amz-Security-Token": "/" * 2048,
     }
     canonical = urlencode(sorted(fields.items()), quote_via=quote)
@@ -61,7 +63,7 @@ def receive(conn, seq):
     return read(conn, int.from_bytes(header[:3], "little"))
 
 
-def login(sock, ctx, port):
+def login(sock, ctx, port, access):
     pg = os.environ["ORM_ENGINE"] == "postgres"
     direct = os.environ["ORM_ENGINE"] == "mariadb"
     if pg:
@@ -77,19 +79,19 @@ def login(sock, ctx, port):
             pg_packet(conn)
             conn.sendall(b"R" + struct.pack("!II", 8, 3))
             assert read(conn, 1) == b"p"
-            check(pg_packet(conn), port)
+            check(pg_packet(conn), port, access)
             conn.sendall(b"R" + struct.pack("!II", 8, 0) + b"Z" + struct.pack("!I", 5) + b"I")
         elif direct:
             reply = receive(conn, 2)
             assert reply[32:41] == b"fixture\0\xfc"
             size = int.from_bytes(reply[41:43], "little")
-            check(reply[43:43 + size], port)
+            check(reply[43:43 + size], port, access)
             assert reply[43 + size:] == b"fixture\0mysql_clear_password\0"
             send(conn, 3, b"\0\0\0\x02\0\0\0")
         else:
             receive(conn, 2)
             send(conn, 3, b"\xfemysql_clear_password\0")
-            check(receive(conn, 4), port)
+            check(receive(conn, 4), port, access)
             send(conn, 5, b"\0\0\0\x02\0\0\0")
 
 
@@ -98,16 +100,33 @@ if __name__ == "__main__":
     ctx.load_cert_chain(sys.argv[2], sys.argv[3])
     if os.getenv("ORM_TLS12"):
         ctx.maximum_version = ssl.TLSVersion.TLSv1_2
-    with socket.create_server(("127.0.0.1", 0)) as server:
+    with tempfile.TemporaryDirectory() as tmp, socket.create_server(("127.0.0.1", 0)) as server:
+        # A deterministic AWS CLI stand-in. No host credentials or external calls.
+        cli = Path(tmp) / "aws"
+        cli.write_text("""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+if sys.argv[1:5] != ["configure", "export-credentials", "--format", "process"]:
+    sys.exit(2)
+counter = Path(__file__).with_name("count")
+n = int(counter.read_text()) if counter.exists() else 0
+if n >= 2:
+    sys.exit(1)
+counter.write_text(str(n+1))
+print(json.dumps(dict(Version=1, AccessKeyId=["FIRST","SECOND"][n],
+                      SecretAccessKey="example-secret", SessionToken="/"*2048)))
+""")
+        cli.chmod(0o700)
         server.settimeout(15)
         port = server.getsockname()[1]
-        env = dict(os.environ, ORM_PORT=str(port), ORM_IAM_FIXTURE="1")
+        env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"], ORM_PORT=str(port), ORM_IAM_FIXTURE="1")
         with subprocess.Popen([sys.argv[1]], env=env) as child:
             try:
-                sock, _ = server.accept()
-                with sock:
-                    sock.settimeout(10)
-                    login(sock, ctx, port)
+                for access in ("FIRST", "SECOND"):
+                    sock, _ = server.accept()
+                    with sock:
+                        sock.settimeout(10)
+                        login(sock, ctx, port, access)
                 if child.wait(timeout=10):
                     raise RuntimeError("IAM login failed")
             finally:

@@ -15,11 +15,16 @@ for attempt in 1 2 3 4 5; do
     docker cp "$name:/home/emulator/.aws/emulator/19297" "$tmp/" && rds describe-db-clusters >/dev/null && break
 done
 test -s "$AWS_SHARED_CREDENTIALS_FILE"
+if [ -n "${ORM_IAM_PROBE:-}" ]; then
+    openssl req -new -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=iamuser \
+        -keyout "$tmp/client.key" -out "$tmp/client.pem" 2>/dev/null
+    export ORM_CLIENT_CERT="$tmp/client.pem" ORM_CLIENT_KEY="$tmp/client.key"
+fi
 iam_probe() {
     [ -n "${ORM_IAM_PROBE:-}" ] || return 0
-    AWS_ACCESS_KEY_ID=$(aws configure get aws_access_key_id) \
-    AWS_SECRET_ACCESS_KEY=$(aws configure get aws_secret_access_key) \
-        "$ORM_IAM_PROBE" "$engine" "$1"
+    printf '[default]\ncredential_process = python3 "%s/examples/emulator-session.py"\n' "$PWD" >"$tmp/cli-config"
+    ORM_EMULATOR_TMP="$tmp" AWS_CONFIG_FILE="$tmp/cli-config" AWS_SHARED_CREDENTIALS_FILE=/dev/null \
+        AWS_EC2_METADATA_DISABLED=true "$ORM_IAM_PROBE" "$engine" "$1"
 }
 for engine in postgresql mysql; do
     id=orm-$engine
@@ -58,3 +63,9 @@ for engine in postgresql mysql; do
     "$probe" "$engine" "${2##*:}"
     echo "$engine promotion + reconnect passed"
 done
+
+if [ -n "${ORM_IAM_PROBE:-}" ]; then
+    echo "STS requests $(wc -l <"$tmp/sessions"), unique $(sort -u "$tmp/sessions" | wc -l)"
+    test "$(sort -u "$tmp/sessions" | wc -l)" -eq 24
+    echo "24 distinct STS sessions verified"
+fi

@@ -34,10 +34,13 @@ query_timeout_ms: u32,
 broken: bool = false,
 in_transaction: bool = false,
 
-pub fn connect(c: Config) !*Link {
+pub fn validate(c: Config) !void {
     for ([_][]const u8{ c.host, c.user, c.database }) |v| if (v.len == 0 or std.mem.findScalar(u8, v, 0) != null) return error.InvalidConfig;
     if ((c.identity == null and c.iam == null and c.password.len == 0) or (c.iam != null and c.password.len != 0) or std.mem.findScalar(u8, c.password, 0) != null) return error.InvalidConfig;
     if (c.port == 0) return error.InvalidConfig;
+    try Io.net.HostName.validate(c.host);
+}
+pub fn connect(c: Config) !*Link {
     const host = try Io.net.HostName.init(c.host);
     const p = try c.allocator.create(Link);
     errdefer c.allocator.destroy(p);
