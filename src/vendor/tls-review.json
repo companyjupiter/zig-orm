@@ -1,0 +1,22 @@
+{
+  "installed": {
+    "Certificate.zig": "df5db175d5194c460bb1465817a046734b0420528c5cb9778442d8df71061918",
+    "Certificate/Bundle.zig": "a0d22cd483335f42ab61c0cbd8a101bd7b20d06e3d60e577ca7880fd54c5e117",
+    "tls.zig": "62a1b84e1a5ff6d1dc7703ab51aa5faf838b00955a42269810c14d882b3b0e4f",
+    "tls/Client.zig": "c6fbf80138bcf5cf5e46090294e94159815e2e175df56256679ddec87cf64d2c"
+  },
+  "local": {
+    "src/native_identity.zig": "75236fc49046e504eed705aa45af61e9c7bae740a6437fa704206c118b46b152",
+    "src/native_transport.zig": "6e9c3f800f45414f6a494ff6dfbead8afa9d86125d2ecd208c9599c0f1951c67",
+    "src/vendor/tls_client.zig": "1427ef08214ec4e5ae4118c98354d842dd5963ff8b6b83f9fa7b9626d3d19d74"
+  },
+  "reviewed_master": "0.18.0-dev.1831+81d360e8c",
+  "stable_sha256": "1e89bf06610b769a8c77676c6c8d54b093a0db60f4891f2f91014829012f0e24",
+  "upstream": {
+    "Certificate.zig": "08c8068ae48c38852ae238984b339df7ba51e75de9ad6ee6126f260478cdf626",
+    "Certificate/Bundle.zig": "7772687db3f34a7818b72f1763dd0e39655ad2e51b397b8729dc46fa653b564a",
+    "tls.zig": "3fd89a1cb4c446bd775837f97b2f564da7da038c6a682318995d22e82bfb4f00",
+    "tls/Client.zig": "9bb9345db5edfa392f222ebfedc96b12d360383105b7402aa7f5f417a61003fd"
+  },
+  "zig": "0.17.1"
+}

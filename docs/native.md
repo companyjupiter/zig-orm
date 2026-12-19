@@ -21,15 +21,35 @@ var text: [256]u8 = undefined;
 const found = try db.fetchInto(Plan, .{42}, &rows, &text);
 ```
 
-Each session owns one stream. Use it serially and close exactly once. Await or cancel fetchAsync before any reuse. Errors during a query retire the stream to avoid reusing partial responses. The caller controls credentials. PostgreSQL supports SCRAM-SHA-256 (password bytes supplied as-is) and password exchange within TLS. MySQL supports caching_sha2_password and mysql_native_password. Client certificate authentication and IAM token generation are outside this API. Set `query_timeout_ms` on Native.Config to bound each read, write, transaction command, ping and reset on an established session. Zero disables the timer. A deadline requires Io.concurrent support. It excludes connection setup, pool admission and time in the application callback. On expiry the driver interrupts the socket, retires the connection and reports QueryTimeout. A timeout during COMMIT returns CommitOutcomeUnknown. A timed-out write can have succeeded. Check durable state before retrying. Closing a connection does not guarantee immediate server-side query cancellation.
+Each session owns one stream. Use it serially and close exactly once. Await or cancel fetchAsync before any reuse. Errors during a query retire the stream to avoid reusing partial responses. The caller controls credentials. PostgreSQL supports SCRAM-SHA-256 (password bytes supplied as-is) and password exchange within TLS. MySQL supports caching_sha2_password and mysql_native_password. IAM token generation is outside this API. Set `query_timeout_ms` on Native.Config to bound each read, write, transaction command, ping and reset on an established session. Zero disables the timer. A deadline requires Io.concurrent support. It excludes connection setup, pool admission and time in the application callback. On expiry the driver interrupts the socket, retires the connection and reports QueryTimeout. A timeout during COMMIT returns CommitOutcomeUnknown. A timed-out write can have succeeded. Check durable state before retrying. Closing a connection does not guarantee immediate server-side query cancellation.
 
-For optional CertificateRequest handling and transport flushing, src/vendor/tls_client.zig adapts the Zig 0.17.1 standard TLS client under its included MIT license. Review these changes against upstream when upgrading Zig. See [remote probe](../examples/remote.zig). To run with Docker and OpenSSL, build the probe and choose postgres, mysql or mariadb.
+For client certificate authentication and transport flushing, src/vendor/tls_client.zig adapts the Zig 0.17.1 standard TLS client under its included MIT license. Review these changes against upstream when upgrading Zig. See [remote probe](../examples/remote.zig). To run with Docker and OpenSSL, build the probe and choose postgres, mysql or mariadb.
 
 ```sh
 zig build-exe --dep orm -Mroot=examples/remote.zig -Morm=src/root.zig -femit-bin=remote-probe
 sh examples/check-remote.sh postgres ./remote-probe
 ORM_TLS12=1 sh examples/check-remote.sh postgres ./remote-probe
 ```
+
+## Client certificates
+
+Configure `identity` on Native.Config. The identity borrows an ECDSA P-256 private key and a leaf-first DER certificate chain (omit the root). The encoded Certificate handshake must fit 15,000 bytes. Keep this storage alive through pool deinit, restrict file permissions, and erase private key storage on release. An identity requires the server to request a client certificate. Server trust and hostname checks remain mandatory. PostgreSQL supports certificate-only login with an empty password and a matching server cert rule. MySQL and MariaDB use an account password and REQUIRE X509.
+
+```zig
+const identity = try orm.Native.ClientIdentity.fromSec1(&.{leaf_der}, sec1_key_der);
+var secure = cfg;
+secure.identity = identity;
+const session = try Client.open(secure);
+defer session.close();
+```
+
+Use an unencrypted SEC1 DER private key with named prime256v1 parameters. The caller can also supply the 32-byte scalar via the key field. The driver does not parse PEM or encrypted key containers. The test script generates short-lived credentials and checks rejected connections with missing or mismatched keys on both TLS versions.
+
+### TLS maintenance
+
+The daily [TLS Watch workflow](https://github.com/companyjupiter/zig-orm/actions/workflows/tls-watch.yml) compares the Zig stable version, stable source checksum and four upstream development files (TLS client, TLS definitions, certificate parser and trust bundle) with src/vendor/tls-review.json. It verifies the official source archive before reading it. Changes or retrieval failures fail the job. No upstream code is executed or merged. Run `python3 tools/tls_watch.py --online` for the same comparison. CI checks the installed files and the local adapter without network access. Review upstream diffs and security notices, port relevant fixes, rerun both TLS versions and update the reviewed hashes in the same commit. This detects changes in the monitored files and releases. It does not classify CVEs or cover every transitive dependency.
+
+클라이언트 인증서는 ECDSA P-256과 DER 인증서 체인을 지원합니다. 개인 키는 암호화되지 않은 SEC1 DER 또는 32바이트 키를 사용하세요. PostgreSQL 인증서 단독 로그인과 MySQL·MariaDB의 비밀번호 및 인증서 조합을 검증했습니다. TLS Watch는 매일 Zig 배포 및 TLS 관련 파일 변경을 확인하며 패치 적용은 코드 검토 후 진행합니다.
 
 ## Writes, transactions and pooling
 

@@ -14,7 +14,10 @@ pub fn main(init: std.process.Init) !void {
         .ca_file = env.get("ORM_CA").?,
     };
     inline for (.{ orm.Dialect.postgres, orm.Dialect.mysql, orm.Dialect.mariadb }) |engine| {
-        if (std.mem.eql(u8, env.get("ORM_ENGINE").?, @tagName(engine))) return verify(engine, cfg, env.get("ORM_WRONG_CA").?, env.contains("ORM_TLS12"));
+        if (std.mem.eql(u8, env.get("ORM_ENGINE").?, @tagName(engine))) {
+            if (env.contains("ORM_MTLS")) return mutual(engine, cfg, env.get("ORM_CERT").?, env.get("ORM_KEY").?);
+            return verify(engine, cfg, env.get("ORM_WRONG_CA").?, env.contains("ORM_TLS12"));
+        }
     }
     return error.InvalidEngine;
 }
@@ -182,4 +185,31 @@ fn timeoutProbe(comptime d: orm.Dialect, c: orm.Native.Config) !void {
     try std.testing.expectEqual(1, attempts);
     try std.testing.expectEqual(2, pool.stats().reconnects);
     std.debug.print("timeout {d}ms, replacement query passed\n", .{elapsed});
+}
+
+fn mutual(comptime d: orm.Dialect, c: orm.Native.Config, cert_path: []const u8, key_path: []const u8) !void {
+    const Client = orm.Native.Client(d);
+    const dir = std.Io.Dir.cwd();
+    const cert = try dir.readFileAlloc(c.io, cert_path, c.allocator, .limited(16384));
+    defer c.allocator.free(cert);
+    const key = try dir.readFileAlloc(c.io, key_path, c.allocator, .limited(1024));
+    defer c.allocator.free(key);
+    defer std.crypto.secureZero(u8, key);
+    var cfg = c;
+    cfg.identity = try orm.Native.ClientIdentity.fromSec1(&.{cert}, key);
+    if (d == .postgres) cfg.password = "";
+    const db = try Client.open(cfg);
+    defer db.close();
+    try std.testing.expect(db.healthy());
+    try exercise(d, cfg);
+    if (Client.open(c)) |bad| {
+        bad.close();
+        return error.MissingCertificateAccepted;
+    } else |_| {}
+    key[38] ^= 1;
+    if (Client.open(cfg)) |bad| {
+        bad.close();
+        return error.WrongKeyAccepted;
+    } else |_| {}
+    std.debug.print("mTLS accepted, missing certificate and wrong key rejected\n", .{});
 }

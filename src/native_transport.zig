@@ -10,7 +10,8 @@ pub const Config = struct {
     port: u16,
     user: []const u8,
     database: []const u8,
-    password: []const u8,
+    password: []const u8 = "",
+    identity: ?@import("native_identity.zig") = null,
     /// Deadline per SQL exchange, independent of the checkout wait. Zero disables it.
     query_timeout_ms: u32 = 0,
     /// Absolute PEM path. Defaults to the system trust store.
@@ -33,7 +34,8 @@ broken: bool = false,
 in_transaction: bool = false,
 
 pub fn connect(c: Config) !*Link {
-    for ([_][]const u8{ c.host, c.user, c.database, c.password }) |v| if (v.len == 0 or std.mem.findScalar(u8, v, 0) != null) return error.InvalidConfig;
+    for ([_][]const u8{ c.host, c.user, c.database }) |v| if (v.len == 0 or std.mem.findScalar(u8, v, 0) != null) return error.InvalidConfig;
+    if ((c.identity == null and c.password.len == 0) or std.mem.findScalar(u8, c.password, 0) != null) return error.InvalidConfig;
     if (c.port == 0) return error.InvalidConfig;
     const host = try Io.net.HostName.init(c.host);
     const p = try c.allocator.create(Link);
@@ -64,6 +66,7 @@ pub fn upgrade(p: *Link, c: Config) !void {
     defer std.crypto.secureZero(u8, &entropy);
     try c.io.randomSecure(&entropy);
     p.tls = try Tls.init(&p.raw_r.interface, &p.raw_w.interface, .{
+        .identity = c.identity,
         .entropy = &entropy,
         .realtime_now = now,
         .host = .{ .explicit = c.host },

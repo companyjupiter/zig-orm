@@ -268,6 +268,7 @@ pub const MySql = @import("native_mysql.zig");
 
 const Link = @import("native_transport.zig");
 const Auth = @import("native_auth.zig");
+pub const ClientIdentity = @import("native_identity.zig");
 pub const Config = Link.Config;
 
 fn login(p: *Link, c: Config) !void {
@@ -295,9 +296,10 @@ fn login(p: *Link, c: Config) !void {
                 const method = try r.takeInt(u32, .big);
                 const data = try r.take(f.len - 4);
                 msg.end = 0;
+                if (method != 0 and c.password.len == 0) return error.AuthenticationRequired;
                 switch (method) {
                     0 => {
-                        if (sasl.state != .verified and !clear_sent) return error.AuthenticationRequired;
+                        if (sasl.state != .verified and !clear_sent and !(c.identity != null and c.password.len == 0 and sasl.state == .initial)) return error.AuthenticationRequired;
                         authenticated = true;
                         continue;
                     },
@@ -407,6 +409,7 @@ pub fn Client(comptime dialect: orm.Dialect) type {
     };
 }
 test {
+    _ = ClientIdentity;
     _ = Auth;
     _ = MySql;
 }

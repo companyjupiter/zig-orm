@@ -1,5 +1,5 @@
 // Adapted from Zig 0.17.1 std.crypto.tls.Client (MIT, see LICENSE-Zig).
-// Handle optional client certificate requests with an empty Certificate
+// Handle client certificate requests, sign with a configured P-256 identity
 // and flush the encrypted transport after each application write.
 const builtin = @import("builtin");
 const native_endian = builtin.cpu.arch.endian();
@@ -87,7 +87,10 @@ pub const SslKeyLog = struct {
 /// at least this amount.
 pub const min_buffer_len = tls.max_ciphertext_record_len;
 
+const Identity = @import("../native_identity.zig");
+const Sha256 = crypto.hash.sha2.Sha256;
 pub const Options = struct {
+    identity: ?Identity = null,
     /// How to perform host verification of server certificates.
     host: union(enum) {
         /// No host verification is performed, which prevents a trusted connection from
@@ -299,6 +302,13 @@ pub fn init(input: *Reader, output: *Writer, options: Options) InitError!Client 
     //   we need to verify the host name.
     var cert_index: usize = 0;
     var requested_certificate = false;
+    var signing_hash = Sha256.init(.{});
+    if (options.identity != null) {
+        signing_hash.update(cleartext_header[tls.record_header_len..]);
+        signing_hash.update(host);
+    }
+    var cert_buf: [15000]u8 = undefined;
+    var proof_buf: [96]u8 = undefined;
     // * Flip back and forth between the two cleartext buffers in order to keep
     //   the previous certificate in memory so that it can be verified by the
     //   next one.
@@ -448,6 +458,7 @@ pub fn init(input: *Reader, output: *Writer, options: Options) InitError!Client 
                 const handshake_len = ctd.decode(u24);
                 var hsd = ctd.sub(handshake_len) catch continue :fragment;
                 const wrapped_handshake = ctd.buf[ctd.idx - handshake_len - 4 .. ctd.idx];
+                if (options.identity != null) signing_hash.update(wrapped_handshake);
                 switch (handshake_type) {
                     .server_hello => {
                         if (cipher_state != .cleartext) return error.TlsUnexpectedMessage;
@@ -602,21 +613,37 @@ pub fn init(input: *Reader, output: *Writer, options: Options) InitError!Client 
                     },
                     .certificate_request => {
                         if (requested_certificate) return error.TlsUnexpectedMessage;
+                        var can_sign = false;
                         switch (tls_version) {
                             .tls_1_3 => {
                                 if (cipher_state != .handshake or handshake_state != .certificate) return error.TlsUnexpectedMessage;
                                 try hsd.ensure(3);
                                 if (hsd.decode(u8) != 0) return error.TlsIllegalParameter;
                                 const size = hsd.decode(u16);
-                                _ = try hsd.sub(size);
+                                var exts = try hsd.sub(size);
+                                while (!exts.eof()) {
+                                    try exts.ensure(4);
+                                    const kind = exts.decode(u16);
+                                    const len = exts.decode(u16);
+                                    var data = try exts.sub(len);
+                                    if (kind == 13) can_sign = try supportsP256(&data);
+                                }
                                 if (!hsd.eof()) return error.TlsIllegalParameter;
                             },
-                            .tls_1_2 => if (handshake_state != .server_hello_done) return error.TlsUnexpectedMessage,
+                            .tls_1_2 => {
+                                if (cipher_state != .cleartext or handshake_state != .server_hello_done) return error.TlsUnexpectedMessage;
+                                try hsd.ensure(1);
+                                const n = hsd.decode(u8);
+                                try hsd.ensure(n);
+                                const types = hsd.slice(n);
+                                can_sign = try supportsP256(&hsd) and mem.findScalar(u8, types, 64) != null;
+                            },
                             else => return error.TlsUnexpectedMessage,
                         }
                         switch (handshake_cipher) {
                             inline else => |*p| p.transcript_hash.update(wrapped_handshake),
                         }
+                        if (options.identity != null and !can_sign) return error.TlsBadSignatureScheme;
                         requested_certificate = true;
                     },
                     .certificate => cert: {
@@ -741,7 +768,7 @@ pub fn init(input: *Reader, output: *Writer, options: Options) InitError!Client 
                         const key_size = hsd.decode(u8);
                         try hsd.ensure(key_size);
                         const server_pub_key = hsd.slice(key_size);
-                        try main_cert_pub_key.verifySignature(&hsd, &.{ &client_hello_rand, &server_hello_rand, hsd.buf[0..hsd.idx] });
+                        try main_cert_pub_key.verifySignature(tls_version, &hsd, &.{ &client_hello_rand, &server_hello_rand, hsd.buf[0..hsd.idx] });
                         try key_share.exchange(named_group, server_pub_key);
                         handshake_state = .server_hello_done;
                     },
@@ -771,13 +798,25 @@ pub fn init(input: *Reader, output: *Writer, options: Options) InitError!Client 
                             inline else => |*p| {
                                 const P = @TypeOf(p.*).A;
                                 p.transcript_hash.update(wrapped_handshake);
+                                if (!requested_certificate and options.identity != null) return error.TlsUnexpectedMessage;
                                 if (requested_certificate) {
-                                    const empty = "\x0b\x00\x00\x03\x00\x00\x00";
-                                    p.transcript_hash.update(empty);
-                                    try output.writeAll("\x16\x03\x03\x00\x07" ++ empty);
+                                    const cert = Identity.certificate(options.identity, false, &cert_buf) catch return error.TlsIllegalParameter;
+                                    p.transcript_hash.update(cert);
+                                    signing_hash.update(cert);
+                                    try sendHandshake(output, cert);
                                 }
-                                p.transcript_hash.update(client_key_exchange_prefix[tls.record_header_len..]);
+                                const prefix = client_key_exchange_prefix[tls.record_header_len..];
+                                p.transcript_hash.update(prefix);
                                 p.transcript_hash.update(public_key_bytes);
+                                try output.writeAll(&client_key_exchange_prefix);
+                                try output.writeAll(public_key_bytes);
+                                if (options.identity) |id| {
+                                    signing_hash.update(prefix);
+                                    signing_hash.update(public_key_bytes);
+                                    const proof = id.proof(signing_hash.peek(), &proof_buf) catch return error.TlsIllegalParameter;
+                                    p.transcript_hash.update(proof);
+                                    try sendHandshake(output, proof);
+                                }
                                 const master_secret = hmacExpandLabel(P.Hmac, pre_master_secret, &.{
                                     "master secret",
                                     &client_hello_rand,
@@ -831,9 +870,7 @@ pub fn init(input: *Reader, output: *Writer, options: Options) InitError!Client 
                                     nonce,
                                     pv.app_cipher.client_write_key,
                                 );
-                                var all_msgs_vec: [4][]const u8 = .{
-                                    &client_key_exchange_prefix,
-                                    public_key_bytes,
+                                var all_msgs_vec: [2][]const u8 = .{
                                     &client_change_cipher_spec_msg,
                                     &client_verify_msg,
                                 };
@@ -856,7 +893,7 @@ pub fn init(input: *Reader, output: *Writer, options: Options) InitError!Client 
                         switch (handshake_cipher) {
                             inline else => |*p| {
                                 const pad: [64]u8 = @splat(' ');
-                                try main_cert_pub_key.verifySignature(&hsd, &.{
+                                try main_cert_pub_key.verifySignature(tls_version, &hsd, &.{
                                     pad ++ "TLS 1.3, server CertificateVerify\x00",
                                     &p.transcript_hash.peek(),
                                 });
@@ -883,35 +920,39 @@ pub fn init(input: *Reader, output: *Writer, options: Options) InitError!Client 
                                     const expected_server_verify_data = tls.hmac(P.Hmac, &finished_digest, pv.server_finished_key);
                                     if (!std.crypto.timing_safe.eql([P.Hmac.mac_length]u8, expected_server_verify_data, hsd.array(P.Hmac.mac_length).*)) return error.TlsDecryptError;
                                     const handshake_hash = p.transcript_hash.peek();
-                                    inline for (.{ true, false }) |send_empty| {
-                                        if (requested_certificate == send_empty) {
-                                            const empty = "\x0b\x00\x00\x04\x00\x00\x00\x00";
-                                            if (send_empty) p.transcript_hash.update(empty);
-                                            const verify_data = tls.hmac(P.Hmac, &p.transcript_hash.peek(), pv.client_finished_key);
-                                            const out_cleartext = (if (send_empty) empty.* else [_]u8{}) ++ .{@backingInt(tls.HandshakeType.finished)} ++
-                                                array(u24, u8, verify_data) ++
-                                                .{@backingInt(tls.ContentType.handshake)};
-
-                                            const wrapped_len = out_cleartext.len + P.AEAD.tag_length;
-
-                                            var finished_msg = .{@backingInt(tls.ContentType.application_data)} ++
-                                                int(u16, @backingInt(tls.ProtocolVersion.tls_1_2)) ++
-                                                array(u16, u8, @as([wrapped_len]u8, undefined));
-
-                                            const ad = finished_msg[0..tls.record_header_len];
-                                            const ciphertext = finished_msg[tls.record_header_len..][0..out_cleartext.len];
-                                            const auth_tag = finished_msg[finished_msg.len - P.AEAD.tag_length ..];
-                                            const nonce = pv.client_handshake_iv;
-                                            P.AEAD.encrypt(ciphertext, auth_tag, &out_cleartext, ad, nonce, pv.client_handshake_key);
-
-                                            var all_msgs_vec: [2][]const u8 = .{
-                                                &client_change_cipher_spec_msg,
-                                                &finished_msg,
-                                            };
-                                            try output.writeVecAll(&all_msgs_vec);
-                                            try output.flush();
+                                    if (!requested_certificate and options.identity != null) return error.TlsUnexpectedMessage;
+                                    var clear: [16384]u8 = undefined;
+                                    var msg = Writer.fixed(&clear);
+                                    if (requested_certificate) {
+                                        const cert = Identity.certificate(options.identity, true, &cert_buf) catch return error.TlsIllegalParameter;
+                                        try msg.writeAll(cert);
+                                        p.transcript_hash.update(cert);
+                                        if (options.identity) |id| {
+                                            const pad: [64]u8 = @splat(' ');
+                                            var h = Sha256.init(.{});
+                                            h.update(&pad);
+                                            h.update("TLS 1.3, client CertificateVerify\x00");
+                                            h.update(&p.transcript_hash.peek());
+                                            const proof = id.proof(h.peek(), &proof_buf) catch return error.TlsIllegalParameter;
+                                            try msg.writeAll(proof);
+                                            p.transcript_hash.update(proof);
                                         }
                                     }
+                                    const verify_data = tls.hmac(P.Hmac, &p.transcript_hash.peek(), pv.client_finished_key);
+                                    try msg.writeByte(@backingInt(tls.HandshakeType.finished));
+                                    try msg.writeInt(u24, verify_data.len, .big);
+                                    try msg.writeAll(&verify_data);
+                                    try msg.writeByte(@backingInt(tls.ContentType.handshake));
+                                    const len = msg.end + P.AEAD.tag_length;
+                                    try output.writeAll(&client_change_cipher_spec_msg);
+                                    const record = try output.writableSlice(tls.record_header_len + len);
+                                    const ad = record[0..tls.record_header_len];
+                                    ad.* = .{ 23, 3, 3, 0, 0 };
+                                    mem.writeInt(u16, ad[3..5], @intCast(len), .big);
+                                    const ciphertext = record[tls.record_header_len..][0..msg.end];
+                                    const tag_out = record[tls.record_header_len + msg.end ..][0..P.AEAD.tag_length];
+                                    P.AEAD.encrypt(ciphertext, tag_out, msg.buffered(), ad, pv.client_handshake_iv, pv.client_handshake_key);
+                                    try output.flush();
                                     const client_secret = hkdfExpandLabel(P.Hkdf, pv.master_secret, "c ap traffic", &handshake_hash, P.Hash.digest_length);
                                     const server_secret = hkdfExpandLabel(P.Hkdf, pv.master_secret, "s ap traffic", &handshake_hash, P.Hash.digest_length);
                                     if (options.ssl_key_log) |key_log| logSecrets(key_log.writer, .{
@@ -1432,7 +1473,7 @@ const KeyShare = struct {
             .secp256r1 => {
                 const PublicKey = crypto.sign.ecdsa.EcdsaP256Sha256.PublicKey;
                 const pk = PublicKey.fromSec1(server_pub_key) catch return error.TlsDecryptFailure;
-                const mul = pk.p.mulPublic(ks.secp256r1_kp.secret_key.bytes, .big) catch
+                const mul = pk.p.mul(ks.secp256r1_kp.secret_key.bytes, .big) catch
                     return error.TlsDecryptFailure;
                 const sk = mul.affineCoordinates().x.toBytes(.big);
                 @memcpy(ks.sk_buf[0..sk.len], &sk);
@@ -1441,7 +1482,7 @@ const KeyShare = struct {
             .secp384r1 => {
                 const PublicKey = crypto.sign.ecdsa.EcdsaP384Sha384.PublicKey;
                 const pk = PublicKey.fromSec1(server_pub_key) catch return error.TlsDecryptFailure;
-                const mul = pk.p.mulPublic(ks.secp384r1_kp.secret_key.bytes, .big) catch
+                const mul = pk.p.mul(ks.secp384r1_kp.secret_key.bytes, .big) catch
                     return error.TlsDecryptFailure;
                 const sk = mul.affineCoordinates().x.toBytes(.big);
                 @memcpy(ks.sk_buf[0..sk.len], &sk);
@@ -1555,6 +1596,7 @@ const CertificatePublicKey = struct {
 
     fn verifySignature(
         cert_pub_key: *const CertificatePublicKey,
+        version: tls.ProtocolVersion,
         sigd: *tls.Decoder,
         msg: []const []const u8,
     ) VerifyError!void {
@@ -1573,10 +1615,11 @@ const CertificatePublicKey = struct {
             .rsa_pkcs1_sha256,
             .rsa_pkcs1_sha384,
             .rsa_pkcs1_sha512,
+            .rsa_pkcs1_sha1,
+            => if (version == .tls_1_3) return error.TlsBadSignatureScheme else .rsaEncryption,
             .rsa_pss_rsae_sha256,
             .rsa_pss_rsae_sha384,
             .rsa_pss_rsae_sha512,
-            .rsa_pkcs1_sha1,
             => .rsaEncryption,
             .rsa_pss_pss_sha256,
             .rsa_pss_pss_sha384,
@@ -1810,4 +1853,22 @@ test "zero-length key_update body" {
             .client_iv = undefined,
         } } },
     ));
+}
+
+fn supportsP256(d: *tls.Decoder) InitError!bool {
+    try d.ensure(2);
+    const len = d.decode(u16);
+    if (len % 2 != 0) return error.TlsIllegalParameter;
+    var list = try d.sub(len);
+    try list.ensure(len);
+    var ok = false;
+    while (!list.eof()) if (list.decode(u16) == 0x0403) {
+        ok = true;
+    };
+    return ok;
+}
+fn sendHandshake(output: *Writer, body: []const u8) Writer.Error!void {
+    try output.writeAll("\x16\x03\x03");
+    try output.writeInt(u16, @intCast(body.len), .big);
+    try output.writeAll(body);
 }

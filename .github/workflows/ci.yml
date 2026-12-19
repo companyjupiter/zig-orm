@@ -49,6 +49,7 @@ jobs:
         if: matrix.suite == 'sqlite'
         run: |
           zig fmt --check build.zig build.zig.zon src examples
+          python3 tools/tls_watch.py --std "$RUNNER_TEMP/zig/lib/std"
           zig build test --summary all
           sh check-types.sh
           python3 -B tools/test_migrate.py

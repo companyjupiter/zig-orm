@@ -24,14 +24,21 @@ tmp=$(cd "$tmp" && pwd -P)
  openssl req -new -newkey rsa:2048 -nodes -subj /CN=localhost -keyout server.key -out server.csr 2>/dev/null
  printf 'subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' >extensions
  openssl x509 -req -in server.csr -CA root.pem -CAkey root.key -CAcreateserial -days 1 -extfile extensions -out server.pem
+ openssl ecparam -name prime256v1 -genkey -noout -out client.key
+ openssl ec -in client.key -outform DER -out client.der
+ openssl req -new -key client.key -subj /CN=fixture -out client.csr
+ printf 'extendedKeyUsage=clientAuth\nbasicConstraints=CA:FALSE\n' >client-ext
+ openssl x509 -req -in client.csr -CA root.pem -CAkey root.key -CAcreateserial -days 1 -extfile client-ext -outform DER -out cert.der
 )
+export ORM_CERT="$tmp/cert.der" ORM_KEY="$tmp/client.der"
+root_password=$(openssl rand -hex 24)
 export ORM_PASSWORD=$(openssl rand -hex 24)
 export ORM_WRONG_CA="$tmp/wrong.pem" ORM_CA="$tmp/root.pem" ORM_ENGINE="$engine"
 boot='chown "$1" /tmp/server.key && chmod 600 /tmp/server.key && shift && exec docker-entrypoint.sh "$@"'
 if [ "$engine" = postgres ]; then
- set -- -e POSTGRES_USER=fixture -e POSTGRES_PASSWORD="$ORM_PASSWORD" -e POSTGRES_DB=fixture "$image" -c "$boot" init "$user" postgres -c ssl=on -c ssl_cert_file=/tmp/server.pem -c ssl_key_file=/tmp/server.key -c password_encryption=scram-sha-256
+ set -- -e POSTGRES_USER=fixture -e POSTGRES_PASSWORD="$ORM_PASSWORD" -e POSTGRES_DB=fixture "$image" -c "$boot" init "$user" postgres -c ssl=on -c ssl_ca_file=/tmp/root.pem -c ssl_cert_file=/tmp/server.pem -c ssl_key_file=/tmp/server.key -c password_encryption=scram-sha-256
 else
- set -- -e MYSQL_RANDOM_ROOT_PASSWORD=yes -e MYSQL_DATABASE=fixture -e MYSQL_USER=fixture -e MYSQL_PASSWORD="$ORM_PASSWORD" "$image" -c "$boot" init "$user" --ssl-ca=/tmp/root.pem --ssl-cert=/tmp/server.pem --ssl-key=/tmp/server.key
+ set -- -e MYSQL_ROOT_PASSWORD="$root_password" -e MYSQL_DATABASE=fixture -e MYSQL_USER=fixture -e MYSQL_PASSWORD="$ORM_PASSWORD" "$image" -c "$boot" init "$user" --ssl-ca=/tmp/root.pem --ssl-cert=/tmp/server.pem --ssl-key=/tmp/server.key
 fi
 if [ "${ORM_TLS12:-}" = 1 ]; then
  if [ "$engine" = postgres ]; then set -- "$@" -c ssl_max_protocol_version=TLSv1.2
@@ -59,4 +66,11 @@ fi
 ORM_PORT=$(docker inspect -f "{{(index (index .NetworkSettings.Ports \"$port/tcp\") 0).HostPort}}" "$db")
 export ORM_PORT
 "$binary"
+if [ "$engine" = postgres ]; then
+ docker exec -u postgres "$db" sh -ec 'cd "$PGDATA"; { echo "hostssl fixture fixture all cert"; cat pg_hba.conf; } >client.conf; mv client.conf pg_hba.conf; pg_ctl reload'
+ sleep 1
+else
+ docker exec -e MYSQL_PWD="$root_password" "$db" "$engine" -uroot -e "ALTER USER 'fixture'@'%' REQUIRE X509"
+fi
+ORM_MTLS=1 "$binary"
 echo "$engine remote passed"

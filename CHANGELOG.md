@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.5.0
+
+### Mutual TLS and automated Zig TLS change tracking
+
+Native ECDSA P-256 client certificates on TLS 1.2 and 1.3, upstream signature validation updates, and daily TLS Watch monitoring. Three database engines reject missing certificates and mismatched keys.
+
+클라이언트 인증서와 TLS 변경 추적을 추가하고 세 DB에서 올바른 키와 인증서 누락 및 불일치를 검증했습니다.
+
 ## 2.4.0
 
 ### Native query deadlines and pool recovery
