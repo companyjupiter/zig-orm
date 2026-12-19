@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.7
+
+### PostgreSQL SingleRead callbacks
+
+Use a `*Pool.SingleRead` callback for one bound SELECT with libpq 14+. The pool confirms session cleanup before FIFO handoff. Existing multi-command callbacks retain their behavior.
+
+| PostgreSQL 17.5 workload | Workers | End-to-end p99 (ms) | Reduction | Faster pairs |
+|---|---:|---:|---:|---:|
+| Primary key | 4 | 0.831 → 0.573 | 31.0% | 12/12 |
+| Primary key | 16 | 3.109 → 1.819 | 41.5% | 12/12 |
+| Bound echo | 4 | 0.757 → 0.482 | 36.3% | 12/12 |
+| Bound echo | 16 | 2.823 → 1.769 | 37.3% | 11/12 |
+
+Local Docker, four connections, 12 alternating pairs per condition. The primary-key test compared both callback types in the same build on one hot key in 10,001 rows. Echo used v1.0.6 as baseline. All 2,304,000 calls finished without errors, rejections or reconnects. [Results and limitations](https://github.com/companyjupiter/zig-orm/blob/v1.0.7/docs/performance.md#single-read-callback-comparison).
+
+Also includes typed filters, keyset pagination, distinct projections, optimistic updates and deletes, savepoints, Redis batch operations and SQL validation fixes.
+
+단일 조회 콜백의 기본 키 조회 P99가 4스레드에서 31.0%, 16스레드에서 41.5% 감소했습니다. 두 조건 모두 12쌍 전부 개선됐습니다. 동일한 키를 반복한 로컬 측정이며 일반 콜백에 자동 적용되지 않습니다.
+
 ## 1.0.6
 
 ### Faster checkout for managed callbacks

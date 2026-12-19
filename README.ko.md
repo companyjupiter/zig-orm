@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.0.6 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.6) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
+[v1.0.7 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.7) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
 
 [결과 소유권과 DB 운영](docs/usage.md) · [성능 측정](docs/performance.md) · [마이그레이션](docs/migrations.md) · [개발 도구](docs/developer.md) · [관측과 부하 검사](docs/observability.md)
 
@@ -96,7 +96,7 @@ sh check-types.sh
 zig build example
 ```
 
-## PostgreSQL 단일 조회 콜백 (main)
+## PostgreSQL 단일 조회 콜백 (v1.0.7)
 
 `withConnection` 콜백의 첫 인자를 [`*Pool.SingleRead`](docs/usage.md#single-read-callbacks)로 선언하면 SELECT 한 건과 세션 초기화를 연이어 전송합니다. libpq 14 이상에서 사용할 수 있습니다. FIFO 인계와 초기화 확인은 유지합니다. 여러 명령을 실행하는 기존 `orm.Postgres` 콜백에는 자동 적용되지 않습니다.
 

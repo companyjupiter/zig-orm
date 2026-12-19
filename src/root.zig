@@ -1,5 +1,5 @@
 //! Typed query plans and database adapters. See docs/compatibility.md for the 1.x contract.
-pub const version = "1.0.6";
+pub const version = "1.0.7";
 const std = @import("std");
 pub const Db = @import("sqlite.zig");
 pub const Dialect = enum {

@@ -442,7 +442,7 @@ A [SingleRead callback](usage.md#single-read-callbacks) lets the driver send the
 
 ### Repeat the paired runs
 
-Use the [server build](#server-pool-load) with Zig 0.17.1 ReleaseSafe, libpq 16 and PostgreSQL 17.5 on local Docker over loopback (Apple M5 Pro). Both paths call `withConnection` on a four-slot pool with a 10 s wait limit and verify the same bound result. Echo runs `SELECT $1::text` against v1.0.6 and main. Point uses main for both paths because the new fixture adds a table with 10,001 rows. It runs `SELECT value FROM public.orm_load WHERE id = $1` with the key `stress`. This hot-key test does not cover cold storage or mixed writes.
+Use the [server build](#server-pool-load) with Zig 0.17.1 ReleaseSafe, libpq 16 and PostgreSQL 17.5 on local Docker over loopback (Apple M5 Pro). Both paths call `withConnection` on a four-slot pool with a 10 s wait limit and verify the same bound result. Echo runs `SELECT $1::text` against v1.0.6 and v1.0.7. Point uses v1.0.7 for both paths because the new fixture adds a table with 10,001 rows. It runs `SELECT value FROM public.orm_load WHERE id = $1` with the key `stress`. This hot-key test does not cover cold storage or mixed writes.
 
 ```sh
 export ORM_SOAK_CYCLES=100 ORM_LOAD_WORKERS=4 ORM_ITERATIONS=4000

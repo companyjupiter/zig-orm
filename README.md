@@ -1,6 +1,6 @@
 # zig-orm
 
-[v1.0.6 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.6) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[v1.0.7 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.7) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 [Owned results and operations](docs/usage.md) · [Benchmarks](docs/performance.md) · [Migrations](docs/migrations.md) · [Developer tools](docs/developer.md) · [Observability](docs/observability.md)
 
@@ -108,7 +108,7 @@ sh check-types.sh
 zig build example
 ```
 
-## PostgreSQL single-read callbacks on main
+## PostgreSQL single-read callbacks in v1.0.7
 
 Declare the first `withConnection` callback argument as [`*Pool.SingleRead`](docs/usage.md#single-read-callbacks) to pipeline one bound SELECT and session cleanup with libpq 14+. FIFO admission and confirmed reset still apply. Existing `orm.Postgres` callbacks keep their multi-command behavior.
 
