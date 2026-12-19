@@ -1,5 +1,5 @@
-//! Typed query plans and database adapters. See docs/compatibility.md for the 1.x contract.
-pub const version = "1.10.0";
+//! Typed query plans and database adapters. See docs/compatibility.md for the 2.x contract.
+pub const version = "2.0.0";
 const std = @import("std");
 pub const Db = @import("sqlite.zig");
 pub const Dialect = enum {
@@ -712,4 +712,8 @@ test {
 pub const Router = @import("router.zig").Router;
 test {
     _ = @import("router.zig");
+}
+pub const Native = @import("native.zig");
+test {
+    _ = Native;
 }

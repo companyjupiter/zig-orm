@@ -27,6 +27,12 @@ The [server benchmarks](performance.md) cover PostgreSQL, MariaDB and MySQL. [Re
 | 1.3.0 | [PostgreSQL recovery](reliability.md#postgresql-restart-and-disconnects) | Million-row scan, server restart, socket interruption |
 | 1.4.0 | [Published guides and API](developer.md#build-the-documentation-site) | Generated site and Pages deployment |
 | 1.5.0 | [Setup diagnostics and feedback](feedback.md) | Offline probe, paired log validation and issue forms |
+| 1.6.0 | Elastic pools | Demand, retirement and long leases |
+| 1.7.0 | [RDS and Aurora](cloud.md) | Local simple SQL, CLI signing and invalid CA checks |
+| 1.8.0 | Reader routing and invalidation | Promotion, pre-admission fallback and non-replay |
+| 1.9.0 | Server buffers | Three engine fixtures and allocation checks |
+| 1.10.0 | Prometheus and slow callbacks | Label, counter and duration tests |
+| 2.0.0 | [Native local socket reads](native.md) | Async prepared SELECT with three Linux containers |
 
 ## Follow-up
 

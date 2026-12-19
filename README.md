@@ -1,12 +1,14 @@
 # zig-orm
 
-[v1.10.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v1.10.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Documentation](https://companyjupiter.github.io/zig-orm/) · [API](https://companyjupiter.github.io/zig-orm/api/)
+[v2.0.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v2.0.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Documentation](https://companyjupiter.github.io/zig-orm/) · [API](https://companyjupiter.github.io/zig-orm/api/)
 
 [Owned results and operations](docs/usage.md) · [Benchmarks](docs/performance.md) · [Migrations](docs/migrations.md) · [Developer tools](docs/developer.md) · [Observability](docs/observability.md) · [Mixed workloads](docs/reliability.md)
 
 [한국어](README.ko.md) · [Query and driver guide](docs/guide.md) · [Errors](docs/errors.md) · [Design](docs/design.md) · [Roadmap](docs/roadmap.md)
 
-Build SQL from Zig structs at compile time. Each query defines its SQL, argument tuple and projected row type. The driver binds values at runtime. See the [1.x compatibility and upgrade policy](docs/compatibility.md).
+Build SQL from Zig structs at compile time. Each query defines its SQL, argument tuple and projected row type. The driver binds values at runtime. See the [2.x compatibility and upgrade policy](docs/compatibility.md).
+
+[Pure Zig local SELECT clients](docs/native.md) support asynchronous reads over Unix sockets. Use libpq and Connector/C for remote servers. [Routing](docs/cloud.md#routing-and-promotion) · [Buffers](docs/usage.md#server-result-buffers) · [Metrics](docs/usage.md#prometheus-and-slow-traces)
 
 ## Run your first query
 
@@ -29,7 +31,7 @@ Having trouble? Run `python3 tools/doctor.py` from the repository root. [Setup a
 Run this in your project root and commit the updated `build.zig.zon`.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v1.10.0/zig-orm-1.10.0.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v2.0.0/zig-orm-2.0.0.tar.gz
 ```
 
 In [build.zig](examples/quickstart/build.zig), after creating `exe` with the standard `target` and `optimize` options, add the module.

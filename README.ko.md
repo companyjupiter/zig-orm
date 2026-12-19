@@ -1,12 +1,14 @@
 # zig-orm
 
-[v1.10.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v1.10.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [공식 문서](https://companyjupiter.github.io/zig-orm/ko.html) · [API](https://companyjupiter.github.io/zig-orm/api/)
+[v2.0.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v2.0.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [공식 문서](https://companyjupiter.github.io/zig-orm/ko.html) · [API](https://companyjupiter.github.io/zig-orm/api/)
 
 [결과 소유권과 DB 운영](docs/usage.md) · [성능 측정](docs/performance.md) · [마이그레이션](docs/migrations.md) · [개발 도구](docs/developer.md) · [관측과 부하 검사](docs/observability.md) · [장시간 부하 검사](docs/reliability.md)
 
 [English](README.md) · [쿼리와 드라이버 사용법](docs/guide.ko.md) · [오류 처리](docs/errors.md) · [설계](docs/design.md) · [로드맵](docs/roadmap.md)
 
-Zig 구조체로 SQL을 생성하고 쿼리 인자와 조회 결과의 타입을 컴파일 시점에 결정합니다. 실제 값은 실행할 때 바인딩합니다. [1.x 호환성과 업그레이드 정책](docs/compatibility.md)을 확인하세요.
+Zig 구조체로 SQL을 생성하고 쿼리 인자와 조회 결과의 타입을 컴파일 시점에 결정합니다. 실제 값은 실행할 때 바인딩합니다. [2.x 호환성과 업그레이드 정책](docs/compatibility.md)을 확인하세요.
+
+[순수 Zig 로컬 SELECT](docs/native.md)는 Unix 소켓에서 비동기 조회를 지원합니다. 원격 DB에는 libpq와 Connector/C를 사용하세요. [라우팅](docs/cloud.md#routing-and-promotion) · [버퍼](docs/usage.md#server-result-buffers) · [지표](docs/usage.md#prometheus-and-slow-traces)
 
 ## 첫 쿼리 실행하기
 
@@ -29,7 +31,7 @@ zig build run
 프로젝트 루트에서 아래 명령을 실행하고 변경된 `build.zig.zon`을 커밋하세요.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v1.10.0/zig-orm-1.10.0.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v2.0.0/zig-orm-2.0.0.tar.gz
 ```
 
 앱의 [build.zig](examples/quickstart/build.zig)에서 `target`, `optimize`를 설정하고 실행 파일 `exe`를 만든 뒤 모듈을 연결하세요.

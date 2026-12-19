@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0
+
+### Pure Zig asynchronous local database reads
+
+Native PostgreSQL and MySQL protocol adapters support typed prepared SELECT over local Unix sockets. Tested with PostgreSQL, MySQL and MariaDB. Existing drivers remain available for remote authentication, pooling and writes. See docs/native.md.
+
+순수 Zig 기반 로컬 Unix 소켓 비동기 조회를 지원합니다. 원격 인증, 풀, 쓰기는 기존 드라이버를 유지합니다.
+
 ## 1.10.0
 
 ### Prometheus query and pool metrics

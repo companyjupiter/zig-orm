@@ -94,6 +94,17 @@ jobs:
           sh examples/check-mysql.sh "$ENGINE"
           zig build -Dsqlite=false -Dmariadb-prefix=/usr
           ORM_ITERATIONS=50 ORM_SOAK_CYCLES=100 sh examples/check-client.sh "$ENGINE"
+      - name: Pure Zig Unix socket SELECT
+        if: matrix.suite == 'mysql' || matrix.suite == 'mariadb' || matrix.suite == 'postgres'
+        env:
+          ENGINE: ${{ matrix.suite }}
+        run: |
+          zig build-exe -target x86_64-linux --dep orm -Mroot=examples/native.zig -Morm=src/root.zig -femit-bin=native-probe
+          if [ "$ENGINE" = postgres ]; then
+            sh examples/check-native.sh ./native-probe
+          else
+            sh examples/check-native-mysql.sh "$ENGINE" ./native-probe
+          fi
       - name: Test embedded DuckDB
         if: matrix.suite == 'duckdb'
         run: |
