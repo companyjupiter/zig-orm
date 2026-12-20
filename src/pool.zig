@@ -679,3 +679,21 @@ test "manual lease retires a failed reset before reusing a slot" {
     defer second.release();
     try std.testing.expectEqual(2, opens);
 }
+
+test "pool creation closes previously opened connections on every allocation failure" {
+    const Fake = struct {
+        allocator: std.mem.Allocator,
+        data: *u8,
+        pub fn open(a: std.mem.Allocator) !@This() {
+            return .{ .allocator = a, .data = try a.create(u8) };
+        }
+        pub fn close(db: @This()) void {
+            db.allocator.destroy(db.data);
+        }
+        fn run(a: std.mem.Allocator) !void {
+            var pool = try Pool(@This(), 3).init(a);
+            defer pool.deinit();
+        }
+    };
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, Fake.run, .{});
+}

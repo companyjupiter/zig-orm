@@ -1,6 +1,8 @@
 # zig-orm
 
-[v3.4.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v3.4.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Documentation](https://companyjupiter.github.io/zig-orm/) · [API](https://companyjupiter.github.io/zig-orm/api/)
+[v3.5.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v3.5.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Documentation](https://companyjupiter.github.io/zig-orm/) · [API](https://companyjupiter.github.io/zig-orm/api/)
+
+**3.5** — [Compare single-value reads](docs/performance.md#35-peer-comparison) on pg.zig, zig-sqlite and zig-orm. CI checks 4, 16 and 64 workers against v3.1.0. [Ownership and session cleanup](docs/design.md) explain when to release a lease and how long a row stays valid.
 
 **3.2** — [Borrow a connection](examples/lease.zig) with `var lease = try pool.acquire(); defer lease.release();`. Use `try lease.finish()` when you need the reset error. Generated plans expose `Find.kind` at compile time.
 
@@ -39,7 +41,7 @@ Having trouble? Run `python3 tools/doctor.py` from the repository root. [Setup a
 Run this in your project root and commit the updated `build.zig.zon`.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.4.0/zig-orm-3.4.0.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.5.0/zig-orm-3.5.0.tar.gz
 ```
 
 In [build.zig](examples/quickstart/build.zig), after creating `exe` with the standard `target` and `optimize` options, add the module.

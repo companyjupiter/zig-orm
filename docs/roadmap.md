@@ -46,6 +46,11 @@ The [server benchmarks](performance.md) cover PostgreSQL, MariaDB and MySQL. [Re
 | 2.11.0 | [Traditional PEM and scrypt](native.md#client-certificates) | Encrypted RSA and P-256 keys, explicit CLI opt-in |
 | 3.0.0 | [Pure Zig IAM by default](compatibility.md#upgrade-from-2x) | IMDSv2, explicit CLI mode and STS expiry checks |
 | 3.1.0 | [Owned query results](usage.md) | Optional first row, failed probe cleanup and [TLS benchmarks](performance.md#pure-zig-tls-lookup-benchmark) |
+| 3.1.1 | Cursor and session handling | Failed opens, terminal cursors and TLS stream reservation |
+| 3.2.0 | [Scoped leases](usage.md#direct-pool-leases) | Direct acquire, query kinds and diagnostics |
+| 3.3.0 | [Modular SQL](design.md) | Model, SQL builder and shared result copier |
+| 3.4.0 | [Measurements](performance.md#34-release-measurements) | Row allocation, deadlines and 64-worker load |
+| 3.5.0 | [Peer comparisons](performance.md#35-peer-comparison) | Driver contracts, allocation failures, compatibility and performance checks |
 
 ## Follow-up
 

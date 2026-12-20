@@ -473,3 +473,17 @@ test "reserved TLS session rejects a second operation without touching the socke
     try std.testing.expectError(error.ConnectionBusy, db.fetchInto(P, .{1}, &rows, &.{}));
     try std.testing.expectError(error.ConnectionBusy, db.fetchAsync(P, .{1}, &rows, &.{}));
 }
+
+test "TLS client allocation failure happens before the network dial" {
+    var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
+    try std.testing.expectError(error.OutOfMemory, Client(.postgres).open(.{
+        .io = std.testing.io,
+        .allocator = failing.allocator(),
+        .user = "test",
+        .password = "test",
+        .database = "test",
+        .host = "localhost",
+        .address = "invalid",
+        .port = 5432,
+    }));
+}

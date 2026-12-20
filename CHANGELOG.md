@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.5.0
+
+Shared driver contracts, allocation-failure tests, cancellation checks and an external consumer test cover the 3.x APIs. CI compares SQLite load against v3.1.0. See docs/performance.md for the pinned pg.zig and zig-sqlite comparisons. IAM parsing preserves OutOfMemory.
+
+드라이버 공통 규약과 메모리 부족, 작업 취소, 외부 설치 호환성을 검증합니다. CI에서 v3.1.0과 SQLite 부하 결과를 비교합니다. pg.zig 및 zig-sqlite와의 비교 결과를 문서화하고 IAM 파싱 시 메모리 부족 오류를 보존합니다.
+
 ## 3.4.0
 
 Single-row fetches allocate exactly one row when present. PostgreSQL reserves the known row count before copying. Added 64-worker load support, deadline comparisons and a compile-size benchmark. See docs/performance.md for mixed P99 results.

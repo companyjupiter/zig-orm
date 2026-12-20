@@ -3,6 +3,7 @@ const orm = @import("orm");
 
 /// A NUL in the SQL template must never turn a conditional delete into a full delete.
 pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
+    try @import("contract.zig").verify(db, d);
     if (d == .postgres or d == .duckdb) {
         const NullRow = struct {
             pub const dialect = d;

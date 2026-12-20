@@ -979,3 +979,21 @@ test "fetchInto packs nullable blobs and text into the same caller buffer" {
     try t.expect(rows[1].data == null);
     try t.expectEqualStrings("b", rows[1].label orelse return error.MissingLabel);
 }
+
+test "single and multiple results clean up optional text and blobs on allocation failure" {
+    const Data = orm.Model("payloads", struct { id: i64, label: ?[]const u8, bytes: ?orm.Blob });
+    const Work = struct {
+        fn read(a: std.mem.Allocator, db: orm.Db) !void {
+            var first = try db.fetchOne(a, Data.select(.sqlite, &.{ .label, .bytes }, .id), .{1});
+            defer first.deinit();
+            try t.expectEqual(5000, first.first().?.bytes.?.bytes.len);
+            var all = try db.fetchAll(a, Data.find(.sqlite, &.{ .label, .bytes }, .{}), .{});
+            defer all.deinit();
+            try t.expectEqual(2, all.rows.len);
+        }
+    };
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    try db.exec("CREATE TABLE payloads(id INTEGER, label TEXT, bytes BLOB); INSERT INTO payloads VALUES (1,'text',zeroblob(5000)), (2,NULL,NULL)");
+    try t.checkAllAllocationFailures(t.allocator, Work.read, .{db});
+}

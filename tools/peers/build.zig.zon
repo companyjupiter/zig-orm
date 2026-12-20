@@ -1,0 +1,10 @@
+.{
+    .name = .compare_libs,
+    .version = "0.0.0",
+    .fingerprint = 0x1e72601fa72d75e6,
+    .paths = .{"."},
+    .dependencies = .{
+        .pg = .{ .path = "../pg.zig" },
+        .sqlite = .{ .path = "../zig-sqlite" },
+    },
+}

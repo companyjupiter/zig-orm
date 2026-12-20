@@ -51,3 +51,23 @@ test "3.x IAM defaults to native credentials with explicit CLI opt-in" {
     };
     try t.expect(config.source == .automatic);
 }
+
+test "3.2 manual leases share the pool and keep diagnostics local" {
+    const P = orm.Pool(orm.Db, 1);
+    var pool = try P.init(":memory:");
+    defer pool.deinit();
+    const Find = Users.select(.sqlite, &.{.name}, .id);
+    try t.expectEqual(orm.StatementKind.select, Find.kind);
+    var diagnostic: orm.Diagnostic = .{};
+    {
+        var lease = try pool.acquire();
+        defer lease.release();
+        lease.diagnose(&diagnostic);
+        try t.expectError(error.PoolExhausted, pool.acquire());
+        _ = try lease.db.run(Users.createTable(.sqlite, .{}), .{});
+    }
+    var other = try pool.acquire();
+    try t.expect(other.db.diagnostic == null);
+    try other.finish();
+    try t.expectEqual(0, pool.stats().active);
+}

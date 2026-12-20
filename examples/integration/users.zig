@@ -28,3 +28,9 @@ test "SQLite integration and custom statement boundaries" {
     }
     _ = try db.run(Users.delete(.sqlite, .id), .{1});
 }
+
+test "SQLite driver contract" {
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    try @import("contract.zig").verify(db, .sqlite);
+}

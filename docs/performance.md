@@ -527,3 +527,66 @@ SQLite 연결 4개로 768만 건을 조회해 모두 성공했습니다. 16스�
 약 6.7% 줄었고 4스레드는 0.25% 늘었습니다. 단일 TLS 연결에서 MySQL과
 MariaDB P99는 각각 1.0%, 3.5% 증가했습니다. 환경과 측정 시간에 따라
 달라질 수 있으므로 위 표의 처리량과 지연 시간을 함께 확인하세요.
+
+## 3.5 peer comparison
+
+Run `sh tools/peers/compare.sh` at the repository root with Zig 0.17.1,
+Git, OpenSSL, Docker and libpq installed. On Homebrew set
+`LIBRARY_PATH="$(brew --prefix libpq)/lib"`. The [runner](../tools/peers/compare.sh)
+fetches [pg.zig](https://github.com/karlseguin/pg.zig/tree/59e71ce87238b29a67b897e553d2b97db2cea75c)
+and [zig-sqlite](https://github.com/vrischmann/zig-sqlite/tree/1eba1e490629897e71dc3a23aad6fe9a319e0c82).
+These are optional benchmark dependencies. The library does not import them.
+
+Apple M5 Pro, ReleaseSafe, six alternating runs per adapter, 500 warmups
+and 10,000 timed queries per run. Each call binds one increasing i64 and
+checks the returned integer. Table entries are medians of the six percentiles.
+PostgreSQL uses one persistent connection per adapter on the same local
+PostgreSQL 17.5 Docker server. SQLite uses separate memory databases linked
+to the same amalgamation. No pools, TLS, disk writes or statement caches.
+The [source](../tools/peers/read.zig) measures the normal query and cleanup
+path for each API. zig-sqlite uses one(), while the cursor paths also
+verify end of input. Round trips and buffering differ. These are end-to-end
+results for a trivial SELECT, not a ranking for application queries.
+
+| API | P50 ns | P99 ns |
+| --- | ---: | ---: |
+| pg.zig query | 242916.5 | 283333.5 |
+| zig-orm libpq query | 126916.5 | 151750 |
+| zig-sqlite one | 334 | 458 |
+| zig-orm SQLite query | 375 | 458.5 |
+
+동일한 정수 한 개를 바인딩하는 단순 조회입니다. PostgreSQL은 같은 서버,
+SQLite는 같은 라이브러리를 사용했습니다. PostgreSQL에서는 libpq 경로의
+중앙 지연이 낮았고 SQLite에서는 zig-sqlite의 중앙 지연이 낮았습니다.
+API별 결과 소비 방식에 차이가 있으므로 실제 서비스 쿼리로 다시 측정하세요.
+
+### Performance checks in CI
+
+Run `python3 tools/regression.py /path/to/v3.1.0` from this checkout.
+Each worker count (4, 16, 64) uses six alternating pairs of 64,000
+SQLite reads per build. The check rejects errors and mismatched workloads.
+It fails if at least five pairs get worse on the same metric and the
+median paired P99 ratio exceeds 1.25 or the corresponding throughput ratio
+falls below 0.85. These initial thresholds detect large changes on shared
+runners. A passing job cannot exclude a smaller slowdown.
+
+### Result arena capacity
+
+On the same host, `result.arena.queryCapacity()` before deinit dropped from
+296 to 84 bytes for a single SQLite row and from 2,266,300 to 360,048 bytes
+for 10,000 PostgreSQL rows between v3.1.0 and the 3.5 candidate. Each row
+has an i64 and the three-byte string Ada. These figures measure the result
+arena's reserved capacity. They exclude database buffers, libpq storage
+and other process memory. The [probe](../examples/integration/arena_bench.zig)
+uses an in-memory SQLite database and a loopback PostgreSQL server with
+user and database postgres. Set PGPORT and PGPASSWORD for the test server.
+
+```sh
+zig build-exe -OReleaseSafe --dep orm -Mroot=examples/integration/arena_bench.zig \
+  -OReleaseSafe -lc -lsqlite3 -lpq -Morm=src/root.zig -femit-bin=/tmp/orm-arena
+/tmp/orm-arena
+```
+
+결과 전용 arena의 예약 용량은 SQLite 한 행에서 296→84바이트,
+PostgreSQL 1만 행에서 2,266,300→360,048바이트로 줄었습니다.
+DB 버퍼와 프로세스 전체 메모리는 포함하지 않습니다.

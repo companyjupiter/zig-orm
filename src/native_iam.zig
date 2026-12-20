@@ -134,7 +134,10 @@ const Export = struct {
     Expiration: ?[]const u8 = null,
 
     fn parse(a: std.mem.Allocator, raw: []const u8, now: i64) !Credentials {
-        const value = std.json.parseFromSliceLeaky(Export, a, raw, .{ .ignore_unknown_fields = true }) catch return error.InvalidCredentials;
+        const value = std.json.parseFromSliceLeaky(Export, a, raw, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.InvalidCredentials,
+        };
         if (value.Version != 1 or value.AccessKeyId.len == 0 or value.SecretAccessKey.len == 0) return error.InvalidCredentials;
         if (value.Expiration) |exp| try checkExpiry(exp, now);
         return .{ .access_key = value.AccessKeyId, .secret_key = value.SecretAccessKey, .session_token = value.SessionToken };
@@ -343,7 +346,10 @@ fn requestBody(client: *std.http.Client, a: std.mem.Allocator, url: []const u8, 
 }
 fn metadata(a: std.mem.Allocator, raw: []const u8, now: i64) !Credentials {
     const Response = struct { AccessKeyId: []const u8, SecretAccessKey: []const u8, Token: []const u8, Expiration: []const u8, Code: []const u8 = "Success" };
-    const x = std.json.parseFromSliceLeaky(Response, a, raw, .{ .ignore_unknown_fields = true }) catch return error.InvalidCredentials;
+    const x = std.json.parseFromSliceLeaky(Response, a, raw, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return error.InvalidCredentials,
+    };
     if (!std.mem.eql(u8, x.Code, "Success")) return error.CredentialRefreshFailed;
     return temporary(x.AccessKeyId, x.SecretAccessKey, x.Token, x.Expiration, now);
 }
@@ -507,4 +513,19 @@ test "session info expires at the boundary and stale keys are rejected" {
     const aws: Iam = .{ .region = "us-east-1", .source = .{ .credentials = .{ .access_key = "EXAMPLE", .secret_key = "example", .expiration = &info.expiration } } };
     var buf: [1024]u8 = undefined;
     try std.testing.expectError(error.ExpiredCredentials, aws.sign("db.example.org", 5432, "app", 1767225600, &buf));
+}
+
+test "metadata allocation failures propagate and release temporary storage" {
+    const Work = struct {
+        fn parse(a: std.mem.Allocator) !void {
+            var arena = std.heap.ArenaAllocator.init(a);
+            defer arena.deinit();
+            const raw =
+                \\{"AccessKeyId":"EXAMPLE","SecretAccessKey":"test","Token":"a\u0062","Expiration":"2099-01-01T00:00:00Z"}
+            ;
+            const result = try metadata(arena.allocator(), raw, 1767225600);
+            try std.testing.expectEqualStrings("ab", result.session_token.?);
+        }
+    };
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, Work.parse, .{});
 }

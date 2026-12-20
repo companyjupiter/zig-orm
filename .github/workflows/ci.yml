@@ -55,6 +55,11 @@ jobs:
           python3 -B tools/test_migrate.py
           python3 tools/doctor.py
           python3 -B tools/test_compare.py
+          baseline=cd202c07a6acfb5eb6eaacdbb310a0bc4d9a05dd
+          git fetch --no-tags --depth=1 origin "$baseline"
+          mkdir "$RUNNER_TEMP/baseline"
+          git archive "$baseline" src | tar -x -C "$RUNNER_TEMP/baseline"
+          python3 -B tools/regression.py "$RUNNER_TEMP/baseline"
           sh examples/check-dev.sh
           ORM_SECONDS=3 sh examples/check-mixed.sh
           zig build example board

@@ -106,3 +106,8 @@ check 'const db: orm.Db = undefined; _ = try U.search(db,@import("std").heap.pag
 check '_ = U.checkedSelect(.postgres,"SELECT DISTINCT name FROM users ORDER BY id");' 'DISTINCT ordering requires a projected field'
 check '_ = U.findDistinct(.mysql,&.{.name},.{.order_by=.name,.tie_breaker=.id});' 'DISTINCT ordering requires a projected field'
 check '_ = U.countDistinct(.sqlite,&.{},.{});' 'empty projection'
+check 'const Find = U.select(.sqlite, &.{.name}, .id); const row: Find.Row = undefined; _ = row.id;' "no field named 'id'"
+check '_ = orm.Pool(orm.Db, 0);' 'empty connection pool'
+check 'var pool: orm.Pool(orm.Db, 1) = undefined; _ = try pool.fetchAll(@import("std").testing.allocator, U.select(.sqlite, &.{.name}, .id), .{1});' 'pool.fetchAll requires PostgreSQL'
+check 'const db: orm.Native.Client(.postgres) = undefined; _ = try db.run(U.createTable(.postgres, .{}), .{});' 'expected INSERT, UPDATE or DELETE'
+check 'const db: orm.Native.Client(.postgres) = undefined; _ = try db.run(U.delete(.mysql,.id), .{1});' 'expected a matching write plan'

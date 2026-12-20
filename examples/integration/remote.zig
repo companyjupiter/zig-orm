@@ -214,6 +214,17 @@ fn timeoutProbe(comptime d: orm.Dialect, c: orm.Native.Config) !void {
     try pool.withConnection({}, Work.fast);
     try std.testing.expectEqual(1, attempts);
     try std.testing.expectEqual(2, pool.stats().reconnects);
+    {
+        var lease = try pool.acquire();
+        defer lease.release();
+        var rows: [1]Slow.Row = undefined;
+        var task = try lease.db.fetchAsync(Slow, .{}, &rows, &.{});
+        // Cancellation can race completion. Both outcomes must release the gate.
+        _ = task.cancel(c.io) catch {};
+        if (!lease.db.link.gate.tryLock()) return error.PendingAfterCancel;
+        lease.db.link.gate.unlock(c.io);
+    }
+    try pool.withConnection({}, Work.fast);
     std.debug.print("timeout {d}ms, replacement query passed\n", .{elapsed});
 }
 
