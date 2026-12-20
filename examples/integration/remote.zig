@@ -2,19 +2,20 @@ const std = @import("std");
 const orm = @import("orm");
 pub fn main(init: std.process.Init) !void {
     const env = init.environ_map;
+    const ca_file = env.get("ORM_CA") orelse return error.MissingOrmCa;
     const cfg: orm.Native.Config = .{
         .io = init.io,
         .allocator = init.gpa,
         .host = "localhost",
         .address = "127.0.0.1",
-        .port = try std.fmt.parseInt(u16, env.get("ORM_PORT").?, 10),
+        .port = try std.fmt.parseInt(u16, env.get("ORM_PORT") orelse return error.MissingOrmPort, 10),
         .user = "fixture",
         .database = "fixture",
-        .password = env.get("ORM_PASSWORD").?,
-        .ca_file = env.get("ORM_CA").?,
+        .password = env.get("ORM_PASSWORD") orelse return error.MissingOrmPassword,
+        .ca_file = ca_file,
     };
     inline for (.{ orm.Dialect.postgres, orm.Dialect.mysql, orm.Dialect.mariadb }) |engine| {
-        if (std.mem.eql(u8, env.get("ORM_ENGINE").?, @tagName(engine))) {
+        if (std.mem.eql(u8, env.get("ORM_ENGINE") orelse return error.MissingOrmEngine, @tagName(engine))) {
             if (env.contains("ORM_IAM_FIXTURE")) {
                 var c = cfg;
                 c.password = "";
@@ -22,7 +23,7 @@ pub fn main(init: std.process.Init) !void {
                 if (env.get("ORM_STS_PORT")) |port| {
                     c.iam.?.source = .{ .sts = .{
                         .bootstrap = .{ .access_key = "BOOTSTRAP", .secret_key = "example-secret" },
-                        .emulator = .{ .port = try std.fmt.parseInt(u16, port, 10), .ca_file = c.ca_file.? },
+                        .emulator = .{ .port = try std.fmt.parseInt(u16, port, 10), .ca_file = ca_file },
                     } };
                 }
                 for (0..2) |i| {
@@ -39,8 +40,8 @@ pub fn main(init: std.process.Init) !void {
                 } else |err| if (err != error.CredentialRefreshFailed) return err;
                 return;
             }
-            if (env.contains("ORM_MTLS")) return mutual(engine, cfg, env.get("ORM_CERT").?, env.get("ORM_KEY").?);
-            return verify(engine, cfg, env.get("ORM_WRONG_CA").?, env.contains("ORM_TLS12"));
+            if (env.contains("ORM_MTLS")) return mutual(engine, cfg, env.get("ORM_CERT") orelse return error.MissingOrmCert, env.get("ORM_KEY") orelse return error.MissingOrmKey);
+            return verify(engine, cfg, env.get("ORM_WRONG_CA") orelse return error.MissingOrmWrongCa, env.contains("ORM_TLS12"));
         }
     }
     return error.InvalidEngine;
@@ -60,6 +61,11 @@ fn verify(comptime d: orm.Dialect, c: orm.Native.Config, wrong_ca: []const u8, t
         try std.testing.expectEqual(1, result.len);
         try std.testing.expectEqualStrings("hello", result[0].name);
     }
+    // Once a result cannot be fully consumed, the next call must not read
+    // the tail of the old response as a new result.
+    try std.testing.expectError(error.TextBufferTooSmall, db.fetchInto(P, .{42}, &rows, text[0..1]));
+    try std.testing.expect(!db.healthy());
+    try std.testing.expectError(error.ConnectionLost, db.fetchInto(P, .{42}, &rows, &text));
     try exercise(d, c);
     try timeoutProbe(d, c);
     inline for (.{ "host", "password", "ca_file" }) |field| {
@@ -220,7 +226,7 @@ fn mutual(comptime d: orm.Dialect, c: orm.Native.Config, cert_path: []const u8, 
     defer c.allocator.free(key);
     defer std.crypto.secureZero(u8, key);
     var cfg = c;
-    var storage: orm.Native.ClientIdentity.PemStorage = .{};
+    var storage: orm.Native.ClientIdentity.PemStorage = .{ .scratch_allocator = c.allocator };
     defer storage.deinit();
     const pem = std.mem.startsWith(u8, cert, "-----");
     cfg.identity = if (std.mem.startsWith(u8, key, "-----BEGIN ENCRYPTED PRIVATE KEY") or std.mem.find(u8, key, "Proc-Type: 4,ENCRYPTED") != null) enc: {

@@ -3,7 +3,9 @@ const std = @import("std");
 const orm = @import("orm");
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
+    if (args.len < 3) return error.ExpectedEngineAndPort;
     const env = init.environ_map;
+    const ca_file = env.get("AWS_CA_BUNDLE") orelse return error.MissingAwsCaBundle;
     const cfg: orm.Native.Config = .{
         .io = init.io,
         .allocator = init.gpa,
@@ -12,30 +14,30 @@ pub fn main(init: std.process.Init) !void {
         .port = try std.fmt.parseInt(u16, args[2], 10),
         .user = "ormadmin",
         .database = "ormdb",
-        .ca_file = env.get("AWS_CA_BUNDLE").?,
+        .ca_file = ca_file,
         .password = "OrmLocalPass432",
     };
     const dir = std.Io.Dir.cwd();
-    const cert = try dir.readFileAlloc(init.io, env.get("ORM_CLIENT_CERT").?, init.gpa, .limited(16384));
+    const cert = try dir.readFileAlloc(init.io, env.get("ORM_CLIENT_CERT") orelse return error.MissingOrmClientCert, init.gpa, .limited(16384));
     defer init.gpa.free(cert);
-    const key = try dir.readFileAlloc(init.io, env.get("ORM_CLIENT_KEY").?, init.gpa, .limited(8192));
+    const key = try dir.readFileAlloc(init.io, env.get("ORM_CLIENT_KEY") orelse return error.MissingOrmClientKey, init.gpa, .limited(8192));
     defer init.gpa.free(key);
     defer std.crypto.secureZero(u8, key);
-    var storage: orm.Native.ClientIdentity.PemStorage = .{};
+    var storage: orm.Native.ClientIdentity.PemStorage = .{ .scratch_allocator = init.gpa };
     defer storage.deinit();
     const identity = try orm.Native.ClientIdentity.fromEncryptedPem(&storage, cert, key, "fixture");
     const iam: orm.Native.Iam = .{ .region = "us-east-1", .source = .{ .sts = .{
         .bootstrap = try orm.Native.Iam.Credentials.fromEnv(env),
-        .emulator = .{ .port = try std.fmt.parseInt(u16, env.get("ORM_STS_PORT") orelse "19297", 10), .ca_file = cfg.ca_file.? },
+        .emulator = .{ .port = try std.fmt.parseInt(u16, env.get("ORM_STS_PORT") orelse "19297", 10), .ca_file = ca_file },
     } } };
     if (args.len > 3 and std.mem.eql(u8, args[3], "expiry")) {
         var test_iam = iam;
-        if (args.len > 4 and std.mem.eql(u8, args[4], "role")) test_iam.source.sts.role_arn = env.get("ORM_ROLE_ARN").?;
+        if (args.len > 4 and std.mem.eql(u8, args[4], "role")) test_iam.source.sts.role_arn = env.get("ORM_ROLE_ARN") orelse return error.MissingOrmRoleArn;
         if (std.mem.eql(u8, args[1], "postgresql")) return expiry(.postgres, cfg, test_iam);
         return expiry(.mysql, cfg, test_iam);
     }
-    if (std.mem.eql(u8, args[1], "postgresql")) return verify(.postgres, cfg, identity, iam, env.get("ORM_ROLE_ARN").?);
-    return verify(.mysql, cfg, identity, iam, env.get("ORM_ROLE_ARN").?);
+    if (std.mem.eql(u8, args[1], "postgresql")) return verify(.postgres, cfg, identity, iam, env.get("ORM_ROLE_ARN") orelse return error.MissingOrmRoleArn);
+    return verify(.mysql, cfg, identity, iam, env.get("ORM_ROLE_ARN") orelse return error.MissingOrmRoleArn);
 }
 fn verify(comptime d: orm.Dialect, cfg: orm.Native.Config, identity: orm.Native.ClientIdentity, iam: orm.Native.Iam, role: []const u8) !void {
     const Client = orm.Native.Client(d);

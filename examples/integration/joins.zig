@@ -4,8 +4,8 @@ const Original = orm.Model("authors", struct { id: i64 });
 const Authors = orm.Model("authors", struct { id: i64, bio: ?[]const u8 });
 const Books = orm.Model("books", struct { id: i64, author_id: i64, title: ?[]const u8 });
 
-pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
-    try @import("relations.zig").verify(db, d);
+pub fn verify(db: anytype, allocator: std.mem.Allocator, comptime d: orm.Dialect) !void {
+    try @import("relations.zig").verify(db, allocator, d);
     try @import("versioned.zig").verify(db, d);
     if (d != .duckdb) try @import("savepoints.zig").verify(db, d);
     const Auto = orm.Model("auto_people", struct { id: i64, name: []const u8 });
@@ -14,15 +14,19 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
         try db.checkColumns(Auto);
         const Add = Auto.insertGenerated(d, .id);
         if (d == .sqlite or d == .postgres) {
-            var first = try db.fetchOne(std.heap.page_allocator, Auto.returning(Add, &.{.id}), .{"Ada"});
+            var first = try db.fetchOne(allocator, Auto.returning(Add, &.{.id}), .{"Ada"});
             defer first.deinit();
-            try std.testing.expectEqual(1, first.rows[0].id);
+            const inserted = first.first() orelse return error.MissingIdentity;
+            try std.testing.expectEqual(1, inserted.id);
         } else _ = try db.run(Add, .{"Ada"});
     }
     _ = try db.run(Original.createTable(d, .{ .temporary = true, .primary_key = &.{.id} }), .{});
     _ = try db.run(Books.createTable(d, .{ .temporary = true, .primary_key = &.{.id} }), .{});
     try @import("upsert.zig").verify(db, d);
-    const ByAuthor = Books.createIndex(d, "books_by_author", &.{ .{ .field = .author_id }, .{ .field = .id, .direction = .desc } }, .{});
+    const ByAuthor = Books.createIndex(d, "books_by_author", &.{
+        .{ .field = .author_id },
+        .{ .field = .id, .direction = .desc },
+    }, .{});
     _ = try db.run(ByAuthor, .{});
     try std.testing.expect(!try Original.exists(db, d, .{}, .{}));
     _ = try db.run(Original.insert(d), .{1});
@@ -46,7 +50,7 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
             }
         }
     }
-    var authors = try db.fetchAll(std.heap.page_allocator, Authors.find(d, &.{.bio}, .{}), .{});
+    var authors = try db.fetchAll(allocator, Authors.find(d, &.{.bio}, .{}), .{});
     defer authors.deinit();
     try std.testing.expectEqual(2, authors.rows.len);
     const missingBio = Authors.Options{ .filters = &.{ .{ .field = .bio, .op = .is_null }, .{ .field = .id } } };
@@ -54,7 +58,7 @@ pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
     try std.testing.expect(!try Authors.exists(db, d, missingBio, .{2}));
     {
         const min_id: ?i64 = null;
-        var page = try Authors.search(db, std.heap.page_allocator, d, &.{ .id, .bio }, .{
+        var page = try Authors.search(db, allocator, d, &.{ .id, .bio }, .{
             .filters = &.{.{ .field = .id, .op = .gte }},
             .order_by = .id,
             .bind_limit = true,

@@ -1,7 +1,9 @@
 const std = @import("std");
 const orm = @import("orm");
+
 const Users = orm.Model("users", struct { id: i64, name: []const u8 });
 const List = Users.find(.sqlite, &.{ .id, .name }, .{ .order_by = .id, .limit = 2 });
+
 pub fn main() !void {
     var rows: [2]List.Row = undefined;
     var text: [32]u8 = undefined;

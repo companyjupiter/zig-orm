@@ -960,3 +960,22 @@ test "distinct remains selectable as a model field" {
     const Q = Flags.checkedSelect(.sqlite, "SELECT distinct FROM flags");
     try t.expectEqualStrings("SELECT \"distinct\" FROM \"flags\"", Q.sql);
 }
+
+test "fetchInto packs nullable blobs and text into the same caller buffer" {
+    const Files = orm.Model("files", struct { id: i64, data: ?orm.Blob, label: ?[]const u8 });
+    const List = Files.find(.sqlite, &.{ .data, .label }, .{ .order_by = .id });
+    var rows: [2]List.Row = undefined;
+    var bytes: [4]u8 = undefined;
+    {
+        const db = try orm.Db.open(":memory:");
+        defer db.close();
+        try db.exec("CREATE TABLE files(id INTEGER, data BLOB, label TEXT); INSERT INTO files VALUES(1,X'00FF','a'),(2,NULL,'b')");
+        try t.expectError(error.TextBufferTooSmall, db.fetchInto(List, .{}, &rows, bytes[0..3]));
+        try t.expectEqual(2, (try db.fetchInto(List, .{}, &rows, &bytes)).len);
+    }
+    const data = rows[0].data orelse return error.MissingBlob;
+    try t.expectEqualSlices(u8, &.{ 0, 255 }, data.bytes);
+    try t.expectEqualStrings("a", rows[0].label orelse return error.MissingLabel);
+    try t.expect(rows[1].data == null);
+    try t.expectEqualStrings("b", rows[1].label orelse return error.MissingLabel);
+}

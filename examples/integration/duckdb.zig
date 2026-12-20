@@ -1,7 +1,7 @@
 const std = @import("std");
 const orm = @import("orm");
 const Items = orm.Model("items", struct { id: i64, label: []const u8, score: ?f64, active: bool });
-pub fn main() !void {
+pub fn main(init: std.process.Init) !void {
     var db = try orm.DuckDb.open(":memory:");
     defer db.close();
     try @import("plan_text.zig").verify(db, .duckdb);
@@ -13,7 +13,7 @@ pub fn main() !void {
     try std.testing.expectError(error.DeclaredTypeMismatch, db.checkColumns(Wrong));
     const Required = orm.Model("items", struct { id: i64, label: []const u8, score: f64, active: bool });
     try std.testing.expectError(error.NullabilityMismatch, db.checkColumns(Required));
-    try @import("joins.zig").verify(db, .duckdb);
+    try @import("joins.zig").verify(db, init.gpa, .duckdb);
     try std.testing.expectError(error.Cancelled, db.transaction(7, cancel));
     try std.testing.expectError(error.ConstraintViolation, db.transaction(7, duplicate));
     try std.testing.expect(diagnostic.message().len != 0);

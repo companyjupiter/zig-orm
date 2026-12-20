@@ -23,14 +23,23 @@ const found = try db.fetchInto(Plan, .{42}, &rows, &text);
 
 Each session owns one stream. Use it serially and close exactly once. Await or cancel fetchAsync before any reuse. Errors during a query retire the stream to avoid reusing partial responses. The caller controls credentials. PostgreSQL supports SCRAM-SHA-256 (password bytes supplied as-is) and password exchange within TLS. MySQL supports caching_sha2_password and mysql_native_password. See [automatic IAM login](#automatic-iam-login) for RDS.
 
+A failed health probe retires the stream too. Close the client even if it
+has already disconnected. [Measure a single TLS lookup](performance.md#pure-zig-tls-lookup-benchmark)
+separately from the C adapter pool benchmarks.
+
+For encrypted PEM keys, `PemStorage.scratch_allocator` controls temporary
+scrypt memory on main. The default remains the page allocator. Scratch
+memory is wiped before it is freed. Keep the storage alive while the
+identity is in use and call `deinit()` when finished.
+
 ## Query timeouts
 
 Set `query_timeout_ms` on Native.Config to bound each read, write, transaction command, ping and reset on an established session. Zero disables the timer. A deadline requires Io.concurrent support. It excludes connection setup, pool admission and time in the application callback. On expiry the driver interrupts the socket, retires the connection and reports QueryTimeout. A timeout during COMMIT returns CommitOutcomeUnknown. A timed-out write can have succeeded. Check durable state before retrying. Closing a connection does not guarantee immediate server-side query cancellation.
 
-For client certificate authentication and transport flushing, src/vendor/tls_client.zig adapts the Zig 0.17.1 standard TLS client under its included MIT license. Review these changes against upstream when upgrading Zig. See [remote probe](../examples/remote.zig). To run with Docker and OpenSSL, build the probe and choose postgres, mysql or mariadb.
+For client certificate authentication and transport flushing, src/vendor/tls_client.zig adapts the Zig 0.17.1 standard TLS client under its included MIT license. Review these changes against upstream when upgrading Zig. See [remote probe](../examples/integration/remote.zig). To run with Docker and OpenSSL, build the probe and choose postgres, mysql or mariadb.
 
 ```sh
-zig build-exe --dep orm -Mroot=examples/remote.zig -Morm=src/root.zig -femit-bin=remote-probe
+zig build-exe --dep orm -Mroot=examples/integration/remote.zig -Morm=src/root.zig -femit-bin=remote-probe
 sh examples/check-remote.sh postgres ./remote-probe
 ORM_TLS12=1 sh examples/check-remote.sh postgres ./remote-probe
 ```
@@ -103,7 +112,7 @@ The Linux CI probes run PostgreSQL 17.5, MySQL 8.4.5 and MariaDB 11.4.5 on loopb
 
 ## Unix sockets
 
-The optional `orm.Native.Postgres` and `orm.Native.MySql` clients use Zig std.Io streams. Each SELECT opens a fresh local Unix socket. PostgreSQL uses Parse, Bind, Describe and Execute with binary parameters and rows. The MySQL protocol uses COM_STMT_PREPARE and COM_STMT_EXECUTE for both MySQL and MariaDB. No C client is linked by the standalone [integration example](../examples/native.zig).
+The optional `orm.Native.Postgres` and `orm.Native.MySql` clients use Zig std.Io streams. Each SELECT opens a fresh local Unix socket. PostgreSQL uses Parse, Bind, Describe and Execute with binary parameters and rows. The MySQL protocol uses COM_STMT_PREPARE and COM_STMT_EXECUTE for both MySQL and MariaDB. No C client is linked by the standalone [integration example](../examples/integration/native.zig).
 
 ```zig
 const db = orm.Native.Postgres{
@@ -127,7 +136,7 @@ Supported scalar types are i64 (signed BIGINT), f64 (double), bool and byte-slic
 ## Reproduce on Linux x86-64
 
 ```sh
-zig build-exe -target x86_64-linux --dep orm -Mroot=examples/native.zig -Morm=src/root.zig -femit-bin=native-probe
+zig build-exe -target x86_64-linux --dep orm -Mroot=examples/integration/native.zig -Morm=src/root.zig -femit-bin=native-probe
 sh examples/check-native.sh ./native-probe
 sh examples/check-native-mysql.sh mysql ./native-probe
 sh examples/check-native-mysql.sh mariadb ./native-probe

@@ -9,7 +9,7 @@ For [Pure Zig IAM](native.md#automatic-iam-login), use Native.Config.iam. For th
 Build the [AWS Emulator Docker image](https://docs.aws.amazon.com/emulator/latest/userguide/getting-started-docker.html) as aws-emulator. With AWS CLI v2, libpq and MariaDB Connector/C installed on Linux run
 
 ```sh
-zig build-exe --dep orm -Mroot=examples/aurora.zig -I/usr/include/mariadb src/mysql_bind.c -lpq -lmariadb -lc -Morm=src/root.zig -femit-bin=aurora
+zig build-exe --dep orm -Mroot=examples/integration/aurora.zig -I/usr/include/mariadb src/mysql_bind.c -lpq -lmariadb -lc -Morm=src/root.zig -femit-bin=aurora
 sh examples/check-aurora.sh ./aurora
 ```
 
@@ -34,7 +34,7 @@ The emulator script checks both engines before and after promoting the second in
 With the local image and aurora binary above, run from the repository root.
 
 ```sh
-zig build-exe --dep orm -Mroot=examples/iam.zig -Morm=src/root.zig -femit-bin=iam-probe
+zig build-exe --dep orm -Mroot=examples/integration/iam.zig -Morm=src/root.zig -femit-bin=iam-probe
 ORM_IAM_PROBE=./iam-probe sh examples/check-aurora.sh ./aurora
 ```
 

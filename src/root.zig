@@ -1,7 +1,10 @@
 //! Typed query plans and database adapters. See docs/compatibility.md for the 3.x contract.
 pub const version = "3.0.0";
 const std = @import("std");
+const scalar = types_sql.scalar;
 pub const Db = @import("sqlite.zig");
+/// Name the owned result type when returning rows across a function boundary.
+pub const OwnedResult = @import("owned.zig").Result;
 pub const Dialect = enum {
     sqlite,
     duckdb,
@@ -43,8 +46,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
 
         pub fn columnType(comptime d: Dialect, comptime name: []const u8) []const u8 {
             const F = @FieldType(T, name);
-            const optional = @typeInfo(F) == .optional;
-            const Base = if (optional) @typeInfo(F).optional.child else F;
+            const Base = scalar(F);
             return switch (Base) {
                 Date, Timestamp => if (d == .sqlite) "BIGINT" else @compileError("temporal wrapper requires SQLite"),
                 Blob, Uuid => if (d == .sqlite) "BLOB" else @compileError("binary wrapper requires SQLite"),
@@ -124,7 +126,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 for (cols[0..i]) |prev| if (prev.field == col.field) @compileError("duplicate index field");
                 const field_name = @tagName(col.field);
                 const F = @FieldType(T, field_name);
-                const Base = if (@typeInfo(F) == .optional) @typeInfo(F).optional.child else F;
+                const Base = scalar(F);
                 const mysql = d == .mysql or d == .mariadb;
                 sql = sql ++ (if (i == 0) "" else ", ") ++ d.quote(field_name);
                 if (col.prefix) |length| {
@@ -145,9 +147,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         pub fn joinVia(comptime d: Dialect, comptime Right: type, comptime kind: JoinKind, comptime lhs: Field, comptime rhs: Right.Field, comptime left_cols: []const Field, comptime right_cols: []const Right.Field, comptime through: anytype) type {
             const L = @FieldType(T, @tagName(lhs));
             const R = @FieldType(Right.Row, @tagName(rhs));
-            const left_type = if (@typeInfo(L) == .optional) @typeInfo(L).optional.child else L;
-            const right_type = if (@typeInfo(R) == .optional) @typeInfo(R).optional.child else R;
-            if (left_type != right_type) @compileError("incompatible join key types");
+            if (scalar(L) != scalar(R)) @compileError("incompatible join key types");
             const n = left_cols.len + right_cols.len;
             if (n == 0) @compileError("empty join projection");
             @setEvalBranchQuota(4000 + 1000 * n);
@@ -175,7 +175,12 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             const to = op ++ d.quote(Right.table_name) ++ " AS r ON ";
             const a = "l." ++ d.quote(@tagName(lhs));
             const b = "r." ++ d.quote(@tagName(rhs));
-            const link = if (@TypeOf(through) == @TypeOf(null)) to ++ a ++ " = " ++ b else op ++ through.model.quotedTable(d) ++ " AS j ON " ++ a ++ " = j." ++ d.quote(@tagName(through.left)) ++ to ++ "j." ++ d.quote(@tagName(through.right)) ++ " = " ++ b;
+            const link = if (@TypeOf(through) == @TypeOf(null))
+                to ++ a ++ " = " ++ b
+            else
+                op ++ through.model.quotedTable(d) ++ " AS j ON " ++
+                    a ++ " = j." ++ d.quote(@tagName(through.left)) ++
+                    to ++ "j." ++ d.quote(@tagName(through.right)) ++ " = " ++ b;
             return Plan(sql ++ from ++ link, @Tuple(&.{}), Result, d);
         }
 
@@ -352,8 +357,26 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             /// Bind the last order key and optional tie-breaker after filters.
             bind_after: bool = false,
         };
+        // Only SELECT plans vary with the filter mask. Runtime values never
+        // participate in SQL generation or the plan's type identity.
+        fn activeFilters(comptime options: Options, comptime mask: usize) Options {
+            comptime {
+                var filters: [@popCount(mask)]Filter = undefined;
+                var used = 0;
+                for (options.filters, 0..) |filter, i| {
+                    if (mask & (@as(usize, 1) << i) == 0) continue;
+                    filters[used] = filter;
+                    used += 1;
+                }
+                const selected = filters;
+                var result = options;
+                result.filters = &selected;
+                return result;
+            }
+        }
+
         /// Runtime optional predicates. Null skips a predicate. Append required pagination arguments after filter values.
-        pub fn search(db: anytype, allocator: std.mem.Allocator, comptime d: Dialect, comptime cols: []const Field, comptime options: Options, values: anytype) !@import("owned.zig").Result(find(d, cols, .{}).Row) {
+        pub fn search(db: anytype, allocator: std.mem.Allocator, comptime d: Dialect, comptime cols: []const Field, comptime options: Options, values: anytype) !OwnedResult(find(d, cols, .{}).Row) {
             const n = options.filters.len;
             if (n > 6) @compileError("search supports at most six filters");
             const page_args = comptime blk: {
@@ -369,17 +392,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             }
             inline for (0..(@as(usize, 1) << n)) |bits| {
                 if (mask == bits) {
-                    const Query = comptime blk: {
-                        var filters: [n]Filter = undefined;
-                        var used: usize = 0;
-                        for (options.filters, 0..) |filter, i| if (bits & (@as(usize, 1) << i) != 0) {
-                            filters[used] = filter;
-                            used += 1;
-                        };
-                        var selected = options;
-                        selected.filters = filters[0..used];
-                        break :blk find(d, cols, selected);
-                    };
+                    const Query = find(d, cols, activeFilters(options, bits));
                     var args: Query.Args = undefined;
                     comptime var index: usize = 0;
                     inline for (0..n) |i| if (bits & (@as(usize, 1) << i) != 0) {
@@ -495,7 +508,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                         else => 1,
                     };
                     for (0..count_args) |k| {
-                        args[bound] = if (@typeInfo(F) == .optional) @typeInfo(F).optional.child else F;
+                        args[bound] = scalar(F);
                         bound += 1;
                         sql = sql ++ (if (k == 0) "" else if (filter.op == .between) " AND " else ", ") ++ d.param(bound);
                     }
@@ -545,7 +558,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         /// One numeric summary. A null group returns one row even on empty input.
         pub fn summarize(comptime d: Dialect, comptime value: Field, comptime group: ?Field, comptime having_min_count: bool) type {
             const V = @FieldType(T, @tagName(value));
-            const N = if (@typeInfo(V) == .optional) @typeInfo(V).optional.child else V;
+            const N = scalar(V);
             if (N != i64 and N != f64) @compileError("expected a numeric aggregate field");
             const col = d.quote(@tagName(value));
             const key = if (group) |g| d.quote(@tagName(g)) else "";

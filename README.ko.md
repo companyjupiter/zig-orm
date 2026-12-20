@@ -49,36 +49,40 @@ exe.root_module.addImport("orm", dep.module("orm"));
 
 ## 실전 예제
 
+[결과 수명에 따라 조회 방식을 선택하세요](docs/usage.md). 커서의 문자열은 다음 행을 읽거나 커서를 닫기 전까지만 유효합니다. 직접 준비한 버퍼에는 `fetchInto`를 쓰고, 할당을 지원하는 어댑터에서는 `fetchOne` 또는 `fetchAll`로 결과를 보관할 수 있습니다. main 브랜치의 `result.first()`는 빈 결과에서 null을 반환합니다.
+
+`zig build example`로 [CRUD](examples/users.zig), [필터](examples/filters.zig), [트랜잭션](examples/transfer.zig), [호출자 소유 버퍼](examples/batch.zig) 예제를 실행합니다. `zig build test`는 단위 테스트와 [SQLite 통합 테스트](examples/integration/users.zig)를 실행합니다. [서버 DB 검증과 벤치마크](examples/integration/)는 별도로 실행합니다.
+
 [사용자와 게시글 REST API](examples/board/README.md)에서 SQLite 등록, 수정, 조회, 삭제를 실습하세요.
 
 ## 데이터를 다루기 전에
 
-SQLite의 `run`과 `prepareWrite`는 삽입 직후에도 테이블이나 인덱스를 생성하면 변경 행 수로 0을 반환합니다. 트리거가 별도로 쓴 행은 집계에서 제외합니다. [사용자 예제](examples/users.zig)에서 두 반환값을 확인할 수 있습니다.
+SQLite의 `run`과 `prepareWrite`는 삽입 직후에도 테이블이나 인덱스를 생성하면 변경 행 수로 0을 반환합니다. 트리거가 별도로 쓴 행은 집계에서 제외합니다. [SQLite 통합 테스트](examples/integration/users.zig)에서 두 반환값을 확인할 수 있습니다.
 
-SQLite, PostgreSQL, DuckDB, MySQL, MariaDB에서 사용자 정의 SQL 문장에 NUL 바이트가 포함되면 `error.InvalidSql`을 반환합니다. MySQL과 MariaDB에서는 exec에 전달한 SQL 주석 안의 NUL도 거부합니다. Connector/C로 바인딩한 바이너리 값에는 0 바이트를 사용할 수 있습니다. [회귀 예제](examples/plan_text.zig)는 DELETE의 WHERE 조건이 잘려 전체 행이 삭제되는 문제를 검증합니다. 이 검사는 SQL 문장에 적용되며 데이터는 매개변수로 전달하세요.
+SQLite, PostgreSQL, DuckDB, MySQL, MariaDB에서 사용자 정의 SQL 문장에 NUL 바이트가 포함되면 `error.InvalidSql`을 반환합니다. MySQL과 MariaDB에서는 exec에 전달한 SQL 주석 안의 NUL도 거부합니다. Connector/C로 바인딩한 바이너리 값에는 0 바이트를 사용할 수 있습니다. [회귀 예제](examples/integration/plan_text.zig)는 DELETE의 WHERE 조건이 잘려 전체 행이 삭제되는 문제를 검증합니다. 이 검사는 SQL 문장에 적용되며 데이터는 매개변수로 전달하세요.
 
-SQLite 사용자 정의 쿼리에는 문장 하나만 넣으세요. 이전에는 첫 문장만 실행하고 뒤의 명령을 무시할 수 있었습니다. 이제 추가 명령이 있으면 첫 문장을 실행하기 전에 `error.MultipleStatements`를 반환합니다. 관련 쓰기 작업은 트랜잭션 안에서 각각 바인딩하고, `db.exec`는 신뢰할 수 있는 스크립트에만 사용하세요. [SQLite 예제](examples/users.zig)에서 확인할 수 있습니다.
+SQLite 사용자 정의 쿼리에는 문장 하나만 넣으세요. 이전에는 첫 문장만 실행하고 뒤의 명령을 무시할 수 있었습니다. 이제 추가 명령이 있으면 첫 문장을 실행하기 전에 `error.MultipleStatements`를 반환합니다. 관련 쓰기 작업은 트랜잭션 안에서 각각 바인딩하고, `db.exec`는 신뢰할 수 있는 스크립트에만 사용하세요. [SQLite 통합 테스트](examples/integration/users.zig)에서 확인할 수 있습니다.
 
 - 모델은 `i64`, `f64`, `bool`, `[]const u8`와 각 타입의 옵셔널을 지원합니다. 삽입은 필드 선언 순서대로, 수정은 새 값 다음에 조건 값을 전달합니다. 조건에 맞는 모든 행이 수정·삭제될 수 있습니다.
 - 외부 입력은 파라미터로 바인딩하세요. `exec`에는 신뢰할 수 있는 SQL만 전달하세요. 조회한 문자열을 보관하려면 다음 행으로 넘어가거나 커서를 닫기 전에 복사하세요.
 - 모델과 실제 DB가 일치하는지 확인하려면 `db.checkColumns(Users)`를 실행하세요. 컬럼 이름, 선언 타입, NULL 허용 여부를 검사합니다. 키와 인덱스, 고유성은 별도로 확인하세요.
 - SQLite에서 문자열 리터럴은 작은따옴표로 감싸세요. [오류 처리와 호환성 변경](docs/errors.md)을 확인하세요.
 
-`try Users.exists(db, .sqlite, .{ .filters = &.{.{ .field = .id }} }, .{id})`로 일치하는 행이 있는지 확인합니다. [공통 예제](examples/joins.zig)는 NULL 조건과 ID를 조합합니다. count처럼 정렬과 페이지 제한은 무시하며 상수 하나만 LIMIT 1로 조회한 뒤 커서를 닫습니다. 이후 별도 쓰기 작업의 일관성은 제약 조건이나 트랜잭션으로 보장하세요.
+`try Users.exists(db, .sqlite, .{ .filters = &.{.{ .field = .id }} }, .{id})`로 일치하는 행이 있는지 확인합니다. [공통 예제](examples/integration/joins.zig)는 NULL 조건과 ID를 조합합니다. count처럼 정렬과 페이지 제한은 무시하며 상수 하나만 LIMIT 1로 조회한 뒤 커서를 닫습니다. 이후 별도 쓰기 작업의 일관성은 제약 조건이나 트랜잭션으로 보장하세요.
 
-[checkedSelect 예제](examples/joins.zig)에서 `IN (?, ?)`, `BETWEEN ? AND ?`, `LIKE ?`를 조합할 수 있습니다. 제외 조건은 `NOT IN`, `NOT BETWEEN`, `NOT LIKE` 또는 필터의 `.negate = true`로 지정합니다. NULL인 행도 포함하려면 `OR bio IS NULL`처럼 명시하세요. 물음표마다 왼쪽부터 값을 하나씩 전달하세요. 예를 들어 `id IN (?, ?) AND name LIKE ?`에는 `.{ 1, 2, "A%" }`을 전달합니다.
+[checkedSelect 예제](examples/integration/joins.zig)에서 `IN (?, ?)`, `BETWEEN ? AND ?`, `LIKE ?`를 조합할 수 있습니다. 제외 조건은 `NOT IN`, `NOT BETWEEN`, `NOT LIKE` 또는 필터의 `.negate = true`로 지정합니다. NULL인 행도 포함하려면 `OR bio IS NULL`처럼 명시하세요. 물음표마다 왼쪽부터 값을 하나씩 전달하세요. 예를 들어 `id IN (?, ?) AND name LIKE ?`에는 `.{ 1, 2, "A%" }`을 전달합니다.
 
-[커서 페이지 조회](examples/joins.zig)는 find에 정렬과 개수 제한을 설정하고 두 번째 페이지부터 `.bind_after = true`를 지정합니다. 필터 값, 이전 페이지의 마지막 정렬값, 보조 정렬값이 있다면 그 값, 실행 시 지정하는 개수 제한 순으로 전달하세요. NULL을 허용하지 않고 조합이 고유한 정렬 키를 선택하세요. offset과 함께 사용할 수 없습니다.
+[커서 페이지 조회](examples/integration/joins.zig)는 find에 정렬과 개수 제한을 설정하고 두 번째 페이지부터 `.bind_after = true`를 지정합니다. 필터 값, 이전 페이지의 마지막 정렬값, 보조 정렬값이 있다면 그 값, 실행 시 지정하는 개수 제한 순으로 전달하세요. NULL을 허용하지 않고 조합이 고유한 정렬 키를 선택하세요. offset과 함께 사용할 수 없습니다.
 
-[낙관적 잠금 예제](examples/versioned.zig)의 `Docs.updateVersioned(d, &.{.title}, &.{.id}, .revision)`에 새 제목, ID, 예상 버전을 순서대로 전달하세요. 일치하면 같은 SQL 문장에서 i64 버전을 1 증가시킵니다. 고유 키를 사용하고 모든 쓰기 경로에서 동일한 버전 규칙을 따르세요. 변경 행이 0개이면 행이 없거나 버전이 다르거나 i64 최댓값에 도달한 경우입니다.
+[낙관적 잠금 예제](examples/integration/versioned.zig)의 `Docs.updateVersioned(d, &.{.title}, &.{.id}, .revision)`에 새 제목, ID, 예상 버전을 순서대로 전달하세요. 일치하면 같은 SQL 문장에서 i64 버전을 1 증가시킵니다. 고유 키를 사용하고 모든 쓰기 경로에서 동일한 버전 규칙을 따르세요. 변경 행이 0개이면 행이 없거나 버전이 다르거나 i64 최댓값에 도달한 경우입니다.
 
-삭제 시에도 버전을 확인하려면 `Docs.deleteVersioned(d, &.{.id}, .revision)`에 `.{ id, expected_revision }`을 전달하세요. [예제](examples/versioned.zig)는 이전 버전의 삭제 요청을 거부하고 현재 버전만 삭제합니다. 변경 행이 0개이면 키 또는 버전이 일치하지 않은 경우입니다. 다른 레코드에 같은 키와 버전 조합을 재사용하지 마세요.
+삭제 시에도 버전을 확인하려면 `Docs.deleteVersioned(d, &.{.id}, .revision)`에 `.{ id, expected_revision }`을 전달하세요. [예제](examples/integration/versioned.zig)는 이전 버전의 삭제 요청을 거부하고 현재 버전만 삭제합니다. 변경 행이 0개이면 키 또는 버전이 일치하지 않은 경우입니다. 다른 레코드에 같은 키와 버전 조합을 재사용하지 마세요.
 
-SQLite, PostgreSQL, MySQL, MariaDB 트랜잭션 안에서 `try tx.savepoint("optional_step", context, callback)`으로 일부 작업만 롤백할 수 있습니다. [예제](examples/savepoints.zig)는 실패한 작업만 취소하고 나머지를 커밋합니다. 외부 트랜잭션이 롤백되면 성공한 작업도 취소됩니다. 서로 다른 이름을 사용하고 암묵적 커밋을 피하며 정리 오류는 상위로 전달하세요.
+SQLite, PostgreSQL, MySQL, MariaDB 트랜잭션 안에서 `try tx.savepoint("optional_step", context, callback)`으로 일부 작업만 롤백할 수 있습니다. [예제](examples/integration/savepoints.zig)는 실패한 작업만 취소하고 나머지를 커밋합니다. 외부 트랜잭션이 롤백되면 성공한 작업도 취소됩니다. 서로 다른 이름을 사용하고 암묵적 커밋을 피하며 정리 오류는 상위로 전달하세요.
 
 [런타임 검색](docs/developer.md#runtime-filters)에서 페이지 크기, 오프셋, 커서 값을 실행 시 전달할 수 있습니다. 옵셔널 필터 값을 먼저 모두 넣고 설정에 따라 커서 값, 페이지 크기, 오프셋을 차례로 전달하세요. null은 해당 필터만 생략합니다.
 
-`Books.findDistinct(d, &.{.author_id}, options)` 또는 [SELECT DISTINCT](examples/joins.zig)로 페이지를 나누기 전에 선택한 컬럼 조합의 중복을 제거합니다. 정렬에는 조회하는 컬럼만 사용하세요. `Books.countDistinct(d, &.{.author_id}, options)`는 페이지 제한을 무시하고 NULL도 한 행으로 포함해 고유한 결과 수를 셉니다.
+`Books.findDistinct(d, &.{.author_id}, options)` 또는 [SELECT DISTINCT](examples/integration/joins.zig)로 페이지를 나누기 전에 선택한 컬럼 조합의 중복을 제거합니다. 정렬에는 조회하는 컬럼만 사용하세요. `Books.countDistinct(d, &.{.author_id}, options)`는 페이지 제한을 무시하고 NULL도 한 행으로 포함해 고유한 결과 수를 셉니다.
 
 ## 지원 범위와 테스트
 
@@ -108,7 +112,7 @@ zig build example
 
 **미완료**입니다. 마지막 기록까지 절전을 제외한 경과 시간은 2시간 44분 2.285초(9,842,285ms, 목표의 11.39%)였고, 쓰기 7,442,000건과 검증 읽기 29,768,000건을 기록했습니다. 프로세스는 `final reopen verified`를 남기기 전에 중단됐습니다. 정확한 총 실행 시간과 중단 원인은 알 수 없습니다.
 
-[검사 프로그램](examples/mixed.zig)은 v1.0.7 라이브러리로 단일 행을 갱신하고, 쓰기마다 리비전을 네 번 확인했습니다. 트랜잭션당 10건을 쓴 뒤 10ms씩 대기했습니다. 기록 163개의 연속 구간 162개는 모두 60.014~61.386초였습니다. 초당 쓰기 수의 중앙값은 첫 60개 구간 774.8건에서 마지막 60개 구간 721.3건으로 6.9% 감소했습니다. 의도적인 대기가 포함돼 최대 처리량을 나타내지 않습니다.
+[검사 프로그램](examples/integration/mixed.zig)은 v1.0.7 라이브러리로 단일 행을 갱신하고, 쓰기마다 리비전을 네 번 확인했습니다. 트랜잭션당 10건을 쓴 뒤 10ms씩 대기했습니다. 기록 163개의 연속 구간 162개는 모두 60.014~61.386초였습니다. 초당 쓰기 수의 중앙값은 첫 60개 구간 774.8건에서 마지막 60개 구간 721.3건으로 6.9% 감소했습니다. 의도적인 대기가 포함돼 최대 처리량을 나타내지 않습니다.
 
 읽기 전용으로 실행한 `PRAGMA integrity_check` 결과는 `ok`였습니다. DB에 저장된 리비전은 7,448,430으로 마지막 기록보다 6,430 높았습니다. 기록 사이에 쓰기가 진행되면 이런 차이가 날 수 있지만, 완료 기록이 없어 최종 리비전 일치를 확인하지 못했습니다. 이 검사로 메모리 누수 여부나 장애 복구 성능을 판단할 수 없습니다. [재현 방법](docs/reliability.md#sqlite-mixed-workload)
 
@@ -253,7 +257,7 @@ Apple M5 Pro · macOS 26.7.3 · Docker Engine 29.4.0 · Zig 0.17.1 ReleaseSafe �
 
 ## 로컬 Redis 프로토타입
 
-[키값 예제](examples/redis.zig)는 Redis 8.12.2와 Zig 0.17.1에서 검증했습니다. 스크립트는 TCP와 영구 저장을 끈 임시 서버를 전용 유닉스 소켓으로 실행합니다. 필요하면 REDIS_SERVER에 실행 파일 경로를 지정하세요.
+[키값 예제](examples/integration/redis.zig)는 Redis 8.12.2와 Zig 0.17.1에서 검증했습니다. 스크립트는 TCP와 영구 저장을 끈 임시 서버를 전용 유닉스 소켓으로 실행합니다. 필요하면 REDIS_SERVER에 실행 파일 경로를 지정하세요.
 
 ```sh
 zig build redis-example -Dsqlite=false

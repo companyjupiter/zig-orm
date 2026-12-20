@@ -1,5 +1,9 @@
 const std = @import("std");
 const orm = @import("orm");
+fn Config(comptime Driver: type) type {
+    return if (Driver == orm.Db) [:0]const u8 else Driver.PoolConfig;
+}
+
 fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect, comptime mode: enum { callback, pipeline, single, point, single_point }, comptime inject: bool) type {
     return struct {
         const pipeline = mode == .pipeline;
@@ -86,7 +90,7 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect, comptime mode: 
                 }
             }
         };
-        fn measure(io: std.Io, config: anytype, n: usize, iterations: usize, wait_ms: u32, profile: bool) !void {
+        fn measure(io: std.Io, config: Config(Driver), n: usize, iterations: usize, wait_ms: u32, profile: bool) !void {
             var pool = try Pool.initManaged(io, config, wait_ms);
             defer pool.deinit();
             const samples = try std.heap.page_allocator.alloc(i64, n * iterations);
@@ -144,7 +148,7 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect, comptime mode: 
         }
     };
 }
-pub fn run(init: std.process.Init, comptime Driver: type, config: anytype, comptime dialect: orm.Dialect) !void {
+pub fn run(init: std.process.Init, comptime Driver: type, config: Config(Driver), comptime dialect: orm.Dialect) !void {
     const Test = Load(Driver, dialect, .callback, false);
     const iters = try std.fmt.parseInt(u32, init.environ_map.get("ORM_ITERATIONS") orelse "1000", 10);
     if (iters == 0 or iters > 1_000_000) return error.InvalidIterations;

@@ -5,11 +5,10 @@ const Reader = Io.Reader;
 const Writer = Io.Writer;
 const orm = @import("root.zig");
 
-fn base(comptime T: type) type {
-    return if (@typeInfo(T) == .optional) @typeInfo(T).optional.child else T;
-}
+const common = @import("native_common.zig");
+const scalar = @import("types.zig").scalar;
 fn oid(comptime T: type) u32 {
-    return switch (base(T)) {
+    return switch (scalar(T)) {
         i64 => 20,
         f64 => 701,
         bool => 16,
@@ -54,10 +53,13 @@ fn packet(r: *Reader) !struct { tag: u8, len: usize } {
 }
 fn description(r: *Reader, comptime Row: type, len: usize) !void {
     const fields = comptime std.meta.fieldNames(Row);
+    if (len < 2) return error.InvalidPacket;
     if (try r.takeInt(u16, .big) != fields.len) return error.ColumnCount;
     var consumed: usize = 2;
     inline for (fields) |name| {
+        if (len - consumed < 19) return error.InvalidPacket;
         const label = try r.takeSentinel(0);
+        if (label.len > len - consumed - 19) return error.InvalidPacket;
         consumed += label.len + 19;
         try r.discardAll(6);
         const id = try r.takeInt(u32, .big);
@@ -70,11 +72,13 @@ fn description(r: *Reader, comptime Row: type, len: usize) !void {
 }
 fn dataRow(r: *Reader, comptime Row: type, len: usize, text: *[]u8) !Row {
     const fields = comptime std.meta.fieldNames(Row);
+    if (len < 2) return error.InvalidPacket;
     if (try r.takeInt(u16, .big) != fields.len) return error.ColumnCount;
     var row: Row = undefined;
     var consumed: usize = 2;
     inline for (fields) |name| {
         const T = @FieldType(Row, name);
+        if (len - consumed < 4) return error.InvalidPacket;
         const size = try r.takeInt(i32, .big);
         consumed += 4;
         if (size == -1) {
@@ -85,8 +89,8 @@ fn dataRow(r: *Reader, comptime Row: type, len: usize, text: *[]u8) !Row {
             const n: usize = @intCast(size);
             consumed += n;
             if (consumed > len) return error.InvalidPacket;
-            @field(row, name) = switch (base(T)) {
-                i64, f64 => if (n == 8) @as(base(T), @bitCast(try r.takeInt(u64, .big))) else return error.ColumnType,
+            @field(row, name) = switch (scalar(T)) {
+                i64, f64 => if (n == 8) @as(scalar(T), @bitCast(try r.takeInt(u64, .big))) else return error.ColumnType,
                 bool => if (n == 1) switch (try r.takeByte()) {
                     0 => false,
                     1 => true,
@@ -114,12 +118,7 @@ pub const Postgres = struct {
     database: []const u8,
 
     pub fn fetchAsync(self: Postgres, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) !Io.Future(anyerror![]P.Row) {
-        const Task = struct {
-            fn run(db: Postgres, a: P.Args, out: []P.Row, buf: []u8) anyerror![]P.Row {
-                return db.fetchInto(P, a, out, buf);
-            }
-        };
-        return self.io.concurrent(Task.run, .{ self, args, rows, text });
+        return common.fetchAsync(self.io, self, P, args, rows, text);
     }
 
     pub fn fetchInto(self: Postgres, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) ![]P.Row {
@@ -349,19 +348,22 @@ pub fn Client(comptime dialect: orm.Dialect) type {
         iam_session: ?Iam.SessionInfo = null,
         pub fn open(c: Config) !Self {
             try Link.validate(c);
-            var credential = c;
-            var info: ?Iam.SessionInfo = null;
-            const token = if (c.iam != null) try c.allocator.alloc(u8, 65535) else null;
-            defer if (token) |storage| {
-                std.crypto.secureZero(u8, storage);
-                c.allocator.free(storage);
-            };
             if (c.iam) |iam| {
-                credential.password = try iam.signTracked(c.io, c.allocator, c.host, c.port, c.user, token.?, &info);
+                var credential = c;
+                var info: ?Iam.SessionInfo = null;
+                const token = try c.allocator.alloc(u8, 65535);
+                defer c.allocator.free(token);
+                defer std.crypto.secureZero(u8, token);
+                credential.password = try iam.signTracked(c.io, c.allocator, c.host, c.port, c.user, token, &info);
+                return connect(credential, info);
             }
+            return connect(c, null);
+        }
+
+        fn connect(c: Config, info: ?Iam.SessionInfo) !Self {
             const p = try Link.connect(c);
             errdefer p.close();
-            if (dialect == .postgres) try login(p, credential) else try MySql.login(p, credential);
+            if (dialect == .postgres) try login(p, c) else try MySql.login(p, c);
             return .{ .link = p, .iam_session = info };
         }
         pub fn close(self: Self) void {
@@ -370,8 +372,6 @@ pub fn Client(comptime dialect: orm.Dialect) type {
         pub fn fetchInto(self: Self, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) ![]P.Row {
             if (P.dialect != dialect) @compileError("wrong dialect");
             const p = self.link;
-            if (p.broken) return error.ConnectionLost;
-            errdefer p.abort();
             return p.timed([]P.Row, Driver.select, .{ &p.tls.reader, &p.tls.writer, P, args, rows, text, p.in_transaction });
         }
         pub const PoolConfig = Config;
@@ -382,47 +382,32 @@ pub fn Client(comptime dialect: orm.Dialect) type {
         }
         pub fn resetSession(self: Self, c: Config) !void {
             if (self.link.broken or self.link.in_transaction) return error.ResetFailed;
-            errdefer self.link.abort();
             try self.link.timed(void, Driver.reset, .{ self.link, c });
         }
         pub fn run(self: Self, comptime P: type, args: P.Args) !usize {
             if (P.dialect != dialect or P.Row != void) @compileError("expected a matching write plan");
             if (comptime !std.mem.startsWith(u8, P.sql, "INSERT ") and !std.mem.startsWith(u8, P.sql, "UPDATE ") and !std.mem.startsWith(u8, P.sql, "DELETE ")) @compileError("expected INSERT, UPDATE or DELETE");
-            if (self.link.broken) return error.ConnectionLost;
-            errdefer self.link.abort();
             return self.link.timed(usize, Driver.run, .{ self.link, P, args });
         }
         pub fn transaction(self: Self, context: anytype, comptime callback: anytype) !void {
             const p = self.link;
             if (p.broken) return error.ConnectionLost;
             if (p.in_transaction) return error.NestedTransaction;
-            p.timed(void, Driver.control, .{ p, "BEGIN", true }) catch |err| {
-                p.abort();
-                return err;
-            };
+            try p.timed(void, Driver.control, .{ p, "BEGIN", true });
             p.in_transaction = true;
             defer p.in_transaction = false;
             callback(self, context) catch |err| {
-                if (!p.broken) p.timed(void, Driver.control, .{ p, "ROLLBACK", false }) catch {
-                    p.abort();
-                    return error.RollbackFailed;
-                };
+                if (!p.broken) p.timed(void, Driver.control, .{ p, "ROLLBACK", false }) catch return error.RollbackFailed;
                 return err;
             };
             if (p.broken) return error.TransactionAborted;
             p.timed(void, Driver.control, .{ p, "COMMIT", false }) catch |err| {
-                p.abort();
                 if (err == error.ServerError) return error.TransactionAborted;
                 return error.CommitOutcomeUnknown;
             };
         }
         pub fn fetchAsync(self: Self, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) !Io.Future(anyerror![]P.Row) {
-            const Task = struct {
-                fn call(db: Self, a: P.Args, out: []P.Row, buf: []u8) anyerror![]P.Row {
-                    return db.fetchInto(P, a, out, buf);
-                }
-            };
-            return self.link.io.concurrent(Task.call, .{ self, args, rows, text });
+            return common.fetchAsync(self.link.io, self, P, args, rows, text);
         }
     };
 }
@@ -431,4 +416,16 @@ test {
     _ = ClientIdentity;
     _ = Auth;
     _ = MySql;
+}
+
+test "PostgreSQL does not read a field header past a short frame" {
+    const Row = struct { id: ?i64 };
+    var r = Reader.fixed("\x00\x01\xff\xff\xff\xff");
+    var text: []u8 = &.{};
+    try std.testing.expectError(error.InvalidPacket, dataRow(&r, Row, 2, &text));
+    try std.testing.expectEqual(4, r.bufferedLen());
+
+    var desc = Reader.fixed("\x00\x01next");
+    try std.testing.expectError(error.InvalidPacket, description(&desc, Row, 2));
+    try std.testing.expectEqualStrings("next", desc.buffered());
 }

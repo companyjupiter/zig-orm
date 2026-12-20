@@ -81,6 +81,8 @@ pub fn fromPkcs8(chain: []const []const u8, der: []const u8) !Identity {
     return .{ .chain = chain, .key = scalar[0..32] };
 }
 pub const PemStorage = struct {
+    /// Temporary scrypt workspace. Wiped before being returned to this allocator.
+    scratch_allocator: std.mem.Allocator = std.heap.page_allocator,
     certs: [16][]const u8 = undefined,
     data: [15000]u8 = undefined,
     secret: [4096]u8 = undefined,
@@ -182,14 +184,16 @@ fn decrypt(storage: *PemStorage, bytes: []const u8, password: []const u8) ![]con
     if (cipher.bytes.len != 0 or top.bytes.len != 0 or iv.len != 16 or data.len == 0 or data.len % 16 != 0 or data.len > storage.secret.len) return error.InvalidClientKey;
     inline for (.{ 16, 32 }, .{ 2, 42 }) |len, id| {
         if (std.mem.eql(u8, oid, "\x60\x86\x48\x01\x65\x03\x04\x01" ++ [1]u8{id})) {
-            if (size != null and size.? != len) return error.InvalidParameters;
+            if (size) |declared| {
+                if (declared != len) return error.InvalidParameters;
+            }
             var key: [len]u8 = undefined;
             defer std.crypto.secureZero(u8, &key);
             if (params_scrypt) |cost| {
                 // Keep all intermediate memory in one explicitly wiped allocation.
                 const scratch_size = 128 * @as(usize, cost.r) * (@as(usize, rounds) + cost.p + 2);
-                const arena = try std.heap.page_allocator.alloc(u8, scratch_size + 48);
-                defer std.heap.page_allocator.free(arena);
+                const arena = try storage.scratch_allocator.alloc(u8, scratch_size + 48);
+                defer storage.scratch_allocator.free(arena);
                 defer std.crypto.secureZero(u8, arena);
                 var fixed = std.heap.FixedBufferAllocator.init(arena);
                 try std.crypto.pwhash.scrypt.kdf(fixed.allocator(), &key, password, salt, cost);

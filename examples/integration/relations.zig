@@ -4,12 +4,11 @@ const P = orm.Model("teams", struct { id: i64, label: []const u8 });
 const C = orm.Model("members", struct { id: i64, team: i64, name: ?[]const u8 });
 const Link = orm.Model("links", struct { team: i64, member: i64 });
 
-pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
+pub fn verify(db: anytype, a: std.mem.Allocator, comptime d: orm.Dialect) !void {
     inline for (.{ P, C, Link }) |M| _ = try db.run(M.createTable(d, .{ .temporary = true }), .{});
     _ = try db.run(P.insertMany(d, 2), .{ 1, "red", 2, "blue" });
     _ = try db.run(C.insert(d), .{ 10, 1, "A" });
     const One = orm.Relation(P, .id, C, .team, .one);
-    const a = std.heap.page_allocator;
     var one = try One.load(db, a, d);
     defer one.deinit();
     try std.testing.expect(one.rows.len == 2 and one.rows[1].children.len == 0);

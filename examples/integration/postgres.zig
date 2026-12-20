@@ -78,7 +78,7 @@ pub fn main(init: std.process.Init) !void {
     try @import("plan_text.zig").verify(db, .postgres);
     var diagnostic: orm.Diagnostic = .{};
     db.diagnostic = &diagnostic;
-    try @import("joins.zig").verify(db, .postgres);
+    try @import("joins.zig").verify(db, init.gpa, .postgres);
     try @import("server.zig").bench(init.io, db, .postgres);
     if (init.environ_map.get("ORM_ITERATIONS") != null) try @import("load.zig").run(init, orm.Postgres, config, .postgres);
     try std.testing.expectError(error.NoVisibleColumns, db.checkColumns(Users));

@@ -36,12 +36,12 @@ pub fn main(init: std.process.Init) !void {
             try std.testing.expectEqualStrings(args.second, row.second);
         }
         try @import("plan_text.zig").verify(db, .mariadb);
-        try @import("joins.zig").verify(db, .mariadb);
+        try @import("joins.zig").verify(db, init.gpa, .mariadb);
         try @import("server.zig").bench(init.io, db, .mariadb);
         if (init.environ_map.get("ORM_ITERATIONS") != null) try @import("load.zig").run(init, orm.MySql, config, .mariadb);
     } else if (std.mem.eql(u8, engine, "mysql")) {
         try @import("plan_text.zig").verify(db, .mysql);
-        try @import("joins.zig").verify(db, .mysql);
+        try @import("joins.zig").verify(db, init.gpa, .mysql);
         try @import("server.zig").bench(init.io, db, .mysql);
         if (init.environ_map.get("ORM_ITERATIONS") != null) try @import("load.zig").run(init, orm.MySql, config, .mysql);
     } else return error.UnknownEngine;

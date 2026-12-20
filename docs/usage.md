@@ -1,17 +1,21 @@
 # Owned results and database operations / 결과 소유권과 DB 운영
 
-## 0.2
+## Reading owned rows / 조회 결과의 수명
 
-All drivers support the following reads. The caller owns the result, including copied strings. Release it once even when empty. `fetchOne` takes the first match and returns zero or one rows. Use ordering to select a specific match. For unbounded queries use a cursor.
+On main, use `orm.OwnedResult(Find.Row)` to name the return type of a lookup helper. `result.first()` returns `?Row` without allocating. Any slices in that row expire at `result.deinit()`. In v3.0.0 check `result.rows.len` before indexing.
 
-모든 드라이버에서 결과를 복사하므로 커서를 닫아도 문자열을 사용할 수 있습니다. 결과가 비어도 한 번은 해제하세요. `fetchOne`은 첫 행만, `fetchAll`은 전체를 복사합니다.
+main 브랜치에서는 조회 함수의 반환 타입을 `orm.OwnedResult(Find.Row)`로 지정할 수 있습니다. `result.first()`는 추가 할당 없이 `?Row`를 반환합니다. 행에 포함된 슬라이스는 `result.deinit()` 전까지만 유효합니다. v3.0.0에서는 `result.rows.len`을 확인한 뒤 인덱스로 접근하세요.
+
+The SQLite, libpq, Connector/C and DuckDB adapters support the following reads. For Pure Zig sessions use [caller-provided buffers](native.md#tcp-sessions). The caller owns the result, including copied strings. Release it once even when empty. `fetchOne` takes the first match and returns zero or one rows. Use ordering to select a specific match. For unbounded queries use a cursor.
+
+SQLite, libpq, Connector/C, DuckDB 어댑터에서는 결과를 복사하므로 커서를 닫아도 문자열을 사용할 수 있습니다. 결과가 비어도 한 번은 해제하세요. `fetchOne`은 첫 행만, `fetchAll`은 전체를 복사합니다.
 
 ```zig
 const Users = orm.Model("users", struct { id: i64, name: []const u8 });
 const Find = Users.select(.sqlite, &.{.name}, .id);
 var result = try db.fetchOne(allocator, Find, .{1});
 defer result.deinit();
-if (result.rows.len != 0) std.debug.print("{s}\n", .{result.rows[0].name});
+if (result.first()) |user| std.debug.print("{s}\n", .{user.name});
 ```
 
 SQLite, PostgreSQL, MySQL and MariaDB can generate an i64 primary key. Use `insertGenerated` to omit it. SQLite 3.35+ and PostgreSQL support the following example. DuckDB supports RETURNING with an ordinary write. For MySQL and MariaDB call `db.run(Add, args)` without RETURNING. SQLite row IDs may be reused after deletion.
@@ -96,7 +100,7 @@ SQLite, PostgreSQL, MySQL, MariaDB and DuckDB support this explicit cache. Each 
 
 PostgreSQL·MySQL·MariaDB의 `initManaged` 풀은 세션 초기화 성공 응답이 1ms 미만이면 대기자 유무에 관계없이 한 번만 해당 응답과 드라이버 상태로 연결을 확인합니다. 그 외에는 서버에 직접 확인합니다. 설정 문자열은 풀 해제까지 유지하세요. 새 세션에서는 임시 테이블과 세션 설정이 사라집니다. 콜백 도중 끊어지면 오류를 호출자에게 반환하고 다음 대여 때 복구합니다. 쓰기 중복을 막기 위해 콜백을 자동 재실행하지 않습니다. 커밋 결과가 불분명하면 저장 상태부터 확인하세요.
 
-Direct connections and embedded databases have no automatic replacement. The [integration fixture](../examples/server.zig) shuts down its own client socket and verifies recovery on the next checkout without replaying the interrupted callback.
+Direct connections and embedded databases have no automatic replacement. The [integration fixture](../examples/integration/server.zig) shuts down its own client socket and verifies recovery on the next checkout without replaying the interrupted callback.
 
 ### PostgreSQL pool reads
 
@@ -149,7 +153,7 @@ The borrowed handle is valid only inside this callback. Do not share it across t
 
 ## 0.7 · Relations and analytical queries / 관계와 집계
 
-See the [five-driver fixture](../examples/relations.zig) for executable models, writes and reads. The query builder uses Zig fields and binds values in filter order. The smaller checkedSelect SQL parser retains its existing grammar.
+See the [five-driver fixture](../examples/integration/relations.zig) for executable models, writes and reads. The query builder uses Zig fields and binds values in filter order. The smaller checkedSelect SQL parser retains its existing grammar.
 
 ### Eager loading
 
@@ -202,7 +206,7 @@ The compile-time capacity bounds runtime max. The first min slots open immediate
 
 Postgres and MySql (including MariaDB) expose the same `db.fetchInto(Plan, args, rows, text)` as SQLite. Discard both buffers on error. Text borrows the caller buffer. Use disjoint storage. MySQL also offers `db.fetchWithScratch(Plan, args, rows, text, scratch)` with a separate 16-byte aligned byte slice for column bindings and values. Size for all bindings and each column's largest value plus alignment. Undersized buffers return ScratchTooSmall. Up to 16 parameter bindings use stack space.
 
-In the one-row fixtures in examples/buffers.zig, the Zig fixed-buffer allocator used 344 bytes for PostgreSQL and 336 for each Connector/C engine via fetchAll. fetchInto used zero Zig result allocator bytes, copying 30 and 23 bytes of text respectively. The projections differ. This excludes client-library allocations, the supplied buffers and stack space. The default MySQL cursor still allocates C bindings. Use fetchWithScratch to avoid those allocations.
+In the one-row fixtures in examples/integration/buffers.zig, the Zig fixed-buffer allocator used 344 bytes for PostgreSQL and 336 for each Connector/C engine via fetchAll. fetchInto used zero Zig result allocator bytes, copying 30 and 23 bytes of text respectively. The projections differ. This excludes client-library allocations, the supplied buffers and stack space. The default MySQL cursor still allocates C bindings. Use fetchWithScratch to avoid those allocations.
 
 ## Prometheus and slow traces
 

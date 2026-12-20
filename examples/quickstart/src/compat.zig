@@ -20,13 +20,18 @@ test "3.x owned and prepared reads" {
     _ = try db.run(Users.insert(.sqlite), .{ 1, "Ada", null });
     try t.expectError(error.UniqueViolation, db.run(Users.insert(.sqlite), .{ 1, "duplicate", null }));
     const Plan = Users.select(.sqlite, &.{.name}, .id);
-    var owned = try db.fetchOne(t.allocator, Plan, .{1});
+    var owned: orm.OwnedResult(Plan.Row) = try db.fetchOne(t.allocator, Plan, .{1});
     defer owned.deinit();
+    var missing = try db.fetchOne(t.allocator, Plan, .{2});
+    defer missing.deinit();
+    try t.expect(missing.first() == null);
     var cached = try db.prepareRead(Plan);
     defer cached.close();
     var cursor = try cached.query(.{1});
     defer cursor.close();
-    try t.expectEqualStrings(owned.rows[0].name, (try cursor.next()).?.name);
+    const user = owned.first() orelse return error.ExpectedRow;
+    const row = try cursor.next() orelse return error.ExpectedRow;
+    try t.expectEqualStrings(user.name, row.name);
 }
 
 test "3.x IAM defaults to native credentials with explicit CLI opt-in" {

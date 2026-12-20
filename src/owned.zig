@@ -6,6 +6,12 @@ pub fn Result(comptime Row: type) type {
         arena: std.heap.ArenaAllocator,
         rows: []const Row,
 
+        /// Returns null for an empty result. Slices in the row borrow from
+        /// this result and remain valid until deinit, even after cursor close.
+        pub fn first(self: *const @This()) ?Row {
+            return if (self.rows.len == 0) null else self.rows[0];
+        }
+
         pub fn deinit(self: *@This()) void {
             self.arena.deinit();
             self.* = undefined;
@@ -42,8 +48,16 @@ pub fn collect(rows_cursor: anytype, allocator: std.mem.Allocator, comptime P: t
     return .{ .arena = arena, .rows = rows.items };
 }
 
+fn copyBytes(remaining: *[]u8, bytes: []const u8) ![]const u8 {
+    if (bytes.len > remaining.len) return error.TextBufferTooSmall;
+    const dest = remaining.*[0..bytes.len];
+    @memcpy(dest, bytes);
+    remaining.* = remaining.*[bytes.len..];
+    return dest;
+}
+
 pub fn into(cursor: anytype, comptime Plan: type, rows: []Plan.Row, text: []u8) ![]Plan.Row {
-    var used: usize = 0;
+    var remaining = text;
     var count: usize = 0;
     while (try cursor.next()) |value| {
         if (count == rows.len) return error.RowBufferTooSmall;
@@ -52,22 +66,10 @@ pub fn into(cursor: anytype, comptime Plan: type, rows: []Plan.Row, text: []u8) 
             const T = @FieldType(Plan.Row, field);
             if (T == Blob or T == ?Blob) {
                 const maybe: ?Blob = @field(row, field);
-                if (maybe) |v| {
-                    if (v.bytes.len > text.len - used) return error.TextBufferTooSmall;
-                    const dest = text[used..][0..v.bytes.len];
-                    @memcpy(dest, v.bytes);
-                    @field(row, field) = Blob{ .bytes = dest };
-                    used += dest.len;
-                }
+                if (maybe) |v| @field(row, field) = Blob{ .bytes = try copyBytes(&remaining, v.bytes) };
             } else if (T == []const u8 or T == ?[]const u8) {
                 const maybe: ?[]const u8 = @field(row, field);
-                if (maybe) |bytes| {
-                    if (bytes.len > text.len - used) return error.TextBufferTooSmall;
-                    const dest = text[used..][0..bytes.len];
-                    @memcpy(dest, bytes);
-                    @field(row, field) = dest;
-                    used += bytes.len;
-                }
+                if (maybe) |bytes| @field(row, field) = try copyBytes(&remaining, bytes);
             }
         }
         rows[count] = row;

@@ -8,7 +8,7 @@ wc -c zig-out/bin/bench
 /usr/bin/time -l zig-out/bin/bench
 ```
 
-Apple M5 Pro, macOS 26.7.3, system SQLite 3.51.0, Zig 0.17.1. Each run inserts 100,000 two-integer rows into a fresh in-memory table with a primary key. Timing includes preparation, binding, execution and commit in one transaction. Table setup and verification are outside the timer. The [benchmark](../examples/bench.zig) checks every value, row count and sum.
+Apple M5 Pro, macOS 26.7.3, system SQLite 3.51.0, Zig 0.17.1. Each run inserts 100,000 two-integer rows into a fresh in-memory table with a primary key. Timing includes preparation, binding, execution and commit in one transaction. Table setup and verification are outside the timer. The [benchmark](../examples/integration/bench.zig) checks every value, row count and sum.
 
 | ns per insert | Run 1 | Run 2 | Run 3 | Median |
 | --- | ---: | ---: | ---: | ---: |
@@ -43,7 +43,7 @@ sh examples/check-client.sh mariadb
 
 ## Server pool load
 
-The [shared harness](../examples/load.zig) also runs against disposable Docker fixtures when you set `ORM_ITERATIONS`. Use Zig 0.17.1 with Docker, libpq and MariaDB Connector/C. Set `PREFIX` to the Connector/C installation directory. See the [driver guide](guide.md) for library paths.
+The [shared harness](../examples/integration/load.zig) also runs against disposable Docker fixtures when you set `ORM_ITERATIONS`. Use Zig 0.17.1 with Docker, libpq and MariaDB Connector/C. Set `PREFIX` to the Connector/C installation directory. See the [driver guide](guide.md) for library paths.
 
 서버 부하 검사는 `ORM_ITERATIONS`를 지정하면 실행됩니다. Zig 0.17.1과 Docker, libpq, MariaDB Connector/C가 필요합니다. `PREFIX`는 Connector/C 설치 경로입니다. [드라이버 설정](guide.ko.md)을 참고하세요.
 
@@ -95,7 +95,7 @@ The original semaphore let some workers repeatedly reacquire a connection. FIFO 
 
 기존 세마포어에서는 일부 스레드가 연결을 연이어 얻을 수 있었습니다. FIFO에서는 대기를 여러 요청이 나누어 부담합니다. 연결 4개를 16개 스레드가 공유할 때 앞선 요청마다 서버에 상태 확인을 보내면 뒤쪽 요청도 그만큼 더 기다립니다. v1.0.2는 초기화 성공 응답 후 1ms 미만에 인계된 연결에서만 그 응답과 드라이버 상태를 한 번 사용합니다.
 
-Apple M5 Pro, macOS 26.7.3, Docker Engine 29.4.0, Zig 0.17.1 ReleaseSafe. Both builds used the same instrumented `examples/load.zig`. A is v1.0.1 and B is v1.0.2. For each engine, run A/B, B/A, A/B on one local fixture. Each run starts fresh pools at 1, 4 and 16 workers, with 2,000 calls per worker and a 10 s admission deadline. Across both builds, all 756,000 timed calls completed without error. These are new measurements, independent of the historical release runs.
+Apple M5 Pro, macOS 26.7.3, Docker Engine 29.4.0, Zig 0.17.1 ReleaseSafe. Both builds used the same instrumented `examples/integration/load.zig`. A is v1.0.1 and B is v1.0.2. For each engine, run A/B, B/A, A/B on one local fixture. Each run starts fresh pools at 1, 4 and 16 workers, with 2,000 calls per worker and a 10 s admission deadline. Across both builds, all 756,000 timed calls completed without error. These are new measurements, independent of the historical release runs.
 
 All time columns are milliseconds. The first three p99 columns are end-to-end values in execution order for each build. Checkout includes queueing and health checks. Read includes result verification and cleanup. Return includes session reset and release. Phase values are medians of run means and do not sum to p99. Reads/s is the median throughput. Max is the largest individual latency across all three runs.
 
@@ -124,9 +124,9 @@ All time columns are milliseconds. The first three p99 columns are end-to-end va
 
 In v1.0.2 the direct handoff path requires a waiting caller. With four or fewer workers and four connections, no one needs to queue in this workload. Even then, run-to-run variation and instrumentation costs affect latency. One of the three MySQL pairs also showed a higher p99 at 16 workers.
 
-Use the [server build instructions](#server-pool-load) for both builds. To instrument the baseline, unpack `git archive v1.0.1` into a separate directory and copy the current `examples/load.zig` into it before building. For a single run per engine with fresh containers, use the following commands. To compare on a shared fixture as above, run both compiled binaries in the indicated order at the binary invocation inside each fixture script, before its cleanup trap runs. Preserve the script’s connection environment, including `ORM_ENGINE` for Connector/C.
+Use the [server build instructions](#server-pool-load) for both builds. To instrument the baseline, unpack `git archive v1.0.1` into a separate directory and copy the current `examples/integration/load.zig` to `examples/load.zig` in that checkout before building. For a single run per engine with fresh containers, use the following commands. To compare on a shared fixture as above, run both compiled binaries in the indicated order at the binary invocation inside each fixture script, before its cleanup trap runs. Preserve the script’s connection environment, including `ORM_ENGINE` for Connector/C.
 
-기존 버전도 같은 방식으로 측정하려면 별도 디렉터리에 `git archive v1.0.1`을 풀고 현재의 `examples/load.zig`를 복사한 뒤 두 버전을 빌드하세요. 아래 명령은 각 DB를 새 컨테이너로 한 번씩 실행합니다. 컨테이너를 공유하려면 각 스크립트에서 실행 파일을 호출하는 부분에 두 빌드를 위 순서로 배치하고 연결 환경 변수를 유지하세요.
+기존 버전도 같은 방식으로 측정하려면 별도 디렉터리에 `git archive v1.0.1`을 풀고 현재의 `examples/integration/load.zig`를 해당 버전의 `examples/load.zig`로 복사한 뒤 두 버전을 빌드하세요. 아래 명령은 각 DB를 새 컨테이너로 한 번씩 실행합니다. 컨테이너를 공유하려면 각 스크립트에서 실행 파일을 호출하는 부분에 두 빌드를 위 순서로 배치하고 연결 환경 변수를 유지하세요.
 
 ```sh
 (
@@ -160,7 +160,7 @@ The new path retains the reset acknowledgement on the slot until its next checko
 
 ### Focused comparison
 
-Apple M5 Pro, macOS 26.7.3, Docker Engine 29.4.0, Zig 0.17.1 ReleaseSafe. All builds used the same instrumented `examples/load.zig`, one container per engine per experiment, four connections, a 10 s admission deadline and [the same bound read](#server-pool-load). Times are in ms. Each p99 uses the nearest rank. Columns after the list of runs are medians across runs. Phase percentiles describe separate distributions and cannot be added to obtain end-to-end p99.
+Apple M5 Pro, macOS 26.7.3, Docker Engine 29.4.0, Zig 0.17.1 ReleaseSafe. All builds used the same instrumented `examples/integration/load.zig`, one container per engine per experiment, four connections, a 10 s admission deadline and [the same bound read](#server-pool-load). Times are in ms. Each p99 uses the nearest rank. Columns after the list of runs are medians across runs. Phase percentiles describe separate distributions and cannot be added to obtain end-to-end p99.
 
 4스레드에서는 실행당 2만 건씩 각 빌드를 6번 측정했습니다. 16스레드에서는 실행당 32,000건씩 세 버전을 3번씩 실행한 뒤 v1.0.2와 수정본을 4번씩 추가 측정했습니다. 시간 단위는 ms입니다. 개별 실행 목록 오른쪽은 실행별 수치의 중앙값입니다. 획득, 조회, 반환 구간의 p99를 더해 전체 p99를 구할 수는 없습니다.
 
@@ -239,9 +239,9 @@ Before profiling individual phases we ran the unmodified v1.0.2 harness on both 
 
 ### Reproduce a focused run
 
-Use the [server build instructions](#server-pool-load). For each tag, unpack its Git archive into a separate directory and copy the current `examples/load.zig` into it before building. Set `ORM_LOAD_WORKERS` to 1–16 to select a single concurrency and record phase percentiles. Omitting it preserves the default sweep without extra phase arrays. To alternate binaries on a shared fixture, invoke them in the indicated order inside the fixture script before cleanup with the same connection environment.
+Use the [server build instructions](#server-pool-load). For each tag, unpack its Git archive into a separate directory and copy the current `examples/integration/load.zig` to `examples/load.zig` in that checkout before building. Set `ORM_LOAD_WORKERS` to 1–16 to select a single concurrency and record phase percentiles. Omitting it preserves the default sweep without extra phase arrays. To alternate binaries on a shared fixture, invoke them in the indicated order inside the fixture script before cleanup with the same connection environment.
 
-비교할 태그마다 별도 디렉터리에 소스를 풀고 현재 `examples/load.zig`를 복사한 뒤 빌드하세요. `ORM_LOAD_WORKERS`를 1~16으로 지정하면 해당 스레드 수에서 구간별 p99를 측정합니다. 생략하면 기존 1·4·16스레드 순회 검사가 실행됩니다. 같은 컨테이너에서 비교하려면 각 스크립트에서 정리 전에 동일한 연결 환경으로 빌드별 실행 파일을 위 순서대로 호출하세요.
+비교할 태그마다 별도 디렉터리에 소스를 풀고 현재 `examples/integration/load.zig`를 해당 버전의 `examples/load.zig`로 복사한 뒤 빌드하세요. `ORM_LOAD_WORKERS`를 1~16으로 지정하면 해당 스레드 수에서 구간별 p99를 측정합니다. 생략하면 기존 1·4·16스레드 순회 검사가 실행됩니다. 같은 컨테이너에서 비교하려면 각 스크립트에서 정리 전에 동일한 연결 환경으로 빌드별 실행 파일을 위 순서대로 호출하세요.
 
 ```sh
 (
@@ -280,7 +280,7 @@ The earlier 16-worker regression against v1.0.2 did not repeat consistently. In 
 
 ### Repeat the comparison
 
-Use the [server build](#server-pool-load) and [focused harness](#reproduce-a-focused-run) with the current `examples/load.zig` copied to both older builds. Set `ORM_WAIT_MS=10000` and `ORM_SOAK_CYCLES=100`. Run 16 workers first with 2,000 calls per worker, then four workers with 4,000 calls each. For the shared fixture add `--tmpfs /var/lib/mysql:rw,size=1g` to the Docker command in `examples/check-client.sh`. Before cleanup, run the three binaries in each order ABC, BCA, CAB, CBA, BAC and ACB with the script’s connection variables. A is v1.0.2, B is 191b1a9, C is the updated MySQL driver in v1.0.3. Logs use nanoseconds.
+Use the [server build](#server-pool-load) and [focused harness](#reproduce-a-focused-run) with the current `examples/integration/load.zig` copied to `examples/load.zig` in both older builds. Set `ORM_WAIT_MS=10000` and `ORM_SOAK_CYCLES=100`. Run 16 workers first with 2,000 calls per worker, then four workers with 4,000 calls each. For the shared fixture add `--tmpfs /var/lib/mysql:rw,size=1g` to the Docker command in `examples/check-client.sh`. Before cleanup, run the three binaries in each order ABC, BCA, CAB, CBA, BAC and ACB with the script’s connection variables. A is v1.0.2, B is 191b1a9, C is the updated MySQL driver in v1.0.3. Logs use nanoseconds.
 
 세 빌드에 같은 측정 코드를 사용하고 위 순서로 교차 실행했습니다. 실행당 16스레드는 32,000건, 4스레드는 16,000건이며, 36회 총 864,000건에서 오류와 풀 진입 거절은 없었습니다. 임시 메모리 디렉터리를 쓴 로컬 측정으로 운영 DB의 디스크 부하를 포함하지 않습니다.
 
@@ -360,7 +360,7 @@ ORM_DISCONNECT_SWEEP=1 ORM_ITERATIONS=500 sh examples/check-client.sh mysql
 ORM_DISCONNECT_SWEEP=1 ORM_ITERATIONS=500 sh examples/check-client.sh mariadb
 ```
 
-The [load harness](../examples/load.zig) creates a fresh four-slot pool per row, measuring a healthy sweep before the fault sweep. Each worker performs 500 calls. On calls 50, 150, 250, 350 and 450 of the fault sweep it shuts down only its leased client socket and returns an explicit error instead of reading. Remaining calls perform the ordinary bound text read with owned results and session cleanup. Throughput counts all attempts including injected errors. Nearest-rank percentiles include checkout, reconnects, callback and release. Initialization and the final verification read are untimed. This measures client disconnects, not prolonged server unavailability.
+The [load harness](../examples/integration/load.zig) creates a fresh four-slot pool per row, measuring a healthy sweep before the fault sweep. Each worker performs 500 calls. On calls 50, 150, 250, 350 and 450 of the fault sweep it shuts down only its leased client socket and returns an explicit error instead of reading. Remaining calls perform the ordinary bound text read with owned results and session cleanup. Throughput counts all attempts including injected errors. Nearest-rank percentiles include checkout, reconnects, callback and release. Initialization and the final verification read are untimed. This measures client disconnects, not prolonged server unavailability.
 
 | Server | Workers | Attempts/s | Injected | Other errors | Reconnects | p50 ms | p95 ms | p99 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -412,10 +412,10 @@ Use the [server build](#server-pool-load) with Zig 0.17.1 ReleaseSafe and libpq 
 
 ### Pool-only control
 
-Run the same [standalone benchmark](../examples/pool_checkout.zig) against each revision's pool, alternating order for twelve pairs. Four workers each issue 100,000 empty callbacks on four slots. This measures checkout, an empty callback and release under intense lock contention. It excludes SQL, allocation of query results and session reset. Median p99 fell from 17.250 to 10.125 µs (41.3%) with all twelve pairs favoring v1.0.6. These timings do not predict database latency.
+Run the same [standalone benchmark](../examples/integration/pool_checkout.zig) against each revision's pool, alternating order for twelve pairs. Four workers each issue 100,000 empty callbacks on four slots. This measures checkout, an empty callback and release under intense lock contention. It excludes SQL, allocation of query results and session reset. Median p99 fell from 17.250 to 10.125 µs (41.3%) with all twelve pairs favoring v1.0.6. These timings do not predict database latency.
 
 ```sh
-zig build-exe -OReleaseSafe --dep pool -Mroot=examples/pool_checkout.zig -Mpool=src/pool.zig -femit-bin=/tmp/orm-checkout
+zig build-exe -OReleaseSafe --dep pool -Mroot=examples/integration/pool_checkout.zig -Mpool=src/pool.zig -femit-bin=/tmp/orm-checkout
 /tmp/orm-checkout
 ```
 
@@ -453,3 +453,31 @@ ORM_PG_POINT=1 ORM_PG_SINGLE_READ=1 sh examples/check-postgres.sh
 Unset ORM_PG_POINT for echo and set ORM_PG_SINGLE_READ only on the new path. For 16 workers set ORM_LOAD_WORKERS=16 and ORM_ITERATIONS=2000. The commands above start separate fixtures. For the reported comparison, start the point fixture once and loop over the two binaries before its cleanup, retaining PGPORT and PGPASSWORD. Run point 4, echo 16, point 16, echo 4 for 12 rounds. Use regular first on odd rounds and SingleRead first on even rounds. No rounds were excluded. README reductions use unrounded per-path medians. Paired savings are the median of regular minus SingleRead in each round.
 
 기본 키 실험은 같은 빌드에서 콜백 타입만 바꿨습니다. 매개변수 반환 실험은 v1.0.6과 현재 빌드를 비교했습니다. 단일 키를 반복한 로컬 결과로 운영 환경의 성능을 보장하지 않습니다.
+
+## Pure Zig TLS lookup benchmark
+
+Build the same [benchmark](../examples/integration/native_bench.zig) against each
+revision by pointing `-Morm` at its `src/root.zig`. Docker and OpenSSL are required.
+
+```sh
+zig build-exe -OReleaseFast -fstrip --dep orm \
+  -Mroot=examples/integration/native_bench.zig -Morm=src/root.zig \
+  -femit-bin=/tmp/orm-native-bench
+for engine in postgres mysql mariadb; do
+  ORM_BENCH_ONLY=1 sh examples/check-remote.sh "$engine" /tmp/orm-native-bench
+done
+```
+
+The fixture opens a local TCP endpoint with a test CA. One verified TLS
+session reads a single hot primary key. After 100 warmups the benchmark
+times 2,000 calls to `fetchInto`, checks each result and prints p50 and p99
+in nanoseconds. This excludes connection setup, pool wait and session reset.
+For paired measurements, pass an executable wrapper that alternates the two
+binaries on the same fixture. Keep complete pairs and record both orders.
+The regular remote check still runs the full authentication suite when
+`ORM_BENCH_ONLY` is unset.
+
+같은 테스트 DB에서 이전 버전과 변경 버전을 번갈아 실행하세요. 각 실행은
+TLS 연결 하나에서 기본 키 하나를 100회 예열한 뒤 2,000회 조회합니다.
+출력 단위는 나노초입니다. 연결 수립, 풀 대기, 세션 초기화 시간은 제외하므로
+위의 풀 지연 시간과 직접 비교할 수 없습니다.

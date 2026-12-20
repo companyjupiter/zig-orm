@@ -59,36 +59,40 @@ while (try rows.next()) |user| {
 
 ## Build an application
 
+Choose [how long a result should live](docs/usage.md). Cursor text is borrowed. Use `fetchInto` for caller-owned buffers or `fetchOne` and `fetchAll` on adapters that provide allocated results. On main, `result.first()` returns null for an empty result.
+
+Run `zig build example` for [CRUD](examples/users.zig), [filters](examples/filters.zig), [transactions](examples/transfer.zig) and [caller-owned buffers](examples/batch.zig). Run `zig build test` for unit tests and [SQLite integration checks](examples/integration/users.zig). Server checks and benchmarks live in [integration](examples/integration/) and run separately.
+
 Try the [users and posts REST example](examples/board/README.md) for SQLite create, update, read and delete operations.
 
 ## Before writing data
 
-SQLite `run` and `prepareWrite` return zero for table and index creation even immediately after an insert. The [users example](examples/users.zig) checks both counts. Trigger writes are excluded from the direct row count.
+SQLite `run` and `prepareWrite` return zero for table and index creation even immediately after an insert. The [SQLite integration test](examples/integration/users.zig) checks both counts. Trigger writes are excluded from the direct row count.
 
-SQLite, PostgreSQL, DuckDB, MySQL and MariaDB reject embedded NUL bytes in custom SQL templates with `error.InvalidSql`. MySQL and MariaDB also reject them in raw exec statements, including comments. Binary values bound through Connector/C can still contain zeros. The [regression example](examples/plan_text.zig) verifies that a truncated DELETE cannot discard its WHERE clause. This check applies to SQL text. Supply data through bound parameters.
+SQLite, PostgreSQL, DuckDB, MySQL and MariaDB reject embedded NUL bytes in custom SQL templates with `error.InvalidSql`. MySQL and MariaDB also reject them in raw exec statements, including comments. Binary values bound through Connector/C can still contain zeros. The [regression example](examples/integration/plan_text.zig) verifies that a truncated DELETE cannot discard its WHERE clause. This check applies to SQL text. Supply data through bound parameters.
 
-SQLite custom plans accept one statement. An extra command returns `error.MultipleStatements` before the first statement is stepped. Previously SQLite could execute the first command and silently ignore the rest. Use separate bound plans in a transaction for related writes. Reserve `db.exec` for trusted scripts. See the [SQLite example](examples/users.zig).
+SQLite custom plans accept one statement. An extra command returns `error.MultipleStatements` before the first statement is stepped. Previously SQLite could execute the first command and silently ignore the rest. Use separate bound plans in a transaction for related writes. Reserve `db.exec` for trusted scripts. See the [SQLite integration test](examples/integration/users.zig).
 
 - Model fields support `i64`, `f64`, `bool`, `[]const u8` and their optionals. Insert values follow declaration order. Updates take new values first, then conditions. All matching rows can change.
 - Use bound parameters for user input. Reserve `exec` for trusted SQL. Copy borrowed text before advancing or closing a cursor.
 - The model describes the expected schema. Call `db.checkColumns(Users)` to compare live column names, declared types and nullability. This does not verify keys, indexes or uniqueness.
 - SQLite rejects ambiguous double-quoted strings. Use single quotes for SQL literals. See [error handling and compatibility changes](docs/errors.md).
 
-Use `try Users.exists(db, .sqlite, .{ .filters = &.{.{ .field = .id }} }, .{id})` to check for a matching row. The [shared example](examples/joins.zig) combines a nullable field with an ID. Like count, exists ignores ordering and pagination. It selects a constant with LIMIT 1 and closes its cursor before returning. A separate write still needs its own constraint or transaction.
+Use `try Users.exists(db, .sqlite, .{ .filters = &.{.{ .field = .id }} }, .{id})` to check for a matching row. The [shared example](examples/integration/joins.zig) combines a nullable field with an ID. Like count, exists ignores ordering and pagination. It selects a constant with LIMIT 1 and closes its cursor before returning. A separate write still needs its own constraint or transaction.
 
-[Checked SELECT](examples/joins.zig) accepts `IN (?, ?)`, `BETWEEN ? AND ?` and `LIKE ?`. Use `NOT IN`, `NOT BETWEEN` or `NOT LIKE` to exclude matches, or set `.negate = true` on those filters. Include NULL rows explicitly with a clause such as `OR bio IS NULL`. Bind one value per placeholder from left to right. For example, `id IN (?, ?) AND name LIKE ?` takes `.{ 1, 2, "A%" }`.
+[Checked SELECT](examples/integration/joins.zig) accepts `IN (?, ?)`, `BETWEEN ? AND ?` and `LIKE ?`. Use `NOT IN`, `NOT BETWEEN` or `NOT LIKE` to exclude matches, or set `.negate = true` on those filters. Include NULL rows explicitly with a clause such as `OR bio IS NULL`. Bind one value per placeholder from left to right. For example, `id IN (?, ?) AND name LIKE ?` takes `.{ 1, 2, "A%" }`.
 
-For [keyset pagination](examples/joins.zig), use `.bind_after = true` on find with an order and limit. Bind filter values, the last sort value, the last tie-breaker if present, then the optional runtime limit. Use non-nullable fields whose combination is unique. Omit bind_after on page one. Offset cannot be combined with a cursor.
+For [keyset pagination](examples/integration/joins.zig), use `.bind_after = true` on find with an order and limit. Bind filter values, the last sort value, the last tie-breaker if present, then the optional runtime limit. Use non-nullable fields whose combination is unique. Omit bind_after on page one. Offset cannot be combined with a cursor.
 
-[Optimistic updates](examples/versioned.zig) use `Docs.updateVersioned(d, &.{.title}, &.{.id}, .revision)`. Bind the new title, ID and expected i64 revision. The same statement increments the revision on a match. Use a unique key. Zero affected rows can mean a missing row, a stale revision or an exhausted i64 counter. All writers must follow the same revision protocol.
+[Optimistic updates](examples/integration/versioned.zig) use `Docs.updateVersioned(d, &.{.title}, &.{.id}, .revision)`. Bind the new title, ID and expected i64 revision. The same statement increments the revision on a match. Use a unique key. Zero affected rows can mean a missing row, a stale revision or an exhausted i64 counter. All writers must follow the same revision protocol.
 
-For a guarded delete, use `Docs.deleteVersioned(d, &.{.id}, .revision)` with `.{ id, expected_revision }`. The [example](examples/versioned.zig) rejects a stale delete and removes the current revision. A zero count means the key or version no longer matches. Do not reuse key and revision pairs across different records.
+For a guarded delete, use `Docs.deleteVersioned(d, &.{.id}, .revision)` with `.{ id, expected_revision }`. The [example](examples/integration/versioned.zig) rejects a stale delete and removes the current revision. A zero count means the key or version no longer matches. Do not reuse key and revision pairs across different records.
 
-Use `try tx.savepoint("optional_step", context, callback)` inside a SQLite, PostgreSQL, MySQL or MariaDB transaction. The [example](examples/savepoints.zig) handles a failed step and commits the surrounding changes. A successful savepoint still rolls back with its outer transaction. Use distinct names, avoid implicit commits and propagate cleanup errors.
+Use `try tx.savepoint("optional_step", context, callback)` inside a SQLite, PostgreSQL, MySQL or MariaDB transaction. The [example](examples/integration/savepoints.zig) handles a failed step and commits the surrounding changes. A successful savepoint still rolls back with its outer transaction. Use distinct names, avoid implicit commits and propagate cleanup errors.
 
 [Runtime search](docs/developer.md#runtime-filters) accepts bound limits, offsets and keyset cursors. Pass every optional filter value first, then cursor values, limit or offset as requested. Null omits only its filter.
 
-Use `Books.findDistinct(d, &.{.author_id}, options)` or [SELECT DISTINCT](examples/joins.zig) to deduplicate selected rows before pagination. Sort only by projected fields. `Books.countDistinct(d, &.{.author_id}, options)` ignores page bounds and counts unique result rows, including one for NULL.
+Use `Books.findDistinct(d, &.{.author_id}, options)` or [SELECT DISTINCT](examples/integration/joins.zig) to deduplicate selected rows before pagination. Sort only by projected fields. `Books.countDistinct(d, &.{.author_id}, options)` ignores page bounds and counts unique result rows, including one for NULL.
 
 ## Database support
 
@@ -120,7 +124,7 @@ zig build example
 
 **Incomplete.** The last checkpoint recorded 2 h 44 min 2.285 s of awake time (9,842,285 ms, 11.39% of the target), 7,442,000 writes and 29,768,000 verified reads. The process stopped before logging `final reopen verified`. The exact runtime and cause of interruption are unknown.
 
-The [runner](examples/mixed.zig) used the v1.0.7 library, updated a single row, checked the revision four times per write and paused 10 ms after each ten-write transaction. Across 163 checkpoints, all 162 intervals were 60.014–61.386 s. Median writes/s fell from 774.8 over the first 60 intervals to 721.3 over the last 60 (−6.9%). These paced rates do not measure peak throughput.
+The [runner](examples/integration/mixed.zig) used the v1.0.7 library, updated a single row, checked the revision four times per write and paused 10 ms after each ten-write transaction. Across 163 checkpoints, all 162 intervals were 60.014–61.386 s. Median writes/s fell from 774.8 over the first 60 intervals to 721.3 over the last 60 (−6.9%). These paced rates do not measure peak throughput.
 
 A read-only inspection returned `ok` from `PRAGMA integrity_check`. The stored revision was 7,448,430, or 6,430 beyond the last logged write count. Writes between checkpoints can explain the gap, but the final revision could not be matched to a completion record. This run does not establish leak freedom or crash recovery. [Reproduction steps](docs/reliability.md#sqlite-mixed-workload)
 
@@ -265,7 +269,7 @@ Apple M5 Pro · macOS 26.7.3 · Docker Engine 29.4.0 · Zig 0.17.1 ReleaseSafe �
 
 ## Local Redis prototype
 
-Use the separate [key-value example](examples/redis.zig) with Redis 8.12.2 and Zig 0.17.1. The script starts a disposable server with a private Unix socket, no TCP listener and no persistence. Set REDIS_SERVER to the executable path if needed.
+Use the separate [key-value example](examples/integration/redis.zig) with Redis 8.12.2 and Zig 0.17.1. The script starts a disposable server with a private Unix socket, no TCP listener and no persistence. Set REDIS_SERVER to the executable path if needed.
 
 ```sh
 zig build redis-example -Dsqlite=false

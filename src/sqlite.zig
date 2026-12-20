@@ -43,14 +43,15 @@ pub fn open(path: [:0]const u8) !Db {
         if (db) |handle| _ = c.sqlite3_close_v2(handle);
         return error.OpenFailed;
     }
-    errdefer _ = c.sqlite3_close_v2(db.?);
+    const handle = db orelse return error.OpenFailed;
+    errdefer _ = c.sqlite3_close_v2(handle);
     // A misspelled quoted column must never become a constant WHERE clause.
     for ([_]c_int{ c.SQLITE_DBCONFIG_DQS_DML, c.SQLITE_DBCONFIG_DQS_DDL }) |option| {
         var enabled: c_int = 1;
-        if (c.sqlite3_db_config(db.?, option, @as(c_int, 0), &enabled) != c.SQLITE_OK or enabled != 0)
+        if (c.sqlite3_db_config(handle, option, @as(c_int, 0), &enabled) != c.SQLITE_OK or enabled != 0)
             return error.UnsafeSqliteConfiguration;
     }
-    return .{ .handle = db.? };
+    return .{ .handle = handle };
 }
 
 extern fn sqlite3_limit(*c.sqlite3, c_int, c_int) c_int;

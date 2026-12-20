@@ -48,11 +48,10 @@ fn number(r: *Reader) !usize {
         else => error.InvalidPacket,
     };
 }
-fn base(comptime T: type) type {
-    return if (@typeInfo(T) == .optional) @typeInfo(T).optional.child else T;
-}
+const common = @import("native_common.zig");
+const scalar = @import("types.zig").scalar;
 fn kind(comptime T: type) u8 {
-    return switch (base(T)) {
+    return switch (scalar(T)) {
         i64 => 8,
         bool => 1,
         f64 => 5,
@@ -77,7 +76,7 @@ fn put(w: *Writer, value: anytype) !void {
             }
             try w.writeAll(value);
         },
-        else => unreachable,
+        else => @compileError("unsupported native MySQL type"),
     }
 }
 fn validateField(bytes: []const u8, comptime T: type) !void {
@@ -87,11 +86,11 @@ fn validateField(bytes: []const u8, comptime T: type) !void {
     try r.discardAll(6);
     const code = try r.takeByte();
     const flags = try r.takeInt(u16, .little);
-    if (base(T) == []const u8) {
+    if (scalar(T) == []const u8) {
         // MariaDB can label a text expression involving a user variable
         // as LONG_BLOB. All blob/string variants use length-coded bytes.
         if (code != 15 and (code < 249 or code > 254)) return error.ColumnType;
-    } else if (code != kind(T) or (base(T) == i64 and flags & 32 != 0)) return error.ColumnType;
+    } else if (code != kind(T) or (scalar(T) == i64 and flags & 32 != 0)) return error.ColumnType;
 }
 fn rowData(bytes: []const u8, comptime Row: type, remaining: *[]u8) !Row {
     var r = Reader.fixed(bytes);
@@ -105,13 +104,13 @@ fn rowData(bytes: []const u8, comptime Row: type, remaining: *[]u8) !Row {
             if (@typeInfo(T) != .optional) return error.UnexpectedNull;
             @field(out, name) = null;
         } else {
-            @field(out, name) = switch (base(T)) {
+            @field(out, name) = switch (scalar(T)) {
                 bool => switch (try r.takeByte()) {
                     0 => false,
                     1 => true,
                     else => return error.ColumnType,
                 },
-                i64, f64 => @as(base(T), @bitCast(try r.takeInt(u64, .little))),
+                i64, f64 => @as(scalar(T), @bitCast(try r.takeInt(u64, .little))),
                 []const u8 => blk: {
                     const n = try number(&r);
                     if (n > remaining.len) return error.TextBufferTooSmall;
@@ -120,7 +119,7 @@ fn rowData(bytes: []const u8, comptime Row: type, remaining: *[]u8) !Row {
                     remaining.* = remaining.*[n..];
                     break :blk dst;
                 },
-                else => unreachable,
+                else => @compileError("unsupported native MySQL type"),
             };
         }
     }
@@ -129,12 +128,7 @@ fn rowData(bytes: []const u8, comptime Row: type, remaining: *[]u8) !Row {
 }
 
 pub fn fetchAsync(self: Db, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) !Io.Future(anyerror![]P.Row) {
-    const Task = struct {
-        fn run(db: Db, a: P.Args, out: []P.Row, buf: []u8) anyerror![]P.Row {
-            return db.fetchInto(P, a, out, buf);
-        }
-    };
-    return self.io.concurrent(Task.run, .{ self, args, rows, text });
+    return common.fetchAsync(self.io, self, P, args, rows, text);
 }
 pub fn fetchInto(self: Db, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) ![]P.Row {
     if ((P.dialect != .mysql and P.dialect != .mariadb) or !comptime std.mem.startsWith(u8, P.sql, "SELECT ")) @compileError("expected MySQL SELECT");

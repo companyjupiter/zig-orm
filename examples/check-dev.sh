@@ -36,7 +36,8 @@ for i in range(40):
         break
     except ConnectionRefusedError:
         time.sleep(.1)
-for path, code in [("/users",200),("/users/2",200),("/users/3",404),("/users/abc",400)]:
+for path, code in [("/users",200),("/users/2",200),("/users/3",404),("/users/abc",400),
+                   ("/users/9223372036854775808",400),("/other",404)]:
     conn.request("GET", path)
     response = conn.getresponse()
     assert response.status == code

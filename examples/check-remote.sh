@@ -79,6 +79,7 @@ fi
 ORM_PORT=$(docker inspect -f "{{(index (index .NetworkSettings.Ports \"$port/tcp\") 0).HostPort}}" "$db")
 export ORM_PORT
 "$binary"
+if [ "${ORM_BENCH_ONLY:-0}" = 1 ]; then exit 0; fi
 if [ "$engine" = postgres ]; then
  docker exec -u postgres "$db" sh -ec 'cd "$PGDATA"; { echo "hostssl fixture fixture all cert"; cat pg_hba.conf; } >client.conf; mv client.conf pg_hba.conf; pg_ctl reload'
  sleep 1

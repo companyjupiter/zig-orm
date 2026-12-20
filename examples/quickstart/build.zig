@@ -20,6 +20,6 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     }) });
     contract.root_module.addImport("orm", dep.module("orm"));
-    b.step("test", "Run the 1.x compatibility contract").dependOn(&b.addRunArtifact(contract).step);
+    b.step("test", "Run the 3.x compatibility contract").dependOn(&b.addRunArtifact(contract).step);
     b.step("run", "Read a user from SQLite").dependOn(&b.addRunArtifact(exe).step);
 }

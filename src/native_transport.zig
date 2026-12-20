@@ -100,13 +100,13 @@ fn interrupt(io: Io, stream: Io.net.Stream, deadline: Io.Timeout) bool {
 }
 pub fn timed(p: *Link, comptime Result: type, comptime operation: anytype, args: anytype) anyerror!Result {
     if (p.broken) return error.ConnectionLost;
+    // A failed exchange (including a health probe) may leave unread bytes.
+    // Join the timer before aborting so it cannot shut down a reused fd.
+    errdefer p.abort();
     if (p.query_timeout_ms == 0) return @call(.auto, operation, args);
     const timeout: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(p.query_timeout_ms) } };
     var timer = try p.io.concurrent(interrupt, .{ p.io, p.stream, timeout.toDeadline(p.io) });
     const result = @call(.auto, operation, args);
-    if (timer.cancel(p.io)) {
-        p.abort();
-        return error.QueryTimeout;
-    }
+    if (timer.cancel(p.io)) return error.QueryTimeout;
     return result;
 }

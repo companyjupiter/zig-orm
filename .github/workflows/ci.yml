@@ -100,7 +100,7 @@ jobs:
         env:
           ENGINE: ${{ matrix.suite }}
         run: |
-          zig build-exe -target x86_64-linux --dep orm -Mroot=examples/native.zig -Morm=src/root.zig -femit-bin=native-probe
+          zig build-exe -target x86_64-linux --dep orm -Mroot=examples/integration/native.zig -Morm=src/root.zig -femit-bin=native-probe
           if [ "$ENGINE" = postgres ]; then
             sh examples/check-native.sh ./native-probe
           else
@@ -111,7 +111,8 @@ jobs:
         env:
           ENGINE: ${{ matrix.suite }}
         run: |
-          zig build-exe --dep orm -Mroot=examples/remote.zig -Morm=src/root.zig -femit-bin=remote-probe
+          zig build-exe --dep orm -Mroot=examples/integration/remote.zig -Morm=src/root.zig -femit-bin=remote-probe
+          zig build-exe --dep orm -Mroot=examples/integration/native_bench.zig -Morm=src/root.zig -fno-emit-bin
           timeout 180 sh examples/check-remote.sh "$ENGINE" ./remote-probe
           ORM_TLS12=1 timeout 180 sh examples/check-remote.sh "$ENGINE" ./remote-probe
       - name: Test embedded DuckDB

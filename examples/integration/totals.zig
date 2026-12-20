@@ -11,8 +11,7 @@ pub fn verify(db: anytype, comptime dialect: orm.Dialect, comptime Users: type) 
     const Count = Users.count(dialect, options);
     var result = try db.query(Count, .{@as(i64, -1)});
     defer result.close();
-    const total = (try result.next()).?.total;
-    try std.testing.expectEqual(1, total);
+    const row = try result.next() orelse return error.MissingCount;
+    try std.testing.expectEqual(1, row.total);
     try std.testing.expect(try result.next() == null);
-    std.debug.print("Total before pagination: {d}\n", .{total});
 }

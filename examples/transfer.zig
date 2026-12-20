@@ -1,5 +1,6 @@
 const std = @import("std");
 const orm = @import("orm");
+
 const Accounts = orm.Model("accounts", struct { id: i64, cents: i64 });
 const Payment = struct { from: i64, to: i64, cents: i64 };
 
