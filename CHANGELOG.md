@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.4.0
+
+Single-row fetches allocate exactly one row when present. PostgreSQL reserves the known row count before copying. Added 64-worker load support, deadline comparisons and a compile-size benchmark. See docs/performance.md for mixed P99 results.
+
+단일 조회와 PostgreSQL 대량 조회의 메모리 할당을 개선했습니다. 64스레드 부하, 타임아웃 비용, 컴파일 시간과 크기를 측정했습니다. 일부 조건에서 P99가 증가해 결과를 성능 문서에 함께 공개합니다.
+
 ## 3.3.0
 
 Separated the public module, model operations and SQL builders. SQLite and DuckDB use explicit type switches. Owned and caller-buffer results share a field copier. Public imports remain unchanged.

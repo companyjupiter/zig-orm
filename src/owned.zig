@@ -29,11 +29,19 @@ pub fn collect(rows_cursor: anytype, allocator: std.mem.Allocator, comptime P: t
     var arena = std.heap.ArenaAllocator.init(allocator);
     errdefer arena.deinit();
     const a = arena.allocator();
+    if (one) {
+        const first = try cursor.next() orelse return .{ .arena = arena, .rows = &.{} };
+        const dest = try a.alloc(P.Row, 1);
+        dest[0] = try copyRow(first, Arena{ .allocator = a });
+        return .{ .arena = arena, .rows = dest };
+    }
     var rows: std.ArrayList(P.Row) = .empty;
+    // Materialized drivers already know the exact row count.
+    if (@hasDecl(@TypeOf(cursor), "remainingRows"))
+        try rows.ensureTotalCapacityPrecise(a, cursor.remainingRows());
     while (try cursor.next()) |value| {
         const row = try copyRow(value, Arena{ .allocator = a });
         try rows.append(a, row);
-        if (one) break;
     }
     return .{ .arena = arena, .rows = rows.items };
 }

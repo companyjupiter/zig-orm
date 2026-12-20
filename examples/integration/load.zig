@@ -98,8 +98,8 @@ fn Load(comptime Driver: type, comptime dialect_id: orm.Dialect, comptime mode: 
             const phases = if (profile and !pipeline) try std.heap.page_allocator.alloc(Worker.Phase, samples.len) else null;
             defer if (phases) |data| std.heap.page_allocator.free(data);
             var gate = std.atomic.Value(bool).init(false);
-            var workers: [16]Worker = undefined;
-            var threads: [16]std.Thread = undefined;
+            var workers: [64]Worker = undefined;
+            var threads: [64]std.Thread = undefined;
             var started: usize = 0;
             const start = blk: {
                 defer {
@@ -166,7 +166,7 @@ pub fn run(init: std.process.Init, comptime Driver: type, config: Config(Driver)
     }
     if (init.environ_map.get("ORM_LOAD_WORKERS")) |raw| {
         const workers = try std.fmt.parseInt(usize, raw, 10);
-        if (workers == 0 or workers > 16) return error.InvalidWorkers;
+        if (workers == 0 or workers > 64) return error.InvalidWorkers;
         if (dialect == .postgres and init.environ_map.get("ORM_PG_PIPELINE") != null) {
             std.debug.print("PostgreSQL pool.fetchAll\n", .{});
             try Load(Driver, dialect, .pipeline, false).measure(init.io, config, workers, iters, wait_ms, false);

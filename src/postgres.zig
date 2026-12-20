@@ -211,6 +211,10 @@ pub fn Cursor(comptime Row: type) type {
         result: *Result,
         index: c_int = 0,
         done: bool = false,
+        pub fn remainingRows(self: *const @This()) usize {
+            if (self.done) return 0;
+            return @intCast(PQntuples(self.result) - self.index);
+        }
         pub fn close(self: @This()) void {
             defer Observer.Timer.finish(self.timer);
             PQclear(self.result);

@@ -481,3 +481,49 @@ The regular remote check still runs the full authentication suite when
 TLS 연결 하나에서 기본 키 하나를 100회 예열한 뒤 2,000회 조회합니다.
 출력 단위는 나노초입니다. 연결 수립, 풀 대기, 세션 초기화 시간은 제외하므로
 위의 풀 지연 시간과 직접 비교할 수 없습니다.
+
+## 3.4 release measurements
+
+Apple M5 Pro, Zig 0.17.1, same host, v3.1.0 versus the 3.4 candidate.
+Run both revisions with the 3.4 harness. These measurements describe this host.
+SQLite uses four pooled in-memory connections and ReleaseSafe. Each cell is
+the median of eight runs, alternating ABBA, 160,000 SELECT calls per run.
+Set ORM_LOAD_WORKERS and ORM_ITERATIONS to the workers and iterations below.
+All 7,680,000 calls succeeded with no rejection, failure or reconnect.
+
+| Workers | Iterations each | Baseline ops/s | Candidate ops/s | Baseline P99 µs | Candidate P99 µs |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 40000 | 547375 | 541763 | 57.31 | 57.46 |
+| 16 | 10000 | 202310 | 203223 | 172.52 | 160.92 |
+| 64 | 2500 | 204166 | 203893 | 502.42 | 502.23 |
+
+An initial six-pair test with only 3,000 calls per worker showed 5.9% higher
+four-worker P99. The longer test reduced this difference to 0.25%. Throughput
+at four workers remained about 1% lower. Small differences can reflect scheduling.
+
+For [TLS lookups](#pure-zig-tls-lookup-benchmark) use ReleaseFast and the
+same Docker fixture per engine. Each condition has six runs. Alternate
+baseline, candidate, timed candidate, then reverse. Set ORM_QUERY_TIMEOUT_MS
+to 5000 for the timed candidate and zero otherwise. Values are median P50/P99
+in µs with one persistent connection. A deadline adds a concurrent timer.
+
+| Engine | Baseline | Candidate | Candidate with 5 s deadline |
+| --- | ---: | ---: | ---: |
+| PostgreSQL | 131.06 / 168.92 | 125.81 / 163.65 | 133.77 / 177.75 |
+| MySQL | 238.67 / 304.50 | 239.44 / 307.54 | 247.63 / 296.83 |
+| MariaDB | 244.48 / 296.04 | 243.04 / 306.42 | 245.85 / 295.67 |
+
+MySQL and MariaDB P99 increased by 1.0% and 3.5% with deadlines disabled.
+Do not infer that timers improve tail latency from these short samples.
+
+Run `python3 tools/scale.py /path/to/checkout` on macOS or Linux to build
+stripped static libraries exposing generated SQL strings with a runtime index.
+This exercises plan generation, excluding database drivers. At 500 tables
+and 5,000 plans the baseline took 1.130 s and produced 473,816 bytes.
+The candidate took 1.139 s and produced 473,824 bytes. Peak child RSS was
+238,656 and 240,032 KiB respectively. Single builds include compiler startup.
+
+SQLite 연결 4개로 768만 건을 조회해 모두 성공했습니다. 16스레드 P99는
+약 6.7% 줄었고 4스레드는 0.25% 늘었습니다. 단일 TLS 연결에서 MySQL과
+MariaDB P99는 각각 1.0%, 3.5% 증가했습니다. 환경과 측정 시간에 따라
+달라질 수 있으므로 위 표의 처리량과 지연 시간을 함께 확인하세요.

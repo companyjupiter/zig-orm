@@ -30,6 +30,7 @@ pub fn main(init: std.process.Init) !void {
     const cfg: orm.Native.Config = .{
         .io = init.io,
         .allocator = init.gpa,
+        .query_timeout_ms = try std.fmt.parseInt(u32, env.get("ORM_QUERY_TIMEOUT_MS") orelse "0", 10),
         .host = "localhost",
         .address = "127.0.0.1",
         .port = try std.fmt.parseInt(u16, env.get("ORM_PORT") orelse return error.MissingPort, 10),
