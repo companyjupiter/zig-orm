@@ -22,7 +22,7 @@ tmp=$(cd "$tmp" && pwd -P)
  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=fixture-root -keyout root.key -out root.pem 2>/dev/null
  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=wrong-root -keyout wrong.key -out wrong.pem 2>/dev/null
  openssl req -new -newkey rsa:2048 -nodes -subj /CN=localhost -keyout server.key -out server.csr 2>/dev/null
- printf 'subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' >extensions
+ printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' >extensions
  openssl x509 -req -in server.csr -CA root.pem -CAkey root.key -CAcreateserial -days 1 -extfile extensions -out server.pem
  openssl ecparam -name prime256v1 -genkey -noout -out client.key
  openssl ec -in client.key -outform DER -out client.der

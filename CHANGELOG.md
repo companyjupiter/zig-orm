@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.10.0
+
+### Pure Zig credential refresh via EC2, ECS and STS
+
+Select EC2 IMDSv2, ECS task credentials or HTTPS STS per physical connection. Native sources require no AWS CLI, credential file or callback. Tests verify SigV4 and Aurora logins with AWS Emulator.
+
+EC2 IMDSv2, ECS 태스크 역할과 STS를 지원합니다. 네이티브 모드는 새 연결마다 AWS CLI, 자격 증명 파일, 콜백 없이 자격 증명을 가져옵니다. AWS Emulator에서 Aurora 인증을 검증했습니다.
+
 ## 2.9.0
 
 ### Encrypted PKCS#8 client keys

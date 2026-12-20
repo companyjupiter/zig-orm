@@ -16,15 +16,21 @@ for attempt in 1 2 3 4 5; do
 done
 test -s "$AWS_SHARED_CREDENTIALS_FILE"
 if [ -n "${ORM_IAM_PROBE:-}" ]; then
+    account=$(aws --endpoint-url https://127.0.0.1:19297 sts get-caller-identity --query Account --output text)
+    trust='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::'"$account"':root"},"Action":"sts:AssumeRole"}]}'
+    ORM_ROLE_ARN=$(aws --endpoint-url https://127.0.0.1:19297 iam create-role --role-name orm-test --assume-role-policy-document "$trust" --query Role.Arn --output text)
+    export ORM_ROLE_ARN
     openssl req -new -x509 -newkey rsa:2048 -passout pass:fixture -days 1 -subj /CN=iamuser \
         -keyout "$tmp/client.key" -out "$tmp/client.pem" 2>/dev/null
     export ORM_CLIENT_CERT="$tmp/client.pem" ORM_CLIENT_KEY="$tmp/client.key"
 fi
 iam_probe() {
     [ -n "${ORM_IAM_PROBE:-}" ] || return 0
-    printf '[default]\ncredential_process = python3 "%s/examples/emulator-session.py"\n' "$PWD" >"$tmp/cli-config"
-    ORM_EMULATOR_TMP="$tmp" AWS_CONFIG_FILE="$tmp/cli-config" AWS_SHARED_CREDENTIALS_FILE=/dev/null \
-        AWS_EC2_METADATA_DISABLED=true "$ORM_IAM_PROBE" "$engine" "$1"
+    access=$(aws configure get aws_access_key_id)
+    secret=$(aws configure get aws_secret_access_key)
+    AWS_ACCESS_KEY_ID="$access" AWS_SECRET_ACCESS_KEY="$secret" \
+        AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null PATH=/nonexistent \
+        "$ORM_IAM_PROBE" "$engine" "$1"
 }
 for engine in postgresql mysql; do
     id=orm-$engine
@@ -63,9 +69,3 @@ for engine in postgresql mysql; do
     "$probe" "$engine" "${2##*:}"
     echo "$engine promotion + reconnect passed"
 done
-
-if [ -n "${ORM_IAM_PROBE:-}" ]; then
-    echo "STS requests $(wc -l <"$tmp/sessions"), unique $(sort -u "$tmp/sessions" | wc -l)"
-    test "$(sort -u "$tmp/sessions" | wc -l)" -eq 24
-    echo "24 distinct STS sessions verified"
-fi

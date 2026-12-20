@@ -19,7 +19,17 @@ pub fn main(init: std.process.Init) !void {
                 var c = cfg;
                 c.password = "";
                 c.iam = .{ .region = "us-east-1" };
-                for (0..2) |_| {
+                if (env.get("ORM_STS_PORT")) |port| {
+                    c.iam.?.source = .{ .sts = .{
+                        .bootstrap = .{ .access_key = "BOOTSTRAP", .secret_key = "example-secret" },
+                        .emulator = .{ .port = try std.fmt.parseInt(u16, port, 10), .ca_file = c.ca_file.? },
+                    } };
+                }
+                for (0..2) |i| {
+                    if (i == 1 and c.iam.?.source == .sts) {
+                        c.iam.?.source.sts.role_arn = "arn:aws:iam::123456789012:role/fixture";
+                        c.iam.?.source.sts.bootstrap.session_token = "temporary/+=";
+                    }
                     const db = try orm.Native.Client(engine).open(c);
                     db.close();
                 }

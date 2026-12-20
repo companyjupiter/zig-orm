@@ -24,10 +24,14 @@ pub fn main(init: std.process.Init) !void {
     var storage: orm.Native.ClientIdentity.PemStorage = .{};
     defer storage.deinit();
     const identity = try orm.Native.ClientIdentity.fromEncryptedPem(&storage, cert, key, "fixture");
-    if (std.mem.eql(u8, args[1], "postgresql")) return verify(.postgres, cfg, identity);
-    return verify(.mysql, cfg, identity);
+    const iam: orm.Native.Iam = .{ .region = "us-east-1", .source = .{ .sts = .{
+        .bootstrap = try orm.Native.Iam.Credentials.fromEnv(env),
+        .emulator = .{ .port = 19297, .ca_file = cfg.ca_file.? },
+    } } };
+    if (std.mem.eql(u8, args[1], "postgresql")) return verify(.postgres, cfg, identity, iam, env.get("ORM_ROLE_ARN").?);
+    return verify(.mysql, cfg, identity, iam, env.get("ORM_ROLE_ARN").?);
 }
-fn verify(comptime d: orm.Dialect, cfg: orm.Native.Config, identity: orm.Native.ClientIdentity) !void {
+fn verify(comptime d: orm.Dialect, cfg: orm.Native.Config, identity: orm.Native.ClientIdentity, iam: orm.Native.Iam, role: []const u8) !void {
     const Client = orm.Native.Client(d);
     const control = try Client.open(cfg);
     control.close();
@@ -43,17 +47,35 @@ fn verify(comptime d: orm.Dialect, cfg: orm.Native.Config, identity: orm.Native.
     c.host = "127.0.0.1";
     c.query_timeout_ms = 1000;
     c.password = "";
-    c.iam = .{ .region = "us-east-1" };
+    c.iam = iam;
+    var first: [65535]u8 = undefined;
+    defer std.crypto.secureZero(u8, &first);
+    var second: [65535]u8 = undefined;
+    defer std.crypto.secureZero(u8, &second);
+    const a = try iam.signConnection(c.io, c.allocator, c.host, c.port, c.user, &first);
+    const b = try iam.signConnection(c.io, c.allocator, c.host, c.port, c.user, &second);
+    if (std.mem.eql(u8, try sessionId(a), try sessionId(b))) return error.CredentialsNotRotated;
+    std.debug.print("Native STS rotation verified\n", .{});
     var wrong = c;
     wrong.iam.?.region = "us-west-2";
     if (Client.open(wrong)) |unexpected| {
         unexpected.close();
         return error.UnexpectedLogin;
     } else |err| if (err != error.ServerError) return err;
-    for (0..2) |_| {
+    for (0..2) |i| {
+        if (i == 1) c.iam.?.source.sts.role_arn = role;
         const db = try Client.open(c);
         defer db.close();
         if (!db.healthy()) return error.PingFailed;
     }
     std.debug.print("{s} IAM login accepted\n", .{@tagName(d)});
+}
+
+fn sessionId(token: []const u8) ![]const u8 {
+    const prefix = "X-Amz-Credential=";
+    const start = std.mem.find(u8, token, prefix) orelse return error.MissingCredentials;
+    const tail = token[start + prefix.len ..];
+    const end = std.mem.find(u8, tail, "%2F") orelse return error.MissingCredentials;
+    if (end == 0 or std.mem.find(u8, tail, "X-Amz-Security-Token=") == null) return error.MissingCredentials;
+    return tail[0..end];
 }
