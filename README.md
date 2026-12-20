@@ -116,6 +116,14 @@ zig build example
 <details>
 <summary>Primary-key latency fell in all 24 pairs. Expand for full results and limitations.</summary>
 
+## SQLite mixed workload — interrupted before 24 hours
+
+**Incomplete.** The last checkpoint recorded 2 h 44 min 2.285 s of awake time (9,842,285 ms, 11.39% of the target), 7,442,000 writes and 29,768,000 verified reads. The process stopped before logging `final reopen verified`. The exact runtime and cause of interruption are unknown.
+
+The [runner](examples/mixed.zig) used the v1.0.7 library, updated a single row, checked the revision four times per write and paused 10 ms after each ten-write transaction. Across 163 checkpoints, all 162 intervals were 60.014–61.386 s. Median writes/s fell from 774.8 over the first 60 intervals to 721.3 over the last 60 (−6.9%). These paced rates do not measure peak throughput.
+
+A read-only inspection returned `ok` from `PRAGMA integrity_check`. The stored revision was 7,448,430, or 6,430 beyond the last logged write count. Writes between checkpoints can explain the gap, but the final revision could not be matched to a completion record. This run does not establish leak freedom or crash recovery. [Reproduction steps](docs/reliability.md#sqlite-mixed-workload)
+
 ## PostgreSQL single-read callbacks in v1.0.7
 
 Declare the first `withConnection` callback argument as [`*Pool.SingleRead`](docs/usage.md#single-read-callbacks) to pipeline one bound SELECT and session cleanup with libpq 14+. FIFO admission and confirmed reset still apply. Existing `orm.Postgres` callbacks keep their multi-command behavior.
