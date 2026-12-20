@@ -256,6 +256,8 @@ SET, GET, DEL마다 소켓을 새로 엽니다. 클라이언트를 사용하는 
 
 `try client.setMany(entries, .if_absent)`에 비어 있지 않은 `orm.Redis.Entry` 슬라이스를 전달하면 MSETNX로 한 번에 저장합니다. 하나라도 이미 존재하면 아무 키도 변경하지 않고 false를 반환합니다. 조건 없이 덮어쓰려면 `.always`를 사용하세요. 저장에 성공하면 기존 만료 시각이 해제되며 새 만료 시각은 지정하지 않습니다.
 
+`const total = try client.incrementBy("visits", 1);`로 i64 카운터를 원자적으로 갱신합니다. 키가 없으면 0에서 시작하고 음수를 전달하면 감소합니다. 기존 만료 시각은 유지합니다. 정수 범위를 벗어나거나 값이 정수가 아니면 변경 없이 `error.RedisError`를 반환합니다. 응답이 끊기면 반영 여부를 알 수 없으므로 바로 재시도하지 마세요.
+
 ## 라이선스
 
 [MIT](LICENSE) © 2026 companyjupiter

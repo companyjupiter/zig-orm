@@ -268,6 +268,8 @@ Use `try client.getMany(&keys, &values, &storage)` for one MGET round trip. Supp
 
 For one atomic batch, pass a nonempty slice of `orm.Redis.Entry` to `try client.setMany(entries, .if_absent)`. MSETNX returns false and writes nothing if any key exists. Use `.always` for unconditional MSET. Successful writes replace values and clear previous deadlines. Neither mode sets a new expiry.
 
+Use `const total = try client.incrementBy("visits", 1);` for an atomic signed i64 counter. Missing keys start at zero. Negative deltas subtract. Existing expiry is preserved. Overflow and non-integer values return `error.RedisError` without changing the key. A lost reply leaves the outcome unknown, so avoid blind retries.
+
 ## License
 
 [MIT](LICENSE) © 2026 companyjupiter

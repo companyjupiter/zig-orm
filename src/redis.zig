@@ -210,3 +210,29 @@ test "MSET uses byte lengths for binary keys, empty values and embedded CRLF" {
     try encode(&writer, "MSET", .{ .entries = &.{ .{ .key = "k\x00", .value = "" }, .{ .key = "별", .value = "a\r\nb" } } });
     try std.testing.expectEqualStrings("*5\r\n$4\r\nMSET\r\n$2\r\nk\x00\r\n$0\r\n\r\n$3\r\n별\r\n$4\r\na\r\nb\r\n", writer.buffered());
 }
+
+fn parseCounter(line: []const u8) !i64 {
+    if (line.len < 2 or line[0] != ':') return error.InvalidResponse;
+    const digits = if (line[1] == '-') line[2..] else line[1..];
+    if (digits.len == 0) return error.InvalidResponse;
+    for (digits) |ch| if (!std.ascii.isDigit(ch)) return error.InvalidResponse;
+    return std.fmt.parseInt(i64, line[1..], 10) catch return error.InvalidResponse;
+}
+
+/// Apply one signed INCRBY and return the new value. Never replay on a lost reply.
+pub fn incrementBy(self: Redis, key: []const u8, delta: i64) !i64 {
+    var digits: [20]u8 = undefined;
+    const amount = try std.fmt.bufPrint(&digits, "{d}", .{delta});
+    const stream = try self.send("INCRBY", &.{ key, amount });
+    defer stream.close(self.io);
+    var buf: [512]u8 = undefined;
+    var input = stream.reader(self.io, &buf);
+    return parseCounter(try header(&input.interface));
+}
+
+test "Redis signed counters accept both limits and reject malformed replies" {
+    try std.testing.expectEqual(std.math.minInt(i64), try parseCounter(":-9223372036854775808"));
+    try std.testing.expectEqual(std.math.maxInt(i64), try parseCounter(":9223372036854775807"));
+    for ([_][]const u8{ "", ":", ":-", ":1_0", "$5", ":9223372036854775808", ":-9223372036854775809" }) |bad|
+        try std.testing.expectError(error.InvalidResponse, parseCounter(bad));
+}
