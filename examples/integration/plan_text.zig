@@ -3,6 +3,18 @@ const orm = @import("orm");
 
 /// A NUL in the SQL template must never turn a conditional delete into a full delete.
 pub fn verify(db: anytype, comptime d: orm.Dialect) !void {
+    if (d == .postgres or d == .duckdb) {
+        const NullRow = struct {
+            pub const dialect = d;
+            pub const sql: [:0]const u8 = "SELECT CAST(NULL AS BIGINT) AS id";
+            pub const Args = @Tuple(&.{});
+            pub const Row = struct { id: i64 };
+        };
+        var cursor = try db.query(NullRow, .{});
+        defer cursor.close();
+        try std.testing.expectError(error.UnexpectedNull, cursor.next());
+        try std.testing.expect(try cursor.next() == null);
+    }
     const Probe = orm.Model("orm_plan_probe", struct { id: i64 });
     _ = try db.run(Probe.createTable(d, .{ .temporary = true }), .{});
     _ = try db.run(Probe.insert(d), .{1});

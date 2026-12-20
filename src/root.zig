@@ -1,5 +1,5 @@
 //! Typed query plans and database adapters. See docs/compatibility.md for the 3.x contract.
-pub const version = "3.1.0";
+pub const version = "3.1.1";
 const std = @import("std");
 const scalar = types_sql.scalar;
 pub const Db = @import("sqlite.zig");

@@ -210,6 +210,7 @@ pub fn Cursor(comptime Row: type) type {
         timer: ?Observer.Timer = null,
         result: *Result,
         index: c_int = 0,
+        done: bool = false,
         pub fn close(self: @This()) void {
             defer Observer.Timer.finish(self.timer);
             PQclear(self.result);
@@ -218,6 +219,8 @@ pub fn Cursor(comptime Row: type) type {
             errdefer if (self.timer) |*timer| {
                 timer.failed = true;
             };
+            if (self.done) return null;
+            errdefer self.done = true;
             if (self.index >= PQntuples(self.result)) return null;
             var row: Row = undefined;
             inline for (comptime std.meta.fieldNames(Row), 0..) |name, i| {

@@ -31,6 +31,7 @@ tx: [32768]u8,
 plain_in: [65536]u8,
 plain_out: [16384]u8,
 query_timeout_ms: u32,
+gate: Io.Mutex = .init,
 broken: bool = false,
 in_transaction: bool = false,
 
@@ -47,6 +48,7 @@ pub fn connect(c: Config) !*Link {
     p.io = c.io;
     p.allocator = c.allocator;
     p.query_timeout_ms = c.query_timeout_ms;
+    p.gate = .init;
     p.broken = false;
     p.in_transaction = false;
     const options: Io.net.IpAddress.ConnectOptions = .{ .mode = .stream };
@@ -85,6 +87,8 @@ pub fn abort(p: *Link) void {
     p.broken = true;
 }
 pub fn close(p: *Link) void {
+    // A scheduled fetch reserves the gate before its worker starts.
+    p.gate.lockUncancelable(p.io);
     const a = p.allocator;
     p.abort();
     std.crypto.secureZero(u8, std.mem.asBytes(p));

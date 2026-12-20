@@ -55,6 +55,15 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
         rejected: Counter = .init(0),
         reconnects: Counter = .init(0),
         failures: Counter = .init(0),
+        open_failures: if (Network) Counter else void = if (Network) .init(0) else {},
+        last_open_error: if (Network) std.atomic.Value(u16) else void = if (Network) .init(0) else {},
+
+        /// Most recent failed open across all slots, retained after recovery.
+        pub fn lastOpenError(self: *const Self) ?anyerror {
+            if (!Network) return null;
+            const code = self.last_open_error.load(.acquire);
+            return if (code == 0) null else @errorFromInt(code);
+        }
         pub const Options = struct {
             min: usize = 1,
             max: usize = size,
@@ -120,11 +129,11 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
             }
         }
 
-        pub const Stats = struct { active: usize, waiting: usize, acquired: usize, rejected: usize, reconnects: usize, failures: usize };
+        pub const Stats = struct { active: usize, waiting: usize, acquired: usize, rejected: usize, reconnects: usize, open_failures: usize = 0, failures: usize };
         /// Independent relaxed loads. A snapshot can span concurrent changes.
         pub fn stats(self: *const Self) Stats {
             var out: Stats = undefined;
-            inline for (comptime std.meta.fieldNames(Stats)) |name| @field(out, name) = @field(self, name).load(.monotonic);
+            inline for (comptime std.meta.fieldNames(Stats)) |name| @field(out, name) = if (@FieldType(Self, name) == void) 0 else @field(self, name).load(.monotonic);
             return out;
         }
 
@@ -313,7 +322,13 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
                                 continue;
                             }
                         }
-                        slot.db = Driver.open(self.config) catch {
+                        slot.db = Driver.open(self.config) catch |err| {
+                            self.last_open_error.store(@intFromError(err), .release);
+                            _ = self.open_failures.fetchAdd(1, .monotonic);
+                            switch (@as(anyerror, err)) {
+                                error.OutOfMemory, error.Canceled, error.InvalidConfig, error.InvalidCaPath, error.EmptyCa, error.AuthenticationFailed => return err,
+                                else => {},
+                            }
                             if (self.io) |io| {
                                 slot.retry_at = std.Io.Timestamp.now(io, .awake).toMilliseconds() + slot.delay_ms;
                                 slot.delay_ms = @min(5000, slot.delay_ms * 2);
@@ -554,4 +569,28 @@ test "elastic growth, runtime cap, leak detection and retirement" {
     p.slots[0].born -= 100000;
     try p.withConnection({}, F.work);
     try std.testing.expectEqual(1, p.stats().reconnects);
+}
+
+test "elastic open preserves transient errors and propagates resource failures" {
+    const Fake = struct {
+        pub const PoolConfig = bool;
+        pub fn open(oom: bool) !@This() {
+            if (oom) return error.OutOfMemory;
+            return error.ConnectionRefused;
+        }
+        pub fn healthy(_: @This()) bool {
+            return true;
+        }
+        pub fn close(_: @This()) void {}
+        fn never(_: @This(), _: void) !void {
+            unreachable;
+        }
+    };
+    for ([_]bool{ true, false }) |oom| {
+        var pool = try Pool(Fake, 1).initElastic(std.testing.io, oom, .{ .min = 0, .max = 1 });
+        defer pool.deinit();
+        try std.testing.expectError(if (oom) error.OutOfMemory else error.ConnectionUnavailable, pool.withConnection({}, Fake.never));
+        try std.testing.expectEqual(@as(anyerror, if (oom) error.OutOfMemory else error.ConnectionRefused), pool.lastOpenError().?);
+        try std.testing.expectEqual(1, pool.stats().open_failures);
+    }
 }

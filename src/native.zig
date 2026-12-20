@@ -371,32 +371,50 @@ pub fn Client(comptime dialect: orm.Dialect) type {
         }
         pub fn fetchInto(self: Self, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) ![]P.Row {
             if (P.dialect != dialect) @compileError("wrong dialect");
+            if (!self.link.gate.tryLock()) return error.ConnectionBusy;
+            return self.fetchReserved(P, args, rows, text);
+        }
+        fn fetchReserved(self: Self, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) ![]P.Row {
             const p = self.link;
+            defer p.gate.unlock(p.io);
             return p.timed([]P.Row, Driver.select, .{ &p.tls.reader, &p.tls.writer, P, args, rows, text, p.in_transaction });
         }
         pub const PoolConfig = Config;
         pub fn healthy(self: Self) bool {
+            if (!self.link.gate.tryLock()) return false;
+            defer self.link.gate.unlock(self.link.io);
             if (self.link.broken or self.link.in_transaction) return false;
             self.link.timed(void, Driver.ping, .{self.link}) catch return false;
             return true;
         }
         pub fn resetSession(self: Self, c: Config) !void {
+            if (!self.link.gate.tryLock()) return error.ConnectionBusy;
+            defer self.link.gate.unlock(self.link.io);
             if (self.link.broken or self.link.in_transaction) return error.ResetFailed;
             try self.link.timed(void, Driver.reset, .{ self.link, c });
         }
         pub fn run(self: Self, comptime P: type, args: P.Args) !usize {
             if (P.dialect != dialect or P.Row != void) @compileError("expected a matching write plan");
             if (comptime !std.mem.startsWith(u8, P.sql, "INSERT ") and !std.mem.startsWith(u8, P.sql, "UPDATE ") and !std.mem.startsWith(u8, P.sql, "DELETE ")) @compileError("expected INSERT, UPDATE or DELETE");
+            if (!self.link.gate.tryLock()) return error.ConnectionBusy;
+            defer self.link.gate.unlock(self.link.io);
             return self.link.timed(usize, Driver.run, .{ self.link, P, args });
         }
         pub fn transaction(self: Self, context: anytype, comptime callback: anytype) !void {
             const p = self.link;
-            if (p.broken) return error.ConnectionLost;
-            if (p.in_transaction) return error.NestedTransaction;
-            try p.timed(void, Driver.control, .{ p, "BEGIN", true });
-            p.in_transaction = true;
+            {
+                if (!p.gate.tryLock()) return error.ConnectionBusy;
+                defer p.gate.unlock(p.io);
+                if (p.broken) return error.ConnectionLost;
+                if (p.in_transaction) return error.NestedTransaction;
+                try p.timed(void, Driver.control, .{ p, "BEGIN", true });
+                p.in_transaction = true;
+            }
+            const result = callback(self, context);
+            p.gate.lockUncancelable(p.io);
+            defer p.gate.unlock(p.io);
             defer p.in_transaction = false;
-            callback(self, context) catch |err| {
+            result catch |err| {
                 if (!p.broken) p.timed(void, Driver.control, .{ p, "ROLLBACK", false }) catch return error.RollbackFailed;
                 return err;
             };
@@ -407,7 +425,16 @@ pub fn Client(comptime dialect: orm.Dialect) type {
             };
         }
         pub fn fetchAsync(self: Self, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) !Io.Future(anyerror![]P.Row) {
-            return common.fetchAsync(self.link.io, self, P, args, rows, text);
+            if (P.dialect != dialect) @compileError("wrong dialect");
+            const Task = struct {
+                fn run(client: Self, params: P.Args, out: []P.Row, buf: []u8) anyerror![]P.Row {
+                    return client.fetchReserved(P, params, out, buf);
+                }
+            };
+            const p = self.link;
+            if (!p.gate.tryLock()) return error.ConnectionBusy;
+            errdefer p.gate.unlock(p.io);
+            return p.io.concurrent(Task.run, .{ self, args, rows, text });
         }
     };
 }
@@ -428,4 +455,18 @@ test "PostgreSQL does not read a field header past a short frame" {
     var desc = Reader.fixed("\x00\x01next");
     try std.testing.expectError(error.InvalidPacket, description(&desc, Row, 2));
     try std.testing.expectEqualStrings("next", desc.buffered());
+}
+
+test "reserved TLS session rejects a second operation without touching the socket" {
+    var link: Link = undefined;
+    link.io = std.testing.io;
+    link.gate = .init;
+    try std.testing.expect(link.gate.tryLock());
+    defer link.gate.unlock(link.io);
+    const db = Client(.postgres){ .link = &link };
+    const Items = orm.Model("items", struct { id: i64 });
+    const P = Items.select(.postgres, &.{.id}, .id);
+    var rows: [1]P.Row = undefined;
+    try std.testing.expectError(error.ConnectionBusy, db.fetchInto(P, .{1}, &rows, &.{}));
+    try std.testing.expectError(error.ConnectionBusy, db.fetchAsync(P, .{1}, &rows, &.{}));
 }

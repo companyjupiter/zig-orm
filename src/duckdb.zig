@@ -172,6 +172,7 @@ pub fn Cursor(comptime Row: type) type {
                 timer.failed = true;
             };
             if (self.done) return null;
+            errdefer self.done = true;
             if (self.chunk == null or self.index >= duckdb_data_chunk_get_size(self.chunk.?)) {
                 if (self.chunk != null) duckdb_destroy_data_chunk(&self.chunk);
                 self.chunk = duckdb_fetch_chunk(self.result);

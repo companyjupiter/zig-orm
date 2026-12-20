@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.1.1
+
+PostgreSQL and DuckDB stop iteration after a decoding error. Pools track failed opens via lastOpenError() and stats().open_failures. TLS clients reserve the stream before scheduling an asynchronous read. Continue to await or cancel each future before leaving its scope.
+
+PostgreSQL과 DuckDB에서 행 변환 실패 후 반복을 종료합니다. 풀의 연결 실패 원인과 건수를 조회할 수 있으며, 비동기 TLS 조회 중 중복 사용을 차단합니다. 작업 범위를 벗어나기 전에 반드시 await 또는 cancel을 호출하세요.
+
 ## 3.1.0
 
 ### Owned results and native session cleanup
