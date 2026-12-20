@@ -28,7 +28,7 @@ has already disconnected. [Measure a single TLS lookup](performance.md#pure-zig-
 separately from the C adapter pool benchmarks.
 
 For encrypted PEM keys, `PemStorage.scratch_allocator` controls temporary
-scrypt memory on main. The default remains the page allocator. Scratch
+scrypt memory in v3.1. The default remains the page allocator. Scratch
 memory is wiped before it is freed. Keep the storage alive while the
 identity is in use and call `deinit()` when finished.
 
@@ -66,7 +66,7 @@ cfg.identity = try orm.Native.ClientIdentity.fromEncryptedPem(&storage, chain_pe
 
 For DER call fromEncryptedPkcs8 with storage, the borrowed DER chain, encrypted DER and passphrase. The supported ENCRYPTED PRIVATE KEY profile is PBES2 with PBKDF2-HMAC-SHA256 (8–128 byte salt, up to 2,000,000 iterations) and AES-128-CBC or AES-256-CBC. The same API also accepts PBES2 scrypt with AES-128/256-CBC and traditional RSA PRIVATE KEY or EC PRIVATE KEY PEM with Proc-Type: 4,ENCRYPTED and AES-128-CBC or AES-256-CBC. Traditional PEM uses OpenSSL's old MD5 derivation for import compatibility. Prefer encrypted PKCS#8 for new keys. DES, 3DES and AES-192 are unsupported.
 
-For scrypt the driver checks N (a power of two greater than one), r (1–32), p (1–16), N × r ≤ 1,048,576 and N × r × p ≤ 2,097,152 before allocating. The main working buffer is capped at 128 MiB plus scratch space. A page allocation is cleared and released before returning. Load the identity once per pool. Use trusted key material only. CBC does not authenticate the file. Protect the file and clear the caller-owned passphrase after loading. Keep storage alive and stationary until pool teardown.
+For scrypt the driver checks N (a power of two greater than one), r (1–32), p (1–16), N × r ≤ 1,048,576 and N × r × p ≤ 2,097,152 before allocating. The main working buffer is capped at 128 MiB plus scratch space. The driver wipes and releases the temporary buffer before returning. Load the identity once per pool. Use trusted key material only. CBC does not authenticate the file. Protect the file and clear the caller-owned passphrase after loading. Keep storage alive and stationary until pool teardown.
 
 For PEM, supply up to 16 leaf-first certificates and one unencrypted PRIVATE KEY, RSA PRIVATE KEY or EC PRIVATE KEY. The decoded private key must fit 4096 bytes. Keep storage at a stable address until all connections and pools are closed, then wipe the original key input as well.
 

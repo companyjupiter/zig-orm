@@ -1,6 +1,8 @@
 # zig-orm
 
-[v3.0.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v3.0.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Documentation](https://companyjupiter.github.io/zig-orm/) · [API](https://companyjupiter.github.io/zig-orm/api/)
+[v3.1.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v3.1.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Documentation](https://companyjupiter.github.io/zig-orm/) · [API](https://companyjupiter.github.io/zig-orm/api/)
+
+**New in 3.1** — Return `orm.OwnedResult(Find.Row)` from a helper and use `first()` to handle a missing row. Slices in the row stay valid until `result.deinit()`. [Pure Zig clients](docs/native.md) now retire a connection after a failed health probe. [Measure TLS lookups](docs/performance.md#pure-zig-tls-lookup-benchmark) separately from pool wait time.
 
 **3.0 IAM migration** — The default IAM identity is now the EC2 instance role (IMDSv2). To keep an AWS CLI profile, set `.source = .aws_cli`. [Choose a source](docs/compatibility.md#upgrade-from-2x).
 
@@ -35,7 +37,7 @@ Having trouble? Run `python3 tools/doctor.py` from the repository root. [Setup a
 Run this in your project root and commit the updated `build.zig.zon`.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.0.0/zig-orm-3.0.0.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.1.0/zig-orm-3.1.0.tar.gz
 ```
 
 In [build.zig](examples/quickstart/build.zig), after creating `exe` with the standard `target` and `optimize` options, add the module.
@@ -59,7 +61,7 @@ while (try rows.next()) |user| {
 
 ## Build an application
 
-Choose [how long a result should live](docs/usage.md). Cursor text is borrowed. Use `fetchInto` for caller-owned buffers or `fetchOne` and `fetchAll` on adapters that provide allocated results. On main, `result.first()` returns null for an empty result.
+Choose [how long a result should live](docs/usage.md). Cursor text is borrowed. Use `fetchInto` for caller-owned buffers or `fetchOne` and `fetchAll` on adapters that provide allocated results. In v3.1, `result.first()` returns null for an empty result.
 
 Run `zig build example` for [CRUD](examples/users.zig), [filters](examples/filters.zig), [transactions](examples/transfer.zig) and [caller-owned buffers](examples/batch.zig). Run `zig build test` for unit tests and [SQLite integration checks](examples/integration/users.zig). Server checks and benchmarks live in [integration](examples/integration/) and run separately.
 

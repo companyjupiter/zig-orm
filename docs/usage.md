@@ -2,9 +2,9 @@
 
 ## Reading owned rows / 조회 결과의 수명
 
-On main, use `orm.OwnedResult(Find.Row)` to name the return type of a lookup helper. `result.first()` returns `?Row` without allocating. Any slices in that row expire at `result.deinit()`. In v3.0.0 check `result.rows.len` before indexing.
+In v3.1, use `orm.OwnedResult(Find.Row)` to name the return type of a lookup helper. `result.first()` returns `?Row` without allocating. Any slices in that row expire at `result.deinit()`. In v3.0.0 check `result.rows.len` before indexing.
 
-main 브랜치에서는 조회 함수의 반환 타입을 `orm.OwnedResult(Find.Row)`로 지정할 수 있습니다. `result.first()`는 추가 할당 없이 `?Row`를 반환합니다. 행에 포함된 슬라이스는 `result.deinit()` 전까지만 유효합니다. v3.0.0에서는 `result.rows.len`을 확인한 뒤 인덱스로 접근하세요.
+v3.1에서는 조회 함수의 반환 타입을 `orm.OwnedResult(Find.Row)`로 지정할 수 있습니다. `result.first()`는 추가 할당 없이 `?Row`를 반환합니다. 행에 포함된 슬라이스는 `result.deinit()` 전까지만 유효합니다. v3.0.0에서는 `result.rows.len`을 확인한 뒤 인덱스로 접근하세요.
 
 The SQLite, libpq, Connector/C and DuckDB adapters support the following reads. For Pure Zig sessions use [caller-provided buffers](native.md#tcp-sessions). The caller owns the result, including copied strings. Release it once even when empty. `fetchOne` takes the first match and returns zero or one rows. Use ordering to select a specific match. For unbounded queries use a cursor.
 

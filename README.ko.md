@@ -1,6 +1,8 @@
 # zig-orm
 
-[v3.0.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v3.0.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [공식 문서](https://companyjupiter.github.io/zig-orm/ko.html) · [API](https://companyjupiter.github.io/zig-orm/api/)
+[v3.1.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v3.1.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [공식 문서](https://companyjupiter.github.io/zig-orm/ko.html) · [API](https://companyjupiter.github.io/zig-orm/api/)
+
+**3.1의 주요 변경 사항** — 조회 함수의 반환 타입을 `orm.OwnedResult(Find.Row)`로 지정하고 `first()`로 빈 결과를 처리할 수 있습니다. 행에 포함된 슬라이스는 `result.deinit()` 전까지 유효합니다. [순수 Zig 드라이버](docs/native.md)는 상태 확인에 실패한 연결을 닫습니다. 새 [TLS 조회 벤치마크](docs/performance.md#pure-zig-tls-lookup-benchmark)로 풀 대기 시간을 제외한 조회 지연을 측정할 수 있습니다.
 
 **3.0 IAM 변경 안내** — 기본 인증 주체가 EC2 인스턴스 역할(IMDSv2)로 바뀌었습니다. AWS CLI 프로필을 유지하려면 `.source = .aws_cli`를 지정하세요. [인증 방식 선택](docs/compatibility.md#upgrade-from-2x)
 
@@ -35,7 +37,7 @@ zig build run
 프로젝트 루트에서 아래 명령을 실행하고 변경된 `build.zig.zon`을 커밋하세요.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.0.0/zig-orm-3.0.0.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.1.0/zig-orm-3.1.0.tar.gz
 ```
 
 앱의 [build.zig](examples/quickstart/build.zig)에서 `target`, `optimize`를 설정하고 실행 파일 `exe`를 만든 뒤 모듈을 연결하세요.
@@ -49,7 +51,7 @@ exe.root_module.addImport("orm", dep.module("orm"));
 
 ## 실전 예제
 
-[결과 수명에 따라 조회 방식을 선택하세요](docs/usage.md). 커서의 문자열은 다음 행을 읽거나 커서를 닫기 전까지만 유효합니다. 직접 준비한 버퍼에는 `fetchInto`를 쓰고, 할당을 지원하는 어댑터에서는 `fetchOne` 또는 `fetchAll`로 결과를 보관할 수 있습니다. main 브랜치의 `result.first()`는 빈 결과에서 null을 반환합니다.
+[결과 수명에 따라 조회 방식을 선택하세요](docs/usage.md). 커서의 문자열은 다음 행을 읽거나 커서를 닫기 전까지만 유효합니다. 직접 준비한 버퍼에는 `fetchInto`를 쓰고, 할당을 지원하는 어댑터에서는 `fetchOne` 또는 `fetchAll`로 결과를 보관할 수 있습니다. v3.1의 `result.first()`는 빈 결과에서 null을 반환합니다.
 
 `zig build example`로 [CRUD](examples/users.zig), [필터](examples/filters.zig), [트랜잭션](examples/transfer.zig), [호출자 소유 버퍼](examples/batch.zig) 예제를 실행합니다. `zig build test`는 단위 테스트와 [SQLite 통합 테스트](examples/integration/users.zig)를 실행합니다. [서버 DB 검증과 벤치마크](examples/integration/)는 별도로 실행합니다.
 

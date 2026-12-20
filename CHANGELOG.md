@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.1.0
+
+### Owned results and native session cleanup
+
+- Use `orm.OwnedResult(Plan.Row)` in function signatures and `result.first()` for an optional first row. Release the result even when it is empty.
+- Pure Zig clients close failed exchanges, including health probes. PostgreSQL checks short frame headers before reading fields. Use `PemStorage.scratch_allocator` for temporary scrypt memory.
+- Run `zig build example` for standalone SQLite examples and `zig build test` for unit and SQLite integration tests. Scripts that reference the relocated Zig fixtures should use `examples/integration/`.
+- Added a [Pure Zig TLS benchmark](docs/performance.md#pure-zig-tls-lookup-benchmark) for PostgreSQL, MySQL and MariaDB. Zig 0.17.1 remains supported.
+
+### 조회 결과 소유권과 네이티브 연결 관리
+
+- 함수 반환 타입에 `orm.OwnedResult(Plan.Row)`를 쓰고 `result.first()`로 첫 행을 가져올 수 있습니다. 결과가 비어 있어도 `deinit()`을 호출하세요.
+- 순수 Zig 드라이버는 상태 확인을 포함한 통신 실패 시 연결을 닫습니다. PostgreSQL 응답 길이 검사와 scrypt 임시 메모리용 `PemStorage.scratch_allocator`를 추가했습니다.
+- SQLite 사용 예제는 `zig build example`, 단위·SQLite 통합 테스트는 `zig build test`로 실행하세요. 이동한 검증용 Zig 파일을 직접 참조하는 스크립트는 경로를 `examples/integration/`로 변경하세요.
+- PostgreSQL, MySQL, MariaDB용 순수 Zig TLS 조회 벤치마크를 추가했습니다. 지원 버전은 Zig 0.17.1입니다.
+
 ## 3.0.0
 
 ### Default to Pure Zig IAM and track temporary session expiry
