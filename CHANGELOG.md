@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.3.0
+
+Separated the public module, model operations and SQL builders. SQLite and DuckDB use explicit type switches. Owned and caller-buffer results share a field copier. Public imports remain unchanged.
+
+공개 모듈과 모델, SQL 생성 코드를 분리했습니다. SQLite와 DuckDB의 타입 바인딩을 정리하고 결과 복사 로직을 통합했습니다. 기존 import를 유지합니다.
+
 ## 3.2.0
 
 Use pool.acquire() with defer lease.release() or explicitly call finish() to report reset failures. Generated plans expose kind. Added scoped driver diagnostics, common error classes and a runnable lease example.

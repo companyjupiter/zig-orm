@@ -77,9 +77,18 @@ pub fn close(self: Db) void {
 }
 fn bind(stmt: *Statement, i: u64, value: anytype) !void {
     const T = @TypeOf(value);
-    const rc = if (@typeInfo(T) == .optional)
-        if (value) |v| return bind(stmt, i, v) else duckdb_bind_null(stmt, i)
-    else if (T == i64 or T == u32) duckdb_bind_int64(stmt, i, value) else if (T == bool) duckdb_bind_boolean(stmt, i, value) else if (T == f64) duckdb_bind_double(stmt, i, value) else if (T == []const u8) duckdb_bind_varchar_length(stmt, i, if (value.len == 0) "" else value.ptr, value.len) else @compileError("unsupported DuckDB parameter");
+    if (@typeInfo(T) == .optional) {
+        if (value) |v| return bind(stmt, i, v);
+        if (duckdb_bind_null(stmt, i) != 0) return error.BindFailed;
+        return;
+    }
+    const rc = switch (T) {
+        i64, u32 => duckdb_bind_int64(stmt, i, value),
+        bool => duckdb_bind_boolean(stmt, i, value),
+        f64 => duckdb_bind_double(stmt, i, value),
+        []const u8 => duckdb_bind_varchar_length(stmt, i, if (value.len == 0) "" else value.ptr, value.len),
+        else => @compileError("unsupported DuckDB parameter"),
+    };
     if (rc != 0) return error.BindFailed;
 }
 fn compile(self: Db, comptime P: type) !*Statement {

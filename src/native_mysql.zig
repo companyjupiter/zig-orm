@@ -210,7 +210,14 @@ pub fn login(p: *Link, c: Link.Config) !void {
     try hello.discardAll(1);
     const advertised = try hello.takeSentinel(0);
     const direct = c.iam != null and std.mem.eql(u8, advertised, "mysql_clear_password");
-    const plugin: []const u8 = if (direct) "mysql_clear_password" else if (std.mem.eql(u8, advertised, "caching_sha2_password")) "caching_sha2_password" else if (std.mem.eql(u8, advertised, "mysql_native_password")) "mysql_native_password" else return error.UnsupportedAuthentication;
+    // Keep a static name across the TLS upgrade, which reuses the input buffer.
+    const plugin: []const u8 = blk: {
+        if (direct) break :blk "mysql_clear_password";
+        inline for (.{ "caching_sha2_password", "mysql_native_password" }) |name| {
+            if (std.mem.eql(u8, advertised, name)) break :blk name;
+        }
+        return error.UnsupportedAuthentication;
+    };
     const extended = direct and high & 32 != 0;
     if (direct and !extended and c.password.len >= 255) return error.UnsupportedAuthentication;
     var buf: [66560]u8 = undefined;

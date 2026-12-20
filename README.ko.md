@@ -1,6 +1,6 @@
 # zig-orm
 
-[v3.2.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v3.2.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [공식 문서](https://companyjupiter.github.io/zig-orm/ko.html) · [API](https://companyjupiter.github.io/zig-orm/api/)
+[v3.3.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v3.3.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [공식 문서](https://companyjupiter.github.io/zig-orm/ko.html) · [API](https://companyjupiter.github.io/zig-orm/api/)
 
 **3.2** — [연결 대여 예제](examples/lease.zig)에서 `pool.acquire()`와 `defer lease.release()` 사용법을 확인하세요. 초기화 오류를 직접 처리하려면 반환 시 `try lease.finish()`를 사용하세요. 생성된 쿼리 종류는 컴파일 시점에 `Find.kind`로 확인할 수 있습니다.
 
@@ -39,7 +39,7 @@ zig build run
 프로젝트 루트에서 아래 명령을 실행하고 변경된 `build.zig.zon`을 커밋하세요.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.2.0/zig-orm-3.2.0.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.3.0/zig-orm-3.3.0.tar.gz
 ```
 
 앱의 [build.zig](examples/quickstart/build.zig)에서 `target`, `optimize`를 설정하고 실행 파일 `exe`를 만든 뒤 모듈을 연결하세요.

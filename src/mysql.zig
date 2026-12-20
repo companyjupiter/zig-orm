@@ -340,7 +340,11 @@ const ColumnInfo = struct {
             const extra = std.mem.span(row[5] orelse return error.InvalidMetadata);
             if (std.mem.find(u8, extra, "VIRTUAL GENERATED") != null or std.mem.find(u8, extra, "STORED GENERATED") != null or std.mem.find(u8, extra, "PERSISTENT GENERATED") != null) continue;
             const nullable = std.mem.span(row[2] orelse return error.InvalidMetadata);
-            return .{ .name = std.mem.span(row[0] orelse return error.InvalidMetadata), .decl = normalize(std.mem.span(row[1] orelse return error.InvalidMetadata)), .required = if (std.mem.eql(u8, nullable, "NO")) 1 else if (std.mem.eql(u8, nullable, "YES")) 0 else return error.InvalidMetadata };
+            return .{
+                .name = std.mem.span(row[0] orelse return error.InvalidMetadata),
+                .decl = normalize(std.mem.span(row[1] orelse return error.InvalidMetadata)),
+                .required = if (std.mem.eql(u8, nullable, "NO")) 1 else if (std.mem.eql(u8, nullable, "YES")) 0 else return error.InvalidMetadata,
+            };
         }
         if (mysql_errno(self.conn) != 0) return error.FetchFailed;
         return null;

@@ -123,18 +123,22 @@ extern fn sqlite3_bind_text(stmt: *c.sqlite3_stmt, index: c_int, data: [*]const 
 
 fn bind(stmt: *c.sqlite3_stmt, i: c_int, value: anytype) !void {
     const T = @TypeOf(value);
-    const rc = if (@typeInfo(T) == .optional)
-        if (value) |v| return bind(stmt, i, v) else c.sqlite3_bind_null(stmt, i)
-    else if (T == types.Date) c.sqlite3_bind_int64(stmt, i, value.days_since_epoch) else if (T == types.Timestamp) c.sqlite3_bind_int64(stmt, i, value.unix_micros) else if (T == types.Uuid) return bind(stmt, i, types.Blob{ .bytes = &value }) else if (T == types.Blob) c.sqlite3_bind_blob(stmt, i, if (value.bytes.len == 0) "" else value.bytes.ptr, std.math.cast(c_int, value.bytes.len) orelse return error.BlobTooLong, @ptrFromInt(std.math.maxInt(usize))) else if (T == i64 or T == u32)
-        c.sqlite3_bind_int64(stmt, i, value)
-    else if (T == f64)
-        c.sqlite3_bind_double(stmt, i, value)
-    else if (T == bool)
-        c.sqlite3_bind_int(stmt, i, @intFromBool(value))
-    else if (T == []const u8)
-        sqlite3_bind_text(stmt, i, if (value.len == 0) "" else value.ptr, std.math.cast(c_int, value.len) orelse return error.TextTooLong, @ptrFromInt(std.math.maxInt(usize)))
-    else
-        @compileError("unsupported SQLite parameter: " ++ @typeName(T));
+    if (@typeInfo(T) == .optional) {
+        if (value) |v| return bind(stmt, i, v);
+        if (c.sqlite3_bind_null(stmt, i) != c.SQLITE_OK) return error.BindFailed;
+        return;
+    }
+    const rc = switch (T) {
+        types.Date => c.sqlite3_bind_int64(stmt, i, value.days_since_epoch),
+        types.Timestamp => c.sqlite3_bind_int64(stmt, i, value.unix_micros),
+        types.Uuid => return bind(stmt, i, types.Blob{ .bytes = &value }),
+        types.Blob => c.sqlite3_bind_blob(stmt, i, if (value.bytes.len == 0) "" else value.bytes.ptr, std.math.cast(c_int, value.bytes.len) orelse return error.BlobTooLong, @ptrFromInt(std.math.maxInt(usize))),
+        i64, u32 => c.sqlite3_bind_int64(stmt, i, value),
+        f64 => c.sqlite3_bind_double(stmt, i, value),
+        bool => c.sqlite3_bind_int(stmt, i, @intFromBool(value)),
+        []const u8 => sqlite3_bind_text(stmt, i, if (value.len == 0) "" else value.ptr, std.math.cast(c_int, value.len) orelse return error.TextTooLong, @ptrFromInt(std.math.maxInt(usize))),
+        else => @compileError("unsupported SQLite parameter: " ++ @typeName(T)),
+    };
     if (rc != c.SQLITE_OK) return error.BindFailed;
 }
 
