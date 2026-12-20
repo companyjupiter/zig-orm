@@ -6,9 +6,9 @@
     "tls/Client.zig": "c6fbf80138bcf5cf5e46090294e94159815e2e175df56256679ddec87cf64d2c"
   },
   "local": {
-    "src/native_identity.zig": "1497e0fed1f92b9962d8ce741c04c0bfa91d881d0a2739b4b583233dd16c1b4f",
+    "src/native_identity.zig": "91256192d0dcb371a3542e081b700e86709ad45d54b9874a951ec78cd404cf54",
     "src/native_rsa.zig": "793c47689348cac828069816caaa06af13f0a71ff2fcef9a29dd3e3b4ea8f6cc",
-    "src/native_transport.zig": "3de2a502f09cd2cd7e9068276790268234ebb46d403b010f81b68b6a5ef47777",
+    "src/native_transport.zig": "4dcac50c37a3a54a58c36105d9ff36e7210ea8604ac777151df405c45e713e62",
     "src/vendor/tls_client.zig": "38ba7ff89decac4651874b01c4a1aade85d7471958fababb5eae01bca1695fb8"
   },
   "reviewed_master": "0.18.0-dev.1831+81d360e8c",
