@@ -16,7 +16,7 @@ for attempt in 1 2 3 4 5; do
 done
 test -s "$AWS_SHARED_CREDENTIALS_FILE"
 if [ -n "${ORM_IAM_PROBE:-}" ]; then
-    openssl req -new -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=iamuser \
+    openssl req -new -x509 -newkey rsa:2048 -passout pass:fixture -days 1 -subj /CN=iamuser \
         -keyout "$tmp/client.key" -out "$tmp/client.pem" 2>/dev/null
     export ORM_CLIENT_CERT="$tmp/client.pem" ORM_CLIENT_KEY="$tmp/client.key"
 fi

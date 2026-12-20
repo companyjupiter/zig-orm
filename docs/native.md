@@ -47,7 +47,15 @@ const session = try Client.open(secure);
 defer session.close();
 ```
 
-Use an unencrypted SEC1 DER private key with named prime256v1 parameters. The caller can also supply the 32-byte scalar via the key field. For RSA DER keys use fromPkcs1. For unencrypted PKCS#8 DER use fromPkcs8. RSA requires a standard RSA encryption key with 2048, 3072 or 4096 bits, exponent 65537 and a peer offering rsa_pss_rsae_sha256. Encrypted key containers are unsupported.
+Use an unencrypted SEC1 DER private key with named prime256v1 parameters. The caller can also supply the 32-byte scalar via the key field. For RSA DER keys use fromPkcs1. For unencrypted PKCS#8 DER use fromPkcs8. RSA requires a standard RSA encryption key with 2048, 3072 or 4096 bits, exponent 65537 and a peer offering rsa_pss_rsae_sha256. For encrypted PKCS#8 use the following API with a passphrase supplied in memory.
+
+```zig
+var storage: orm.Native.ClientIdentity.PemStorage = .{};
+defer storage.deinit();
+cfg.identity = try orm.Native.ClientIdentity.fromEncryptedPem(&storage, chain_pem, encrypted_key_pem, passphrase);
+```
+
+For DER call fromEncryptedPkcs8 with storage, the borrowed DER chain, encrypted DER and passphrase. The supported ENCRYPTED PRIVATE KEY profile is PBES2 with PBKDF2-HMAC-SHA256 (8–128 byte salt, up to 2,000,000 iterations) and AES-128-CBC or AES-256-CBC. Legacy encrypted PEM and scrypt are unsupported. Use trusted key material only. CBC does not authenticate the file. Protect the file and clear the caller-owned passphrase after loading. Keep storage alive and stationary until pool teardown.
 
 For PEM, supply up to 16 leaf-first certificates and one unencrypted PRIVATE KEY, RSA PRIVATE KEY or EC PRIVATE KEY. The decoded private key must fit 4096 bytes. Keep storage at a stable address until all connections and pools are closed, then wipe the original key input as well.
 
@@ -63,7 +71,7 @@ The test script generates short-lived credentials and checks rejected connection
 
 The daily [TLS Watch workflow](https://github.com/companyjupiter/zig-orm/actions/workflows/tls-watch.yml) compares the Zig stable version, stable source checksum and four upstream development files (TLS client, TLS definitions, certificate parser and trust bundle) with src/vendor/tls-review.json. It verifies the official source archive before reading it. Changes or retrieval failures fail the job. No upstream code is executed or merged. Run `python3 tools/tls_watch.py --online` for the same comparison. CI checks the installed files and the local adapter without network access. Review upstream diffs and security notices, port relevant fixes, rerun both TLS versions and update the reviewed hashes in the same commit. This detects changes in the monitored files and releases. It does not classify CVEs or cover every transitive dependency.
 
-클라이언트 인증서는 ECDSA P-256과 RSA, DER 및 PEM 체인을 지원합니다. 개인 키는 암호화되지 않은 SEC1, PKCS#1 또는 PKCS#8 형식을 사용하세요. PostgreSQL 인증서 단독 로그인과 MySQL·MariaDB의 비밀번호 및 인증서 조합을 검증했습니다. TLS Watch는 매일 Zig 배포 및 TLS 관련 파일 변경을 확인하며 패치 적용은 코드 검토 후 진행합니다.
+클라이언트 인증서는 ECDSA P-256과 RSA, DER 및 PEM 체인을 지원합니다. 암호화된 PKCS#8은 PBES2, PBKDF2-HMAC-SHA256, AES-128/256-CBC 조합을 지원합니다. 암호는 메모리로 전달하고 사용 후 지우세요. PostgreSQL 인증서 단독 로그인과 MySQL·MariaDB의 비밀번호 및 인증서 조합을 검증했습니다. TLS Watch는 매일 Zig 배포 및 TLS 관련 파일 변경을 확인하며 패치 적용은 코드 검토 후 진행합니다.
 
 ## Writes, transactions and pooling
 

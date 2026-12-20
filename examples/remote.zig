@@ -213,7 +213,11 @@ fn mutual(comptime d: orm.Dialect, c: orm.Native.Config, cert_path: []const u8, 
     var storage: orm.Native.ClientIdentity.PemStorage = .{};
     defer storage.deinit();
     const pem = std.mem.startsWith(u8, cert, "-----");
-    cfg.identity = if (pem) try orm.Native.ClientIdentity.fromPem(&storage, cert, key) else try orm.Native.ClientIdentity.fromSec1(&.{cert}, key);
+    cfg.identity = if (std.mem.startsWith(u8, key, "-----BEGIN ENCRYPTED PRIVATE KEY")) enc: {
+        try std.testing.expectError(error.InvalidClientKey, orm.Native.ClientIdentity.fromEncryptedPem(&storage, cert, key, "wrong"));
+        try std.testing.expect(std.mem.allEqual(u8, &storage.secret, 0));
+        break :enc try orm.Native.ClientIdentity.fromEncryptedPem(&storage, cert, key, "fixture");
+    } else if (pem) try orm.Native.ClientIdentity.fromPem(&storage, cert, key) else try orm.Native.ClientIdentity.fromSec1(&.{cert}, key);
     if (d == .postgres) cfg.password = "";
     const db = try Client.open(cfg);
     defer db.close();

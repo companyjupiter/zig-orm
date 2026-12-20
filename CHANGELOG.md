@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.9.0
+
+### Encrypted PKCS#8 client keys
+
+Decrypt RSA and P-256 PKCS#8 keys in Zig with PBES2, PBKDF2-HMAC-SHA256 and AES-128/256-CBC. Check wrong passwords and cleanup.
+
+RSA 및 P-256의 암호화된 PKCS#8 키를 Zig에서 복호화하고 암호 오류와 키 버퍼 정리를 검증합니다.
+
 ## 2.8.0
 
 ### Callback-free IAM credential refresh

@@ -100,9 +100,7 @@ fn block(input: *[]const u8, comptime label: []const u8, dest: []u8) ![]const u8
     input.* = std.mem.trim(u8, rest[n + end.len ..], " \r\n\t");
     return dest[0..count];
 }
-pub fn fromPem(storage: *PemStorage, certificates: []const u8, private_key: []const u8) !Identity {
-    storage.deinit();
-    errdefer storage.deinit();
+fn readChain(storage: *PemStorage, certificates: []const u8) ![]const []const u8 {
     var rest = std.mem.trim(u8, certificates, " \r\n\t");
     var used: usize = 0;
     var count: usize = 0;
@@ -115,12 +113,18 @@ pub fn fromPem(storage: *PemStorage, certificates: []const u8, private_key: []co
         count += 1;
     }
     if (count == 0) return error.InvalidClientCertificate;
-    rest = std.mem.trim(u8, private_key, " \r\n\t");
+    return storage.certs[0..count];
+}
+pub fn fromPem(storage: *PemStorage, certificates: []const u8, private_key: []const u8) !Identity {
+    storage.deinit();
+    errdefer storage.deinit();
+    const chain = try readChain(storage, certificates);
+    var rest = std.mem.trim(u8, private_key, " \r\n\t");
     inline for (.{ "PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY" }, 0..) |label, i| {
         if (std.mem.startsWith(u8, rest, "-----BEGIN " ++ label ++ "-----")) {
             const bytes = try block(&rest, label, &storage.secret);
             if (rest.len != 0) return error.InvalidPem;
-            const chain = storage.certs[0..count];
+
             return switch (i) {
                 0 => fromPkcs8(chain, bytes),
                 1 => fromSec1(chain, bytes),
@@ -135,4 +139,84 @@ test "PEM rejects missing keys and invalid DER" {
     try std.testing.expectError(error.InvalidPem, fromPem(&storage, "bad", ""));
     try std.testing.expectError(error.InvalidClientKey, fromPkcs1(&.{}, "\x30\x82\xff\xff"));
     try std.testing.expectError(error.InvalidClientKey, fromPkcs8(&.{}, ""));
+}
+
+// RFC 8018 PBES2, PBKDF2-HMAC-SHA256 and AES-CBC.
+const Der = Rsa.Der;
+fn expectOid(r: *Der, oid: []const u8) !void {
+    if (!std.mem.eql(u8, try r.take(6), oid)) return error.UnsupportedKey;
+}
+fn number(r: *Der) !u32 {
+    const v = try r.take(2);
+    if (v.len == 0 or v.len > 4 or v[0] >= 128 or (v.len > 1 and v[0] == 0 and v[1] < 128)) return error.InvalidClientKey;
+    var n: u32 = 0;
+    for (v) |b| n = n * 256 + b;
+    return n;
+}
+fn decrypt(storage: *PemStorage, bytes: []const u8, password: []const u8) ![]const u8 {
+    var top = try Der.sequence(bytes);
+    var alg: Der = .{ .bytes = try top.take(48) };
+    try expectOid(&alg, "\x2a\x86\x48\x86\xf7\x0d\x01\x05\x0d");
+    var params = try Der.sequence(alg.bytes);
+    var kdf: Der = .{ .bytes = try params.take(48) };
+    try expectOid(&kdf, "\x2a\x86\x48\x86\xf7\x0d\x01\x05\x0c");
+    var config = try Der.sequence(kdf.bytes);
+    const salt = try config.take(4);
+    const rounds = try number(&config);
+    if (salt.len < 8 or salt.len > 128 or rounds == 0 or rounds > 2_000_000) return error.InvalidParameters;
+    const size = if (config.bytes.len > 0 and config.bytes[0] == 2) try number(&config) else null;
+    var prf = try Der.sequence(config.bytes);
+    try expectOid(&prf, "\x2a\x86\x48\x86\xf7\x0d\x02\x09");
+    if (prf.bytes.len != 0 and !std.mem.eql(u8, prf.bytes, "\x05\x00")) return error.InvalidClientKey;
+    var cipher = try Der.sequence(params.bytes);
+    const oid = try cipher.take(6);
+    const iv = try cipher.take(4);
+    const data = try top.take(4);
+    if (cipher.bytes.len != 0 or top.bytes.len != 0 or iv.len != 16 or data.len == 0 or data.len % 16 != 0 or data.len > storage.secret.len) return error.InvalidClientKey;
+    inline for (.{ 16, 32 }, .{ std.crypto.core.aes.Aes128, std.crypto.core.aes.Aes256 }, .{ 2, 42 }) |len, Aes, id| {
+        if (std.mem.eql(u8, oid, "\x60\x86\x48\x01\x65\x03\x04\x01" ++ [1]u8{id})) {
+            if (size != null and size.? != len) return error.InvalidParameters;
+            var key: [len]u8 = undefined;
+            defer std.crypto.secureZero(u8, &key);
+            try std.crypto.pwhash.pbkdf2(&key, password, salt, rounds, std.crypto.auth.hmac.sha2.HmacSha256);
+            var ctx = Aes.initDec(key);
+            defer std.crypto.secureZero(u8, std.mem.asBytes(&ctx));
+            var prev = iv[0..16];
+            var i: usize = 0;
+            while (i < data.len) : (i += 16) {
+                const dst = storage.secret[i..][0..16];
+                const src = data[i..][0..16];
+                ctx.decrypt(dst, src);
+                for (dst, prev) |*b, x| b.* ^= x;
+                prev = src;
+            }
+            const pad = storage.secret[data.len - 1];
+            var bad: u8 = @intFromBool(pad == 0 or pad > 16);
+            for (0..16) |j| bad |= (storage.secret[data.len - 1 - j] ^ pad) & (0 -% @as(u8, @intFromBool(j < pad)));
+            if (bad != 0) return error.InvalidClientKey;
+            return storage.secret[0 .. data.len - pad];
+        }
+    }
+    return error.UnsupportedKey;
+}
+pub fn fromEncryptedPkcs8(storage: *PemStorage, chain: []const []const u8, der: []const u8, password: []const u8) !Identity {
+    storage.deinit();
+    errdefer storage.deinit();
+    const plain = try decrypt(storage, der, password);
+    return fromPkcs8(chain, plain) catch error.InvalidClientKey;
+}
+pub fn fromEncryptedPem(storage: *PemStorage, certificates: []const u8, pem: []const u8, password: []const u8) !Identity {
+    storage.deinit();
+    const chain = try readChain(storage, certificates);
+    var rest = std.mem.trim(u8, pem, " \r\n\t");
+    var encrypted: [4608]u8 = undefined;
+    const bytes = try block(&rest, "ENCRYPTED PRIVATE KEY", &encrypted);
+    if (rest.len != 0) return error.InvalidPem;
+    return fromEncryptedPkcs8(storage, chain, bytes, password);
+}
+test "encrypted key failures clear private storage" {
+    var storage: PemStorage = .{};
+    @memset(&storage.secret, 1);
+    try std.testing.expectError(error.InvalidClientKey, fromEncryptedPkcs8(&storage, &.{}, "\x30\x80", "test"));
+    try std.testing.expect(std.mem.allEqual(u8, &storage.secret, 0));
 }

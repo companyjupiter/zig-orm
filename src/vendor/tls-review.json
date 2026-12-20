@@ -6,7 +6,7 @@
     "tls/Client.zig": "c6fbf80138bcf5cf5e46090294e94159815e2e175df56256679ddec87cf64d2c"
   },
   "local": {
-    "src/native_identity.zig": "8898efc6c66d86f8d432afcfbc5824b424a2027425cbdc8f99285ab8e5716b1e",
+    "src/native_identity.zig": "d797d8eb50b586273d810d6f11b6ff5f02671a9f842a892a4721a97a7cf2764f",
     "src/native_rsa.zig": "793c47689348cac828069816caaa06af13f0a71ff2fcef9a29dd3e3b4ea8f6cc",
     "src/native_transport.zig": "3de2a502f09cd2cd7e9068276790268234ebb46d403b010f81b68b6a5ef47777",
     "src/vendor/tls_client.zig": "38ba7ff89decac4651874b01c4a1aade85d7471958fababb5eae01bca1695fb8"

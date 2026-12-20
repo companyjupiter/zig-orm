@@ -23,7 +23,7 @@ pub fn main(init: std.process.Init) !void {
     defer std.crypto.secureZero(u8, key);
     var storage: orm.Native.ClientIdentity.PemStorage = .{};
     defer storage.deinit();
-    const identity = try orm.Native.ClientIdentity.fromPem(&storage, cert, key);
+    const identity = try orm.Native.ClientIdentity.fromEncryptedPem(&storage, cert, key, "fixture");
     if (std.mem.eql(u8, args[1], "postgresql")) return verify(.postgres, cfg, identity);
     return verify(.mysql, cfg, identity);
 }
