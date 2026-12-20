@@ -590,3 +590,63 @@ zig build-exe -OReleaseSafe --dep orm -Mroot=examples/integration/arena_bench.zi
 결과 전용 arena의 예약 용량은 SQLite 한 행에서 296→84바이트,
 PostgreSQL 1만 행에서 2,266,300→360,048바이트로 줄었습니다.
 DB 버퍼와 프로세스 전체 메모리는 포함하지 않습니다.
+
+## Repeated reads after v3.5.0
+
+The 3.4 comparison saw MySQL and MariaDB P99 rise by 1.0% and 3.5%.
+The old driver prepared, executed and closed on each lookup in both
+revisions. That common cost cannot explain the small historical differences
+by itself. The new path removes a round trip on a repeated SELECT. It caches
+one handle per live TLS connection, never the returned data. Each execution
+still validates column types, lengths and transaction status.
+
+Use the [TLS benchmark](#pure-zig-tls-lookup-benchmark) with v3.5.0 and main,
+ReleaseFast on Apple M5 Pro, Zig 0.17.1. Run a wrapper with the following
+body on each fixture, with BASE and NEW pointing to absolute binary paths.
+
+```sh
+set -eu
+for cycle in 1 2 3 4 5; do
+  for binary in "$BASE" "$NEW" "$NEW" "$BASE"; do
+    echo "$binary"
+    ORM_QUERY_TIMEOUT_MS=0 "$binary"
+  done
+done
+```
+
+Each process opens its own connection, warms it with 100 reads and times
+2,000 reads. Compare the median P99 of ten runs per binary on the same
+server. MySQL fell from 313.25 to 140.00 µs. MariaDB fell from 559.42 to
+178.19 µs, with baseline P99 ranging from 350 to 1,440 µs. One MariaDB
+pair regressed from 548 to 606 µs. Expect variation on shared machines.
+A different query on every call or a single query per pool lease cannot
+benefit from reuse across resets.
+
+### SQLite first row
+
+Run `sh tools/peers/compare.sh sqlite` with Git and Zig 0.17.1. The
+[fixture](../tools/peers/sqlite.zig) links the same SQLite library for both
+adapters. ReleaseSafe, ten runs, alternating order. Each run discards 50
+warmup batches and times 1,000 batches of 100 calls. Validate each bound
+integer and divide batch time by 100 before taking medians. These figures
+cannot be compared directly with individually timed samples above.
+
+On v3.5.0, checking for a second row took the cursor path from 347.71 to
+365.21 ns per call. The peer's one() stops at the first row. On main,
+the same cursor paths took 352.29 and 366.88 ns. The new db.one() took
+351.46 ns versus 350.21 ns for zig-sqlite. Reusing the prepared statement
+took 56.88 ns versus 62.50 ns. The prepared path rebinds every parameter,
+resets after errors and skips clearing scalar bindings that own no buffers.
+
+```zig
+const Find = Users.select(.sqlite, &.{.id}, .id);
+var stmt = try db.prepareRead(Find);
+defer stmt.close();
+const row = try stmt.one(.{42}) orelse return error.UserNotFound;
+std.debug.print("id={d}\n", .{row.id});
+```
+
+기존 비교에서는 zig-orm만 두 번째 행이 있는지 검사했습니다. 첫 행만 읽도록
+맞추면 단발 조회의 차이는 0.4%입니다. 준비 구문 재사용 결과는 같은 정수
+조회에 한정됩니다. MariaDB는 10쌍 중 한 쌍에서 P99가 증가했으며, 매번
+서로 다른 SQL을 사용하거나 세션을 초기화하면 구문 재사용 효과가 없습니다.

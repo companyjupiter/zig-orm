@@ -13,4 +13,9 @@ fetch() {
 }
 fetch karlseguin pg.zig 59e71ce87238b29a67b897e553d2b97db2cea75c
 fetch vrischmann zig-sqlite 1eba1e490629897e71dc3a23aad6fe9a319e0c82
-(cd "$tmp/compare" && sh run.sh)
+cd "$tmp/compare"
+if [ "${1:-}" = sqlite ]; then
+    zig build sqlite-read
+else
+    sh run.sh
+fi

@@ -41,7 +41,7 @@ pub fn main(init: std.process.Init) !void {
                 return;
             }
             if (env.contains("ORM_MTLS")) return mutual(engine, cfg, env.get("ORM_CERT") orelse return error.MissingOrmCert, env.get("ORM_KEY") orelse return error.MissingOrmKey);
-            return verify(engine, cfg, env.get("ORM_WRONG_CA") orelse return error.MissingOrmWrongCa, env.contains("ORM_TLS12"));
+            return verify(engine, cfg, env.get("ORM_WRONG_CA") orelse return error.MissingOrmWrongCa, std.mem.eql(u8, env.get("ORM_TLS12") orelse "", "1"));
         }
     }
     return error.InvalidEngine;
@@ -60,6 +60,20 @@ fn verify(comptime d: orm.Dialect, c: orm.Native.Config, wrong_ca: []const u8, t
         const result = try pending.await(c.io);
         try std.testing.expectEqual(1, result.len);
         try std.testing.expectEqualStrings("hello", result[0].name);
+    }
+    if (d != .postgres) {
+        const saved = db.link.read_statement.?;
+        // A cache hit must still bind the new parameter and read a fresh result.
+        try std.testing.expectEqual(0, (try db.fetchInto(P, .{-1}, &rows, &text)).len);
+        try std.testing.expectEqual(saved.id, db.link.read_statement.?.id);
+        const Id = Users.select(d, &.{.id}, .id);
+        var ids: [1]Id.Row = undefined;
+        try std.testing.expectEqual(42, (try db.fetchInto(Id, .{42}, &ids, &.{}))[0].id);
+        try std.testing.expectEqualStrings(Id.sql, db.link.read_statement.?.sql);
+        try db.resetSession(c);
+        try std.testing.expect(db.link.read_statement == null);
+        try std.testing.expectEqual(42, (try db.fetchInto(Id, .{42}, &ids, &.{}))[0].id);
+        try std.testing.expectEqualStrings("hello", (try db.fetchInto(P, .{42}, &rows, &text))[0].name);
     }
     // Once a result cannot be fully consumed, the next call must not read
     // the tail of the old response as a new result.

@@ -126,6 +126,32 @@ zig build example
 <details>
 <summary>Primary-key latency fell in all 24 pairs. Expand for full results and limitations.</summary>
 
+## Repeated reads on main after v3.5.0
+
+A pure Zig MySQL or MariaDB TLS session now keeps its last prepared SELECT.
+Repeating the same SQL skips a prepare round trip. Parameters are rebound
+and rows are read from the server every time. A different SELECT replaces the
+statement and a pool reset clears it. The numbers below exclude pool wait and reset.
+
+| Local Docker, verified TLS | v3.5.0 P99 | main P99 | Reduction | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| MySQL 8.4.5 | 313.25 µs | 140.00 µs | 55.3% | 10/10 |
+| MariaDB 11.4.5 | 559.42 µs | 178.19 µs | 68.1% | 9/10 |
+
+For repeated SQLite reads of value fields, prepare once and call
+`try stmt.one(.{42})`. For one-off reads use `try db.one(Find, .{42})`.
+Both return `?Find.Row` and ignore extra rows. Use a cursor or `fetchOne`
+for text and blobs. These new APIs require a checkout after v3.5.0.
+
+| SQLite integer read | zig-orm | zig-sqlite |
+| --- | ---: | ---: |
+| Prepare each time | 351.46 ns | 350.21 ns |
+| Reuse a prepared statement | 56.88 ns | 62.50 ns |
+
+The prepared path took 9.0% less time. One-off reads were 0.4% slower.
+SQLite values are median batch times per call. The TLS table reports
+medians of per-run P99 over ten pairs. [Method and variability](docs/performance.md#repeated-reads-after-v350).
+
 ## SQLite mixed workload — interrupted before 24 hours
 
 **Incomplete.** The last checkpoint recorded 2 h 44 min 2.285 s of awake time (9,842,285 ms, 11.39% of the target), 7,442,000 writes and 29,768,000 verified reads. The process stopped before logging `final reopen verified`. The exact runtime and cause of interruption are unknown.

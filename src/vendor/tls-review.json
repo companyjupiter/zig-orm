@@ -8,7 +8,7 @@
   "local": {
     "src/native_identity.zig": "91256192d0dcb371a3542e081b700e86709ad45d54b9874a951ec78cd404cf54",
     "src/native_rsa.zig": "793c47689348cac828069816caaa06af13f0a71ff2fcef9a29dd3e3b4ea8f6cc",
-    "src/native_transport.zig": "9e750a3273dc4af0174f7264e32387751f194448afe2e00b3cd62bdc7220f37d",
+    "src/native_transport.zig": "1e630eae0effb6f373cacdfbb04ca7e8cbb6110c565d5986e633fb5a992a16bc",
     "src/vendor/tls_client.zig": "38ba7ff89decac4651874b01c4a1aade85d7471958fababb5eae01bca1695fb8"
   },
   "reviewed_master": "0.18.0-dev.1831+81d360e8c",

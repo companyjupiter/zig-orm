@@ -163,10 +163,18 @@ pub fn fetchInto(self: Db, comptime P: type, args: P.Args, rows: []P.Row, text: 
     return result;
 }
 pub fn select(r: *Reader, w: *Writer, comptime P: type, args: P.Args, rows: []P.Row, text: []u8, tx: bool) ![]P.Row {
+    return read(r, w, P, args, rows, text, tx, null);
+}
+
+pub fn selectCached(p: *Link, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) ![]P.Row {
+    return read(&p.tls.reader, &p.tls.writer, P, args, rows, text, p.in_transaction, &p.read_statement);
+}
+
+fn read(r: *Reader, w: *Writer, comptime P: type, args: P.Args, rows: []P.Row, text: []u8, tx: bool, cache: ?*?Link.ReadStatement) ![]P.Row {
     if ((P.dialect != .mysql and P.dialect != .mariadb) or !comptime std.mem.startsWith(u8, P.sql, "SELECT ")) @compileError("expected MySQL SELECT");
     var wire = Wire{ .r = r, .w = w };
     const fields = comptime std.meta.fieldNames(P.Row);
-    const id = try execute(&wire, P, args, fields.len);
+    const id = try execute(&wire, P, args, fields.len, cache);
     var h = Reader.fixed(try wire.receive());
     if (try number(&h) != fields.len) return error.ColumnCount;
     inline for (fields) |name| try validateField(try wire.receive(), @FieldType(P.Row, name));
@@ -183,8 +191,7 @@ pub fn select(r: *Reader, w: *Writer, comptime P: type, args: P.Args, rows: []P.
         rows[count] = try rowData(packet, P.Row, &rest);
         count += 1;
     }
-    wire.seq = 0;
-    try wire.send(&([_]u8{25} ++ id));
+    if (cache == null) try closeStatement(&wire, id);
     return rows[0..count];
 }
 
@@ -285,24 +292,45 @@ pub fn login(p: *Link, c: Link.Config) !void {
     if (answer[0] != 0) return error.AuthenticationFailed;
 }
 
-fn execute(wire: *Wire, comptime P: type, args: P.Args, comptime columns: usize) ![4]u8 {
-    var buf: [32768]u8 = undefined;
-    var m = Writer.fixed(&buf);
+fn closeStatement(wire: *Wire, id: [4]u8) !void {
     wire.seq = 0;
-    m.end = 0;
-    try m.writeByte(22);
-    try m.writeAll(P.sql);
-    try wire.send(m.buffered());
+    try wire.send(&([_]u8{25} ++ id));
+}
+
+fn prepare(wire: *Wire, comptime P: type, comptime columns: usize, cache: ?*?Link.ReadStatement) ![4]u8 {
+    const sql: []const u8 = comptime P.sql;
+    const params = comptime std.meta.fieldNames(P.Args).len;
+    if (cache) |slot| {
+        if (slot.*) |old| {
+            if (std.mem.eql(u8, old.sql, sql)) {
+                if (old.params != params or old.columns != columns) return error.ColumnCount;
+                return old.id;
+            }
+            try closeStatement(wire, old.id);
+            slot.* = null;
+        }
+    }
+    // SQL is static. Avoid a second 32 KiB scratch buffer on cache misses.
+    if (comptime P.sql.len >= 32768) return error.WriteFailed;
+    wire.seq = 0;
+    try wire.send("\x16" ++ P.sql);
     const ok = try wire.receive();
     if (ok.len < 12 or ok[0] != 0) return error.InvalidPacket;
     const id = ok[1..5].*;
 
-    const names = comptime std.meta.fieldNames(P.Args);
-    if (std.mem.readInt(u16, ok[5..7], .little) != columns or std.mem.readInt(u16, ok[7..9], .little) != names.len) return error.ColumnCount;
-    try wire.fields(names.len);
+    if (std.mem.readInt(u16, ok[5..7], .little) != columns or std.mem.readInt(u16, ok[7..9], .little) != params) return error.ColumnCount;
+    try wire.fields(params);
     try wire.fields(columns);
+    if (cache) |slot| slot.* = .{ .id = id, .sql = sql, .params = params, .columns = columns };
+    return id;
+}
+
+fn execute(wire: *Wire, comptime P: type, args: P.Args, comptime columns: usize, cache: ?*?Link.ReadStatement) ![4]u8 {
+    const id = try prepare(wire, P, columns, cache);
+    const names = comptime std.meta.fieldNames(P.Args);
+    var buf: [32768]u8 = undefined;
+    var m = Writer.fixed(&buf);
     wire.seq = 0;
-    m.end = 0;
     try m.writeByte(23);
     try m.writeAll(&id);
     try m.writeAll("\x00\x01\x00\x00\x00");
@@ -333,10 +361,9 @@ fn okPacket(response: []const u8, tx: bool) !usize {
 }
 pub fn run(p: *Link, comptime P: type, args: P.Args) !usize {
     var wire = Wire{ .r = &p.tls.reader, .w = &p.tls.writer };
-    const id = try execute(&wire, P, args, 0);
+    const id = try execute(&wire, P, args, 0, null);
     const count = try okPacket(try wire.receive(), p.in_transaction);
-    wire.seq = 0;
-    try wire.send(&([_]u8{25} ++ id));
+    try closeStatement(&wire, id);
     return count;
 }
 fn simple(p: *Link, body: []const u8, tx: bool) !void {
@@ -351,6 +378,8 @@ pub fn ping(p: *Link) !void {
     try simple(p, "\x0e", false);
 }
 pub fn reset(p: *Link, c: Link.Config) !void {
+    // COM_RESET_CONNECTION deallocates every server-side statement.
+    p.read_statement = null;
     try simple(p, "\x1f", false);
     var buf: [256]u8 = undefined;
     try simple(p, try std.fmt.bufPrint(&buf, "\x02{s}", .{c.database}), false);
@@ -366,4 +395,19 @@ test "MariaDB length-coded text accepts blob family but rejects numeric metadata
     }
     metadata[13] = 8;
     try std.testing.expectError(error.ColumnType, validateField(&metadata, []const u8));
+}
+
+test "cached SELECT validates arity before using a server handle" {
+    const Plan = struct {
+        pub const sql = "SELECT ?";
+        pub const Args = @Tuple(&.{i64});
+    };
+    var input = Reader.fixed("");
+    var output = Writer.fixed(&.{});
+    var wire = Wire{ .r = &input, .w = &output };
+    var slot: ?Link.ReadStatement = .{ .sql = Plan.sql, .id = .{ 1, 2, 3, 4 }, .params = 1, .columns = 1 };
+    try std.testing.expectEqual(slot.?.id, try prepare(&wire, Plan, 1, &slot));
+    try std.testing.expectError(error.ColumnCount, prepare(&wire, Plan, 2, &slot));
+    slot.?.params = 2;
+    try std.testing.expectError(error.ColumnCount, prepare(&wire, Plan, 1, &slot));
 }

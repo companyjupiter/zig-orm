@@ -377,6 +377,8 @@ pub fn Client(comptime dialect: orm.Dialect) type {
         fn fetchReserved(self: Self, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) ![]P.Row {
             const p = self.link;
             defer p.gate.unlock(p.io);
+            if (dialect != .postgres)
+                return p.timed([]P.Row, Driver.selectCached, .{ p, P, args, rows, text });
             return p.timed([]P.Row, Driver.select, .{ &p.tls.reader, &p.tls.writer, P, args, rows, text, p.in_transaction });
         }
         pub const PoolConfig = Config;

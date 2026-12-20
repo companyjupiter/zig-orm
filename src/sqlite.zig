@@ -96,11 +96,11 @@ fn compile(self: Db, comptime Plan: type) !*c.sqlite3_stmt {
     const sql: [:0]const u8 = Plan.sql;
     if (comptime std.mem.findScalar(u8, sql, 0) != null) return error.InvalidSql;
     var tail: [*:0]const u8 = undefined;
-    if (c.sqlite3_prepare_v2(self.handle, sql.ptr, -1, &ptr, &tail) != c.SQLITE_OK)
+    if (c.sqlite3_prepare_v2(self.handle, sql.ptr, @intCast(sql.len + 1), &ptr, &tail) != c.SQLITE_OK)
         return self.failure(error.PrepareFailed);
     const stmt = ptr orelse return error.EmptyStatement;
     errdefer _ = c.sqlite3_finalize(stmt);
-    if (!emptyTail(std.mem.span(tail))) return error.MultipleStatements;
+    if (tail[0] != 0 and !emptyTail(std.mem.span(tail))) return error.MultipleStatements;
     if (c.sqlite3_bind_parameter_count(stmt) != std.meta.fieldNames(Plan.Args).len) return error.ParameterCount;
     return stmt;
 }
@@ -166,6 +166,29 @@ fn stepWrite(self: Db, stmt: *c.sqlite3_stmt) !usize {
     return @intCast(c.sqlite3_changes(self.handle));
 }
 
+fn requireValueRow(comptime Row: type) void {
+    inline for (std.meta.fieldNames(Row)) |field| {
+        const T = types.scalar(@FieldType(Row, field));
+        if (T == []const u8 or T == types.Blob)
+            @compileError("one requires value fields; use fetchOne or a cursor for text and blobs");
+    }
+}
+
+/// First row by value, without allocation by the ORM. Additional rows are ignored.
+pub fn one(self: Db, comptime P: type, args: P.Args) !?P.Row {
+    comptime requireValueRow(P.Row);
+    var timer = Observer.begin(self.observer, .sqlite, P.sql);
+    defer Observer.Timer.finish(timer);
+    errdefer if (timer) |*watch| {
+        watch.failed = true;
+    };
+    const stmt = try self.prepare(P, args);
+    defer _ = c.sqlite3_finalize(stmt);
+    if (sqlite3_stmt_readonly(stmt) == 0) return error.ExpectedRead;
+    if (c.sqlite3_column_count(stmt) != std.meta.fieldNames(P.Row).len) return error.ColumnCount;
+    return self.stepRow(P.Row, stmt);
+}
+
 pub fn query(self: Db, comptime Plan: type, args: Plan.Args) !Cursor(Plan.Row) {
     var timer = Observer.begin(self.observer, .sqlite, Plan.sql);
     errdefer {
@@ -215,30 +238,38 @@ pub fn Cursor(comptime Row: type) type {
             };
             if (self.done) return null;
             self.done = true;
-            switch (c.sqlite3_step(self.stmt)) {
-                c.SQLITE_DONE => return null,
-                c.SQLITE_ROW => {},
-                else => return self.db.failure(error.ReadFailed),
-            }
-            var row: Row = undefined;
-            inline for (comptime std.meta.fieldNames(Row), 0..) |field, i| {
-                @field(row, field) = try read(@FieldType(Row, field), self.stmt, i);
-            }
+            const row = try self.db.stepRow(Row, self.stmt) orelse return null;
             self.done = false;
             return row;
         }
     };
 }
 
+inline fn stepRow(self: Db, comptime Row: type, stmt: *c.sqlite3_stmt) !?Row {
+    switch (c.sqlite3_step(stmt)) {
+        c.SQLITE_DONE => return null,
+        c.SQLITE_ROW => {},
+        else => return self.failure(error.ReadFailed),
+    }
+    var row: Row = undefined;
+    inline for (comptime std.meta.fieldNames(Row), 0..) |field, i| {
+        @field(row, field) = try read(@FieldType(Row, field), stmt, i);
+    }
+    return row;
+}
+
 fn read(comptime T: type, stmt: *c.sqlite3_stmt, i: c_int) !T {
-    const kind = c.sqlite3_column_type(stmt, i);
+    return readTyped(T, stmt, i, c.sqlite3_column_type(stmt, i));
+}
+
+fn readTyped(comptime T: type, stmt: *c.sqlite3_stmt, i: c_int, kind: c_int) !T {
     if (@typeInfo(T) == .optional) {
         if (kind == c.SQLITE_NULL) return null;
-        return try read(@typeInfo(T).optional.child, stmt, i);
+        return try readTyped(@typeInfo(T).optional.child, stmt, i, kind);
     }
     if (kind == c.SQLITE_NULL) return error.UnexpectedNull;
-    if (T == types.Date) return .{ .days_since_epoch = std.math.cast(i32, try read(i64, stmt, i)) orelse return error.InvalidDate };
-    if (T == types.Timestamp) return .{ .unix_micros = try read(i64, stmt, i) };
+    if (T == types.Date) return .{ .days_since_epoch = std.math.cast(i32, try readTyped(i64, stmt, i, kind)) orelse return error.InvalidDate };
+    if (T == types.Timestamp) return .{ .unix_micros = try readTyped(i64, stmt, i, kind) };
     if (T == types.Blob or T == types.Uuid) {
         if (kind != c.SQLITE_BLOB) return error.ColumnType;
         const ptr = c.sqlite3_column_blob(stmt, i);
@@ -445,6 +476,32 @@ pub fn PreparedRead(comptime P: type) type {
             _ = c.sqlite3_finalize(self.stmt);
             self.* = undefined;
         }
+        /// Reset on every exit, including conversion errors.
+        pub fn one(self: *@This(), args: P.Args) !?P.Row {
+            comptime requireValueRow(P.Row);
+            var timer = Observer.begin(self.db.observer, .sqlite, P.sql);
+            defer Observer.Timer.finish(timer);
+            errdefer if (timer) |*watch| {
+                watch.failed = true;
+            };
+            if (self.active) return error.CursorActive;
+            self.active = true;
+            defer self.active = false;
+            // Every execution rebinds every slot. Scalar bindings own no buffers.
+            const owns_bytes = comptime blk: {
+                for (std.meta.fieldNames(P.Args)) |field| {
+                    const T = types.scalar(@FieldType(P.Args, field));
+                    if (T == []const u8 or T == types.Blob or T == types.Uuid) break :blk true;
+                }
+                break :blk false;
+            };
+            defer {
+                _ = c.sqlite3_reset(self.stmt);
+                if (owns_bytes) _ = c.sqlite3_clear_bindings(self.stmt);
+            }
+            try self.db.bindArgs(P, self.stmt, args);
+            return self.db.stepRow(P.Row, self.stmt);
+        }
         pub fn query(self: *@This(), args: P.Args) !Cursor(P.Row) {
             var timer = Observer.begin(self.db.observer, .sqlite, P.sql);
             errdefer {
@@ -469,4 +526,63 @@ pub fn PreparedRead(comptime P: type) type {
 pub fn savepoint(self: Db, comptime name: []const u8, context: anytype, comptime callback: anytype) !void {
     if (sqlite3_get_autocommit(self.handle) != 0) return error.TransactionRequired;
     return @import("savepoint.zig").run(self, .sqlite, exec, name, context, callback);
+}
+
+test "one returns only value fields and prepared reads recover after errors" {
+    const t = std.testing;
+    const db = try open(":memory:");
+    defer db.close();
+    const Q = struct {
+        pub const sql: [:0]const u8 = "SELECT ? AS flag WHERE ? > 0";
+        pub const Args = @Tuple(&.{ ?i64, i64 });
+        pub const Row = struct { flag: ?bool };
+    };
+    try t.expect(try db.one(Q, .{ 1, 0 }) == null);
+    try t.expect((try db.one(Q, .{ null, 1 })).?.flag == null);
+    try t.expect((try db.one(Q, .{ 1, 1 })).?.flag.?);
+    var stmt = try db.prepareRead(Q);
+    defer stmt.close();
+    try t.expectError(error.InvalidBoolean, stmt.one(.{ 2, 1 }));
+    try t.expect(!(try stmt.one(.{ 0, 1 })).?.flag.?);
+    {
+        var rows = try stmt.query(.{ 1, 1 });
+        defer rows.close();
+        try t.expectError(error.CursorActive, stmt.one(.{ 0, 1 }));
+        try t.expect((try rows.next()).?.flag.?);
+    }
+    try t.expect(try stmt.one(.{ 1, 0 }) == null);
+    const Multi = struct {
+        pub const sql: [:0]const u8 = "SELECT 1 UNION ALL SELECT 2";
+        pub const Row = struct { n: i64 };
+        pub const Args = @Tuple(&.{});
+    };
+    try t.expectEqual(1, (try db.one(Multi, .{})).?.n);
+    const Write = struct {
+        pub const sql: [:0]const u8 = "INSERT INTO probe VALUES (1) RETURNING id";
+        pub const Row = Multi.Row;
+        pub const Args = Multi.Args;
+    };
+    try db.exec("CREATE TABLE probe(id INTEGER)");
+    try t.expectError(error.ExpectedRead, db.one(Write, .{}));
+    const Count = struct {
+        pub const sql: [:0]const u8 = "SELECT count(*) FROM probe";
+        pub const Row = Multi.Row;
+        pub const Args = Multi.Args;
+    };
+    try t.expectEqual(0, (try db.one(Count, .{})).?.n);
+}
+
+test "prepared one replaces text input and handles empty text" {
+    const db = try open(":memory:");
+    defer db.close();
+    const Q = struct {
+        pub const sql: [:0]const u8 = "SELECT length(?)";
+        pub const Args = @Tuple(&.{?[]const u8});
+        pub const Row = struct { n: ?i64 };
+    };
+    var stmt = try db.prepareRead(Q);
+    defer stmt.close();
+    try std.testing.expectEqual(3, (try stmt.one(.{"abc"})).?.n.?);
+    try std.testing.expect((try stmt.one(.{null})).?.n == null);
+    try std.testing.expectEqual(0, (try stmt.one(.{""})).?.n.?);
 }

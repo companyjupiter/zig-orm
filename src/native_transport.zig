@@ -3,6 +3,8 @@ const std = @import("std");
 const Io = std.Io;
 const Tls = @import("vendor/tls_client.zig");
 const Link = @This();
+// One server-side read statement per MySQL-family TLS session.
+pub const ReadStatement = struct { sql: []const u8, id: [4]u8, params: usize, columns: usize };
 pub const Config = struct {
     io: Io,
     allocator: std.mem.Allocator,
@@ -32,6 +34,7 @@ plain_in: [65536]u8,
 plain_out: [16384]u8,
 query_timeout_ms: u32,
 gate: Io.Mutex = .init,
+read_statement: ?ReadStatement = null,
 broken: bool = false,
 in_transaction: bool = false,
 
@@ -49,6 +52,7 @@ pub fn connect(c: Config) !*Link {
     p.allocator = c.allocator;
     p.query_timeout_ms = c.query_timeout_ms;
     p.gate = .init;
+    p.read_statement = null;
     p.broken = false;
     p.in_transaction = false;
     const options: Io.net.IpAddress.ConnectOptions = .{ .mode = .stream };
