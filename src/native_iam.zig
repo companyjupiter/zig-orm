@@ -18,6 +18,7 @@ region: []const u8,
 source: union(enum) {
     /// Legacy AWS CLI provider. Native sources never fall back to it.
     automatic,
+    aws_cli,
     /// EC2 instance profile over IMDSv2.
     ec2,
     /// ECS AWS_CONTAINER_CREDENTIALS_RELATIVE_URI on the task metadata host.
@@ -49,7 +50,7 @@ fn timestamp(seconds: i64) ![16]u8 {
 /// Returns a token borrowing storage. Zero the entire buffer after login.
 pub fn sign(self: Iam, host: []const u8, port: u16, user: []const u8, seconds: i64, storage: []u8) ![]const u8 {
     const c = switch (self.source) {
-        .ec2, .ecs, .sts, .automatic, .process_file => return error.RequiresIo,
+        .ec2, .ecs, .sts, .automatic, .aws_cli, .process_file => return error.RequiresIo,
         .credentials => |v| v,
         .provider => |p| try p.load(p.context),
     };
@@ -160,7 +161,7 @@ const Export = struct {
 /// Resolve credentials immediately before each physical login. No shared cache.
 pub fn signConnection(self: Iam, io: std.Io, allocator: std.mem.Allocator, host: []const u8, port: u16, user: []const u8, storage: []u8) ![]const u8 {
     if (self.source == .ec2 or self.source == .ecs or self.source == .sts) return self.nativeLogin(io, allocator, host, port, user, storage);
-    if (self.source != .automatic and self.source != .process_file)
+    if (self.source != .automatic and self.source != .aws_cli and self.source != .process_file)
         return self.sign(host, port, user, std.Io.Timestamp.now(io, .real).toSeconds(), storage);
     const scratch = try allocator.alloc(u8, 512 * 1024);
     defer allocator.free(scratch);
@@ -168,7 +169,7 @@ pub fn signConnection(self: Iam, io: std.Io, allocator: std.mem.Allocator, host:
     var fixed = std.heap.FixedBufferAllocator.init(scratch);
     const a = fixed.allocator();
     const raw = switch (self.source) {
-        .automatic => blk: {
+        .automatic, .aws_cli => blk: {
             const result = try std.process.run(a, io, .{
                 .argv = &.{ "aws", "configure", "export-credentials", "--format", "process", "--no-cli-pager", "--no-cli-auto-prompt" },
                 .stdout_limit = .limited(65536),

@@ -43,6 +43,7 @@ The [server benchmarks](performance.md) cover PostgreSQL, MariaDB and MySQL. [Re
 | 2.8.0 | [Automatic credential refresh](native.md#credential-refresh) | AWS CLI v2, rotating files and local STS sessions |
 | 2.9.0 | [Encrypted PKCS#8](native.md#client-certificates) | AES-CBC, RSA and P-256 |
 | 2.10.0 | [Pure Zig credentials](native.md#pure-zig-sources) | IMDSv2, ECS, STS and Aurora promotion tests |
+| 2.11.0 | [Traditional PEM and scrypt](native.md#client-certificates) | Encrypted RSA and P-256 keys, explicit CLI opt-in |
 
 ## Follow-up
 

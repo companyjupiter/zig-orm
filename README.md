@@ -1,6 +1,6 @@
 # zig-orm
 
-[v2.10.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v2.10.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Documentation](https://companyjupiter.github.io/zig-orm/) · [API](https://companyjupiter.github.io/zig-orm/api/)
+[v2.11.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v2.11.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Documentation](https://companyjupiter.github.io/zig-orm/) · [API](https://companyjupiter.github.io/zig-orm/api/)
 
 [Owned results and operations](docs/usage.md) · [Benchmarks](docs/performance.md) · [Migrations](docs/migrations.md) · [Developer tools](docs/developer.md) · [Observability](docs/observability.md) · [Mixed workloads](docs/reliability.md)
 
@@ -8,7 +8,7 @@
 
 Build SQL from Zig structs at compile time. Each query defines its SQL, argument tuple and projected row type. The driver binds values at runtime. See the [2.x compatibility and upgrade policy](docs/compatibility.md).
 
-[Pure Zig drivers](docs/native.md) support remote TCP with verified TLS, password authentication, [RDS IAM login with Pure Zig credential refresh via EC2, ECS or STS](docs/native.md#automatic-iam-login), query timeouts, asynchronous reads and [writes, transactions and connection pooling](docs/native.md#writes-transactions-and-pooling). The local Unix socket API remains available for reads. [RSA, ECDSA, PEM and encrypted PKCS#8 keys and daily TLS checks](docs/native.md#client-certificates) · [Routing](docs/cloud.md#routing-and-promotion) · [Buffers](docs/usage.md#server-result-buffers) · [Metrics](docs/usage.md#prometheus-and-slow-traces)
+[Pure Zig drivers](docs/native.md) support remote TCP with verified TLS, password authentication, [RDS IAM login with Pure Zig credential refresh via EC2, ECS or STS](docs/native.md#automatic-iam-login), query timeouts, asynchronous reads and [writes, transactions and connection pooling](docs/native.md#writes-transactions-and-pooling). The local Unix socket API remains available for reads. [RSA, ECDSA, legacy encrypted PEM and scrypt PKCS#8 keys and daily TLS checks](docs/native.md#client-certificates) · [Routing](docs/cloud.md#routing-and-promotion) · [Buffers](docs/usage.md#server-result-buffers) · [Metrics](docs/usage.md#prometheus-and-slow-traces)
 
 ## Run your first query
 
@@ -31,7 +31,7 @@ Having trouble? Run `python3 tools/doctor.py` from the repository root. [Setup a
 Run this in your project root and commit the updated `build.zig.zon`.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v2.10.0/zig-orm-2.10.0.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v2.11.0/zig-orm-2.11.0.tar.gz
 ```
 
 In [build.zig](examples/quickstart/build.zig), after creating `exe` with the standard `target` and `optimize` options, add the module.

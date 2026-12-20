@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.11.0
+
+### Traditional encrypted PEM and scrypt key support
+
+Load AES-128/256-CBC traditional RSA and EC PEM and scrypt PKCS#8. Implicit AWS CLI authentication is deprecated. Set .source = .aws_cli before upgrading to v3 to retain CLI credentials.
+
+기존 AES 암호화 RSA·EC PEM과 scrypt PKCS#8 키를 지원합니다. v3에서도 CLI 인증을 유지하려면 지금 .source = .aws_cli를 지정하세요.
+
 ## 2.10.0
 
 ### Pure Zig credential refresh via EC2, ECS and STS

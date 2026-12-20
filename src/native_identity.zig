@@ -159,45 +159,70 @@ fn decrypt(storage: *PemStorage, bytes: []const u8, password: []const u8) ![]con
     try expectOid(&alg, "\x2a\x86\x48\x86\xf7\x0d\x01\x05\x0d");
     var params = try Der.sequence(alg.bytes);
     var kdf: Der = .{ .bytes = try params.take(48) };
-    try expectOid(&kdf, "\x2a\x86\x48\x86\xf7\x0d\x01\x05\x0c");
+    const algorithm = try kdf.take(6);
+    const use_scrypt = std.mem.eql(u8, algorithm, "\x2b\x06\x01\x04\x01\xda\x47\x04\x0b");
+    if (!use_scrypt and !std.mem.eql(u8, algorithm, "\x2a\x86\x48\x86\xf7\x0d\x01\x05\x0c")) return error.UnsupportedKey;
     var config = try Der.sequence(kdf.bytes);
     const salt = try config.take(4);
     const rounds = try number(&config);
     if (salt.len < 8 or salt.len > 128 or rounds == 0 or rounds > 2_000_000) return error.InvalidParameters;
+    const params_scrypt = if (use_scrypt) try scryptParams(rounds, try number(&config), try number(&config)) else null;
     const size = if (config.bytes.len > 0 and config.bytes[0] == 2) try number(&config) else null;
-    var prf = try Der.sequence(config.bytes);
-    try expectOid(&prf, "\x2a\x86\x48\x86\xf7\x0d\x02\x09");
-    if (prf.bytes.len != 0 and !std.mem.eql(u8, prf.bytes, "\x05\x00")) return error.InvalidClientKey;
+    if (use_scrypt) {
+        if (config.bytes.len != 0) return error.InvalidClientKey;
+    } else {
+        var prf = try Der.sequence(config.bytes);
+        try expectOid(&prf, "\x2a\x86\x48\x86\xf7\x0d\x02\x09");
+        if (prf.bytes.len != 0 and !std.mem.eql(u8, prf.bytes, "\x05\x00")) return error.InvalidClientKey;
+    }
     var cipher = try Der.sequence(params.bytes);
     const oid = try cipher.take(6);
     const iv = try cipher.take(4);
     const data = try top.take(4);
     if (cipher.bytes.len != 0 or top.bytes.len != 0 or iv.len != 16 or data.len == 0 or data.len % 16 != 0 or data.len > storage.secret.len) return error.InvalidClientKey;
-    inline for (.{ 16, 32 }, .{ std.crypto.core.aes.Aes128, std.crypto.core.aes.Aes256 }, .{ 2, 42 }) |len, Aes, id| {
+    inline for (.{ 16, 32 }, .{ 2, 42 }) |len, id| {
         if (std.mem.eql(u8, oid, "\x60\x86\x48\x01\x65\x03\x04\x01" ++ [1]u8{id})) {
             if (size != null and size.? != len) return error.InvalidParameters;
             var key: [len]u8 = undefined;
             defer std.crypto.secureZero(u8, &key);
-            try std.crypto.pwhash.pbkdf2(&key, password, salt, rounds, std.crypto.auth.hmac.sha2.HmacSha256);
-            var ctx = Aes.initDec(key);
-            defer std.crypto.secureZero(u8, std.mem.asBytes(&ctx));
-            var prev = iv[0..16];
-            var i: usize = 0;
-            while (i < data.len) : (i += 16) {
-                const dst = storage.secret[i..][0..16];
-                const src = data[i..][0..16];
-                ctx.decrypt(dst, src);
-                for (dst, prev) |*b, x| b.* ^= x;
-                prev = src;
-            }
-            const pad = storage.secret[data.len - 1];
-            var bad: u8 = @intFromBool(pad == 0 or pad > 16);
-            for (0..16) |j| bad |= (storage.secret[data.len - 1 - j] ^ pad) & (0 -% @as(u8, @intFromBool(j < pad)));
-            if (bad != 0) return error.InvalidClientKey;
-            return storage.secret[0 .. data.len - pad];
+            if (params_scrypt) |cost| {
+                // Keep all intermediate memory in one explicitly wiped allocation.
+                const scratch_size = 128 * @as(usize, cost.r) * (@as(usize, rounds) + cost.p + 2);
+                const arena = try std.heap.page_allocator.alloc(u8, scratch_size + 48);
+                defer std.heap.page_allocator.free(arena);
+                defer std.crypto.secureZero(u8, arena);
+                var fixed = std.heap.FixedBufferAllocator.init(arena);
+                try std.crypto.pwhash.scrypt.kdf(fixed.allocator(), &key, password, salt, cost);
+            } else try std.crypto.pwhash.pbkdf2(&key, password, salt, rounds, std.crypto.auth.hmac.sha2.HmacSha256);
+            return decryptCbc(storage, key, iv[0..16], data);
         }
     }
     return error.UnsupportedKey;
+}
+fn scryptParams(n: u32, r: u32, p: u32) !std.crypto.pwhash.scrypt.Params {
+    // Bound both memory and CPU before allocating from key-controlled parameters.
+    if (n < 2 or !std.math.isPowerOfTwo(n) or r == 0 or r > 32 or p == 0 or p > 16 or @as(u64, n) * r > 1 << 20 or @as(u64, n) * r * p > 1 << 21) return error.InvalidParameters;
+    return .{ .ln = @intCast(@ctz(n)), .r = @intCast(r), .p = @intCast(p) };
+}
+fn decryptCbc(storage: *PemStorage, key: anytype, iv: *const [16]u8, data: []const u8) ![]const u8 {
+    if (data.len == 0 or data.len % 16 != 0 or data.len > storage.secret.len) return error.InvalidClientKey;
+    const Aes = if (key.len == 16) std.crypto.core.aes.Aes128 else std.crypto.core.aes.Aes256;
+    var ctx = Aes.initDec(key);
+    defer std.crypto.secureZero(u8, std.mem.asBytes(&ctx));
+    var prev = iv;
+    var i: usize = 0;
+    while (i < data.len) : (i += 16) {
+        const dst = storage.secret[i..][0..16];
+        const src = data[i..][0..16];
+        ctx.decrypt(dst, src);
+        for (dst, prev) |*b, x| b.* ^= x;
+        prev = src;
+    }
+    const pad = storage.secret[data.len - 1];
+    var bad: u8 = @intFromBool(pad == 0 or pad > 16);
+    for (0..16) |j| bad |= (storage.secret[data.len - 1 - j] ^ pad) & (0 -% @as(u8, @intFromBool(j < pad)));
+    if (bad != 0) return error.InvalidClientKey;
+    return storage.secret[0 .. data.len - pad];
 }
 pub fn fromEncryptedPkcs8(storage: *PemStorage, chain: []const []const u8, der: []const u8, password: []const u8) !Identity {
     storage.deinit();
@@ -210,6 +235,13 @@ pub fn fromEncryptedPem(storage: *PemStorage, certificates: []const u8, pem: []c
     const chain = try readChain(storage, certificates);
     var rest = std.mem.trim(u8, pem, " \r\n\t");
     var encrypted: [4608]u8 = undefined;
+    inline for (.{ "RSA PRIVATE KEY", "EC PRIVATE KEY" }, 0..) |label, index| {
+        if (std.mem.startsWith(u8, rest, "-----BEGIN " ++ label ++ "-----")) {
+            errdefer storage.deinit();
+            const plain = try legacy(storage, label, rest, password);
+            return (if (index == 0) fromPkcs1(chain, plain) else fromSec1(chain, plain)) catch error.InvalidClientKey;
+        }
+    }
     const bytes = try block(&rest, "ENCRYPTED PRIVATE KEY", &encrypted);
     if (rest.len != 0) return error.InvalidPem;
     return fromEncryptedPkcs8(storage, chain, bytes, password);
@@ -219,4 +251,46 @@ test "encrypted key failures clear private storage" {
     @memset(&storage.secret, 1);
     try std.testing.expectError(error.InvalidClientKey, fromEncryptedPkcs8(&storage, &.{}, "\x30\x80", "test"));
     try std.testing.expect(std.mem.allEqual(u8, &storage.secret, 0));
+}
+
+// Traditional OpenSSL compatibility only. Never use this KDF for new keys.
+fn legacy(storage: *PemStorage, comptime label: []const u8, pem: []const u8, password: []const u8) ![]const u8 {
+    const footer = "-----END " ++ label ++ "-----";
+    if (!std.mem.endsWith(u8, pem, footer)) return error.InvalidPem;
+    var lines = std.mem.splitScalar(u8, pem[0 .. pem.len - footer.len], '\n');
+    inline for (.{ "-----BEGIN " ++ label ++ "-----", "Proc-Type: 4,ENCRYPTED" }) |expected| {
+        if (!std.mem.eql(u8, std.mem.trimEnd(u8, lines.next() orelse return error.InvalidPem, "\r"), expected)) return error.InvalidPem;
+    }
+    const info = std.mem.trimEnd(u8, lines.next() orelse return error.InvalidPem, "\r");
+    if (std.mem.trimEnd(u8, lines.next() orelse return error.InvalidPem, "\r").len != 0) return error.InvalidPem;
+    inline for (.{ "AES-128-CBC", "AES-256-CBC" }, .{ 16, 32 }) |name, len| {
+        const prefix = "DEK-Info: " ++ name ++ ",";
+        if (std.mem.startsWith(u8, info, prefix)) {
+            if (info.len != prefix.len + 32) return error.InvalidPem;
+            var iv: [16]u8 = undefined;
+            _ = try std.fmt.hexToBytes(&iv, info[prefix.len..]);
+            var ciphertext: [4096]u8 = undefined;
+            const decoder = std.base64.standard.decoderWithIgnore("\r\n \t");
+            const count = try decoder.decode(&ciphertext, lines.rest());
+            var key: [len]u8 = undefined;
+            defer std.crypto.secureZero(u8, &key);
+            inline for (0..len / 16) |i| {
+                var md = std.crypto.hash.Md5.init(.{});
+                defer std.crypto.secureZero(u8, std.mem.asBytes(&md));
+                if (i > 0) md.update(key[0..16]);
+                md.update(password);
+                md.update(iv[0..8]);
+                md.final(key[i * 16 ..][0..16]);
+            }
+            return decryptCbc(storage, key, &iv, ciphertext[0..count]);
+        }
+    }
+    return error.UnsupportedKey;
+}
+
+test "reject unsafe scrypt costs before allocation" {
+    try std.testing.expectError(error.InvalidParameters, scryptParams(3, 8, 1));
+    try std.testing.expectError(error.InvalidParameters, scryptParams(1 << 20, 8, 1));
+    try std.testing.expectError(error.InvalidParameters, scryptParams(1 << 17, 8, 16));
+    try std.testing.expectError(error.InvalidParameters, scryptParams(16384, 0, 1));
 }

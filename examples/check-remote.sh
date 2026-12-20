@@ -37,6 +37,10 @@ tmp=$(cd "$tmp" && pwd -P)
  openssl pkcs8 -topk8 -nocrypt -in rsa.key -out rsa8.pem
  openssl pkcs8 -topk8 -in rsa.key -v2 aes-256-cbc -v2prf hmacWithSHA256 -passout pass:fixture -out rsa-encrypted.pem
  openssl pkcs8 -topk8 -in client.key -v2 aes-128-cbc -v2prf hmacWithSHA256 -passout pass:fixture -out ec-encrypted.pem
+ openssl rsa -traditional -in rsa.key -aes256 -passout pass:fixture -out rsa-old.pem
+ openssl ec -in client.key -aes128 -passout pass:fixture -out ec-old.pem
+ openssl pkcs8 -topk8 -in rsa.key -scrypt -passout pass:fixture -out rsa-scrypt.pem
+ openssl pkcs8 -topk8 -in client.key -scrypt -v2 aes-128-cbc -passout pass:fixture -out ec-scrypt.pem
  cat rsa.pem root.pem >chain.pem
 )
 export ORM_CERT="$tmp/cert.der" ORM_KEY="$tmp/client.der"
@@ -82,7 +86,7 @@ else
  docker exec -e MYSQL_PWD="$root_password" "$db" "$engine" -uroot -e "ALTER USER 'fixture'@'%' REQUIRE X509"
 fi
 ORM_MTLS=1 "$binary"
-for pair in ec.pem:client.key ec.pem:ec8.pem rsa.pem:rsa1.pem chain.pem:rsa8.pem chain.pem:rsa-encrypted.pem ec.pem:ec-encrypted.pem; do
+for pair in ec.pem:client.key ec.pem:ec8.pem rsa.pem:rsa1.pem chain.pem:rsa8.pem chain.pem:rsa-encrypted.pem ec.pem:ec-encrypted.pem chain.pem:rsa-old.pem ec.pem:ec-old.pem chain.pem:rsa-scrypt.pem ec.pem:ec-scrypt.pem; do
  ORM_CERT="$tmp/${pair%:*}" ORM_KEY="$tmp/${pair#*:}" ORM_MTLS=1 "$binary"
 done
 python3 examples/iam_fixture.py "$binary" "$tmp/server.pem" "$tmp/server.key"

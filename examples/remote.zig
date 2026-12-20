@@ -18,7 +18,7 @@ pub fn main(init: std.process.Init) !void {
             if (env.contains("ORM_IAM_FIXTURE")) {
                 var c = cfg;
                 c.password = "";
-                c.iam = .{ .region = "us-east-1" };
+                c.iam = .{ .region = "us-east-1", .source = .aws_cli };
                 if (env.get("ORM_STS_PORT")) |port| {
                     c.iam.?.source = .{ .sts = .{
                         .bootstrap = .{ .access_key = "BOOTSTRAP", .secret_key = "example-secret" },
@@ -223,7 +223,7 @@ fn mutual(comptime d: orm.Dialect, c: orm.Native.Config, cert_path: []const u8, 
     var storage: orm.Native.ClientIdentity.PemStorage = .{};
     defer storage.deinit();
     const pem = std.mem.startsWith(u8, cert, "-----");
-    cfg.identity = if (std.mem.startsWith(u8, key, "-----BEGIN ENCRYPTED PRIVATE KEY")) enc: {
+    cfg.identity = if (std.mem.startsWith(u8, key, "-----BEGIN ENCRYPTED PRIVATE KEY") or std.mem.find(u8, key, "Proc-Type: 4,ENCRYPTED") != null) enc: {
         try std.testing.expectError(error.InvalidClientKey, orm.Native.ClientIdentity.fromEncryptedPem(&storage, cert, key, "wrong"));
         try std.testing.expect(std.mem.allEqual(u8, &storage.secret, 0));
         break :enc try orm.Native.ClientIdentity.fromEncryptedPem(&storage, cert, key, "fixture");
