@@ -44,6 +44,7 @@ The [server benchmarks](performance.md) cover PostgreSQL, MariaDB and MySQL. [Re
 | 2.9.0 | [Encrypted PKCS#8](native.md#client-certificates) | AES-CBC, RSA and P-256 |
 | 2.10.0 | [Pure Zig credentials](native.md#pure-zig-sources) | IMDSv2, ECS, STS and Aurora promotion tests |
 | 2.11.0 | [Traditional PEM and scrypt](native.md#client-certificates) | Encrypted RSA and P-256 keys, explicit CLI opt-in |
+| 3.0.0 | [Pure Zig IAM by default](compatibility.md#upgrade-from-2x) | IMDSv2, explicit CLI mode and STS expiry checks |
 
 ## Follow-up
 

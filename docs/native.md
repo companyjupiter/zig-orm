@@ -143,7 +143,7 @@ query_timeout_ms는 연결 후 SQL 작업별 제한 시간입니다. 0은 비활
 
 ## Automatic IAM login
 
-Use an IAM-enabled DB user and the exact RDS endpoint, port, region and CA bundle. Leave password empty. The driver signs locally in Zig. Select the credential source explicitly. The following EC2 example uses the instance profile.
+Use an IAM-enabled DB user and the exact RDS endpoint, port, region and CA bundle. Leave password empty. The driver signs locally in Zig. The default uses the EC2 instance role over IMDSv2. Choose another source explicitly outside EC2.
 
 ```zig
 const cfg: orm.Native.Config = .{
@@ -152,13 +152,15 @@ const cfg: orm.Native.Config = .{
     .port = 5432, .user = "app", .database = "app",
     .ca_file = "/etc/rds/global-bundle.pem",
     .query_timeout_ms = 3000,
-    .iam = .{ .region = "us-east-1", .source = .ec2 },
+    .iam = .{ .region = "us-east-1" },
 };
 const db = try orm.Native.Client(.postgres).open(cfg);
 defer db.close();
 ```
 
 ### Credential refresh
+
+In 3.0 the native and C-backed RDS adapters share a credential resolver. Omitted source and .automatic select Pure Zig IMDSv2. There is no automatic CLI fallback. See the [upgrade guide](compatibility.md#upgrade-from-2x) before changing an existing deployment.
 
 ### Pure Zig sources
 
@@ -180,11 +182,13 @@ cfg.iam = .{
 };
 ```
 
-STS requests one-hour sessions through the regional HTTPS endpoint with system trust and SigV4. The application must supply valid bootstrap credentials for the lifetime of the configuration. Temporary bootstrap credentials are not themselves renewed. For a workload with an attached role, prefer EC2 or ECS. The loopback override and custom CA are exclusively for the local emulator. Keep all borrowed strings alive through pool shutdown.
+STS requests one-hour sessions by default. Use `.duration_seconds` from 900 through 3600 for a shorter session. Requests go through the regional HTTPS endpoint with system trust and SigV4. The application must supply valid bootstrap credentials for the lifetime of the configuration. Temporary bootstrap credentials are not themselves renewed. For a workload with an attached role, prefer EC2 or ECS. The loopback override and custom CA are exclusively for the local emulator. Keep all borrowed strings alive through pool shutdown.
+
+For native EC2, ECS and STS logins, `db.iam_session` gives the access key ID fingerprint and the UTC expiry rounded down to the second. Use `try info.expired(now_seconds)` for diagnostics. This concerns the credential used at login. Expiration does not cause a background reconnect. Reuse established sessions normally.
 
 ### Compatibility modes
 
-For compatibility, omitting source selects .automatic. Each new connection in that mode runs `aws configure export-credentials --format process` through a trusted PATH. Configure a renewable role or other non-interactive source in AWS CLI v2. The CLI handles credential renewal. Static environment keys do not rotate themselves. Expired SSO logins may require signing in again. This synchronous operation adds process startup time to connection setup. It runs outside the query deadline. Reuse a pool.
+To use an installed AWS CLI profile, select `.source = .aws_cli`. Only this explicit mode runs `aws configure export-credentials --format process` through a trusted PATH. Configure a renewable role or other non-interactive source in AWS CLI v2. The CLI handles credential renewal. Static environment keys do not rotate themselves. Expired SSO logins may require signing in again. This synchronous operation adds process startup time to connection setup. It runs outside the query deadline. Reuse a pool.
 
 For a CLI-free deployment, use `.source = .{ .process_file = "/run/secrets/aws.json" }`. A trusted sidecar must atomically replace the private file with AWS process-format JSON, Version 1, AccessKeyId, SecretAccessKey, optional SessionToken and optional Expiration (UTC seconds ending in Z or +00:00). Maximum 64 KiB. Credentials are reread on every open. Errors and expired exports fail the connection without falling back to earlier keys.
 
@@ -193,4 +197,4 @@ To supply fixed keys use `.source = .{ .credentials = try orm.Native.Iam.Credent
 See [AWS Emulator verification](cloud.md#native-iam-verification).
 
 
-AWS CLI나 자격 증명 파일 없이 사용하려면 source를 .ec2, .ecs 또는 .sts로 지정하세요. EC2와 ECS는 연결에 필요한 역할 자격 증명을 직접 받습니다. STS는 유효한 초기 키가 필요합니다. source를 생략하면 기존 AWS CLI 방식이 유지됩니다. 풀에서 이미 연결된 세션을 빌릴 때는 다시 인증하지 않습니다.
+source 생략 시 순수 Zig로 EC2 인스턴스 역할을 사용합니다. ECS에서는 .ecs, STS에서는 .sts를 선택하세요. STS는 유효한 초기 키가 필요합니다. CLI 프로필을 쓰려면 .aws_cli를 명시하세요. 풀에서 이미 연결된 세션을 빌릴 때는 다시 인증하지 않습니다.

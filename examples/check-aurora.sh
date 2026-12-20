@@ -30,8 +30,9 @@ iam_probe() {
     secret=$(aws configure get aws_secret_access_key)
     AWS_ACCESS_KEY_ID="$access" AWS_SECRET_ACCESS_KEY="$secret" \
         AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null PATH=/nonexistent \
-        "$ORM_IAM_PROBE" "$engine" "$1"
+        "$ORM_IAM_PROBE" "$engine" "$@"
 }
+expiry_jobs=""
 for engine in postgresql mysql; do
     id=orm-$engine
     rds create-db-cluster --engine aurora-$engine --db-cluster-identifier "$id" --master-username ormadmin \
@@ -68,4 +69,14 @@ for engine in postgresql mysql; do
     "$probe" "$engine" "$1"
     "$probe" "$engine" "${2##*:}"
     echo "$engine promotion + reconnect passed"
+    if [ "${ORM_IAM_EXPIRY:-0}" = 1 ]; then
+        test -n "${ORM_IAM_PROBE:-}"
+        for mode in session role; do
+            iam_probe "$1" expiry "$mode" &
+            expiry_jobs="$expiry_jobs $!"
+        done
+    fi
 done
+failed=0
+for pid in $expiry_jobs; do wait "$pid" || failed=1; done
+exit "$failed"

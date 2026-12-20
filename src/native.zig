@@ -346,21 +346,23 @@ pub fn Client(comptime dialect: orm.Dialect) type {
         const Self = @This();
         const Driver = if (dialect == .postgres) Postgres else MySql;
         link: *Link,
+        iam_session: ?Iam.SessionInfo = null,
         pub fn open(c: Config) !Self {
             try Link.validate(c);
             var credential = c;
+            var info: ?Iam.SessionInfo = null;
             const token = if (c.iam != null) try c.allocator.alloc(u8, 65535) else null;
             defer if (token) |storage| {
                 std.crypto.secureZero(u8, storage);
                 c.allocator.free(storage);
             };
             if (c.iam) |iam| {
-                credential.password = try iam.signConnection(c.io, c.allocator, c.host, c.port, c.user, token.?);
+                credential.password = try iam.signTracked(c.io, c.allocator, c.host, c.port, c.user, token.?, &info);
             }
             const p = try Link.connect(c);
             errdefer p.close();
             if (dialect == .postgres) try login(p, credential) else try MySql.login(p, credential);
-            return .{ .link = p };
+            return .{ .link = p, .iam_session = info };
         }
         pub fn close(self: Self) void {
             self.link.close();

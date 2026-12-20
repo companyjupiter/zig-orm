@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0
+
+### Default to Pure Zig IAM and track temporary session expiry
+
+Breaking change. Native.Iam and Rds.Config now use the EC2 instance role via IMDSv2 when source is omitted. For CLI profiles explicitly set .source = .aws_cli. ECS and STS remain native opt-ins. A new connection always resolves fresh credentials.
+
+호환성 변경. Native.Iam과 Rds.Config의 기본 인증이 EC2 IMDSv2로 바뀝니다. AWS CLI 프로필을 계속 사용하려면 .source = .aws_cli를 지정하세요. ECS와 STS도 순수 Zig로 지원하며 물리 연결마다 자격 증명을 갱신합니다.
+
 ## 2.11.0
 
 ### Traditional encrypted PEM and scrypt key support

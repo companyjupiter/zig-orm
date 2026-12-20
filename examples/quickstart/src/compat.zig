@@ -1,11 +1,11 @@
-// External consumer contract for the 2.x API.
+// External consumer contract for the 3.x API.
 const std = @import("std");
 const orm = @import("orm");
 const t = std.testing;
 const Users = orm.Model("users", struct { id: i64, name: []const u8, age: ?i64 });
 
-test "2.x projection types and positional binding" {
-    try t.expect(std.mem.startsWith(u8, orm.version, "2."));
+test "3.x projection types and positional binding" {
+    try t.expect(std.mem.startsWith(u8, orm.version, "3."));
     const Find = Users.select(.postgres, &.{ .name, .age }, .id);
     try t.expect(Find.Args == @Tuple(&.{i64}));
     try t.expect(@FieldType(Find.Row, "name") == []const u8 and @FieldType(Find.Row, "age") == ?i64);
@@ -13,7 +13,7 @@ test "2.x projection types and positional binding" {
     try t.expectEqualStrings("SELECT \"name\", \"age\" FROM \"users\" WHERE \"id\" = $1", Find.sql);
     try t.expect(Users.update(.sqlite, .age, .id).Args == @Tuple(&.{ ?i64, i64 }));
 }
-test "2.x owned and prepared reads" {
+test "3.x owned and prepared reads" {
     const db = try orm.Db.open(":memory:");
     defer db.close();
     _ = try db.run(Users.createTable(.sqlite, .{ .primary_key = &.{.id} }), .{});
@@ -27,4 +27,22 @@ test "2.x owned and prepared reads" {
     var cursor = try cached.query(.{1});
     defer cursor.close();
     try t.expectEqualStrings(owned.rows[0].name, (try cursor.next()).?.name);
+}
+
+test "3.x IAM defaults to native credentials with explicit CLI opt-in" {
+    const implicit: orm.Native.Iam = .{ .region = "us-east-1" };
+    const profile: orm.Native.Iam = .{ .region = "us-east-1", .source = .aws_cli };
+    try t.expect(implicit.source == .automatic);
+    try t.expect(profile.source == .aws_cli);
+    const config: orm.Rds.Config = .{
+        .allocator = t.allocator,
+        .io = t.io,
+        .region = implicit.region,
+        .host = "db.example.org",
+        .port = 5432,
+        .database = "app",
+        .user = "app",
+        .ca = "/ca.pem",
+    };
+    try t.expect(config.source == .automatic);
 }

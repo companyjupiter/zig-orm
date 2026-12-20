@@ -1,12 +1,16 @@
 # zig-orm
 
-[v2.11.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v2.11.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [공식 문서](https://companyjupiter.github.io/zig-orm/ko.html) · [API](https://companyjupiter.github.io/zig-orm/api/)
+[v3.0.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v3.0.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [공식 문서](https://companyjupiter.github.io/zig-orm/ko.html) · [API](https://companyjupiter.github.io/zig-orm/api/)
+
+**3.0 IAM 변경 안내** — 기본 인증 주체가 EC2 인스턴스 역할(IMDSv2)로 바뀌었습니다. AWS CLI 프로필을 유지하려면 `.source = .aws_cli`를 지정하세요. [인증 방식 선택](docs/compatibility.md#upgrade-from-2x)
+
+[AWS Emulator 만료 테스트](docs/cloud.md#measured-results) — Aurora PostgreSQL과 MySQL에서 상태 확인 240건 및 15분짜리 STS 자격 증명 만료 후 재연결 4건이 모두 통과했습니다. 새 물리 연결을 열 때 자격 증명을 다시 받습니다.
 
 [결과 소유권과 DB 운영](docs/usage.md) · [성능 측정](docs/performance.md) · [마이그레이션](docs/migrations.md) · [개발 도구](docs/developer.md) · [관측과 부하 검사](docs/observability.md) · [장시간 부하 검사](docs/reliability.md)
 
 [English](README.md) · [쿼리와 드라이버 사용법](docs/guide.ko.md) · [오류 처리](docs/errors.md) · [설계](docs/design.md) · [로드맵](docs/roadmap.md)
 
-Zig 구조체로 SQL을 생성하고 쿼리 인자와 조회 결과의 타입을 컴파일 시점에 결정합니다. 실제 값은 실행할 때 바인딩합니다. [2.x 호환성과 업그레이드 정책](docs/compatibility.md)을 확인하세요.
+Zig 구조체로 SQL을 생성하고 쿼리 인자와 조회 결과의 타입을 컴파일 시점에 결정합니다. 실제 값은 실행할 때 바인딩합니다. [3.x 호환성과 업그레이드 정책](docs/compatibility.md)을 확인하세요.
 
 [순수 Zig 드라이버](docs/native.md)는 원격 TCP, TLS 인증서 검증, 비밀번호 인증, [순수 Zig RDS IAM 인증과 EC2·ECS·STS 자격 증명 자동 갱신](docs/native.md#automatic-iam-login), 쿼리 타임아웃, 비동기 조회와 [쓰기·트랜잭션·연결 풀](docs/native.md#writes-transactions-and-pooling)을 지원합니다. 기존 로컬 Unix 소켓 조회도 사용할 수 있습니다. [RSA·ECDSA 인증서, 기존 암호화 PEM 및 scrypt PKCS#8 키 및 TLS 변경 추적](docs/native.md#client-certificates) · [라우팅](docs/cloud.md#routing-and-promotion) · [버퍼](docs/usage.md#server-result-buffers) · [지표](docs/usage.md#prometheus-and-slow-traces)
 
@@ -31,7 +35,7 @@ zig build run
 프로젝트 루트에서 아래 명령을 실행하고 변경된 `build.zig.zon`을 커밋하세요.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v2.11.0/zig-orm-2.11.0.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.0.0/zig-orm-3.0.0.tar.gz
 ```
 
 앱의 [build.zig](examples/quickstart/build.zig)에서 `target`, `optimize`를 설정하고 실행 파일 `exe`를 만든 뒤 모듈을 연결하세요.

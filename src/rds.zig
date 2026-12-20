@@ -1,10 +1,11 @@
-//! Per-physical-connection IAM authentication via the installed AWS CLI.
+//! Per-physical-connection IAM authentication using the same Pure Zig signer as the native clients.
 const std = @import("std");
 const orm = @import("root.zig");
 pub const Config = struct {
     io: std.Io,
     allocator: std.mem.Allocator,
     region: []const u8,
+    source: orm.Native.Iam.Source = .automatic,
     host: [:0]const u8,
     port: u16,
     user: [:0]const u8,
@@ -15,21 +16,12 @@ pub const Config = struct {
         if (self.port == 0) return error.InvalidConfig;
         for ([_][]const u8{ self.region, self.host, self.user, self.database, self.ca }) |v|
             if (v.len == 0 or v[0] == '-' or std.mem.findScalar(u8, v, 0) != null) return error.InvalidConfig;
-        var buf: [5]u8 = undefined;
-        const port = try std.fmt.bufPrint(&buf, "{d}", .{self.port});
-        const a = self.allocator;
-        const r = try std.process.run(a, self.io, .{
-            .argv = &.{ "aws", "rds", "generate-db-auth-token", "--hostname", self.host, "--port", port, "--username", self.user, "--region", self.region, "--no-cli-pager" },
-            .stdout_limit = .limited(65536),
-            .stderr_limit = .limited(65536),
-        });
-        defer a.free(r.stdout);
-        defer a.free(r.stderr);
-        defer std.crypto.secureZero(u8, r.stdout);
-        if (r.term != .exited or r.term.exited != 0) return error.TokenFailed;
-        const raw = std.mem.trimEnd(u8, r.stdout, "\r\n");
-        if (raw.len == 0 or std.mem.findAny(u8, raw, "\x00\n\r") != null) return error.TokenFailed;
-        return a.dupeSentinel(u8, raw, 0);
+        const iam: orm.Native.Iam = .{ .region = self.region, .source = self.source };
+        const buf = try self.allocator.alloc(u8, 65535);
+        defer self.allocator.free(buf);
+        defer std.crypto.secureZero(u8, buf);
+        const raw = try iam.signConnection(self.io, self.allocator, self.host, self.port, self.user, buf);
+        return self.allocator.dupeSentinel(u8, raw, 0);
     }
 };
 
@@ -65,7 +57,17 @@ pub fn Iam(comptime Driver: type) type {
     };
 }
 
-test "reject empty CA before starting AWS CLI" {
+test "reject empty CA before resolving IAM credentials" {
     const c: Config = .{ .io = std.testing.io, .allocator = std.testing.allocator, .host = "db", .port = 5432, .region = "us-east-1", .database = "db", .user = "user", .ca = "" };
     try std.testing.expectError(error.InvalidConfig, c.token());
+}
+
+test "RDS adapter uses native signer with a sentinel and explicit credentials" {
+    var cfg: Config = .{ .io = std.testing.io, .allocator = std.testing.allocator, .region = "us-east-1", .host = "db.example.org", .port = 5432, .user = "app", .database = "db", .ca = "/test.pem" };
+    try std.testing.expect(cfg.source == .automatic);
+    cfg.source = .{ .credentials = .{ .access_key = "EXAMPLE", .secret_key = "test" } };
+    const signed = try cfg.token();
+    defer cfg.allocator.free(signed);
+    try std.testing.expect(std.mem.startsWith(u8, signed, "db.example.org:5432/?Action=connect&DBUser=app&"));
+    try std.testing.expectEqual(0, signed[signed.len]);
 }

@@ -26,8 +26,14 @@ pub fn main(init: std.process.Init) !void {
     const identity = try orm.Native.ClientIdentity.fromEncryptedPem(&storage, cert, key, "fixture");
     const iam: orm.Native.Iam = .{ .region = "us-east-1", .source = .{ .sts = .{
         .bootstrap = try orm.Native.Iam.Credentials.fromEnv(env),
-        .emulator = .{ .port = 19297, .ca_file = cfg.ca_file.? },
+        .emulator = .{ .port = try std.fmt.parseInt(u16, env.get("ORM_STS_PORT") orelse "19297", 10), .ca_file = cfg.ca_file.? },
     } } };
+    if (args.len > 3 and std.mem.eql(u8, args[3], "expiry")) {
+        var test_iam = iam;
+        if (args.len > 4 and std.mem.eql(u8, args[4], "role")) test_iam.source.sts.role_arn = env.get("ORM_ROLE_ARN").?;
+        if (std.mem.eql(u8, args[1], "postgresql")) return expiry(.postgres, cfg, test_iam);
+        return expiry(.mysql, cfg, test_iam);
+    }
     if (std.mem.eql(u8, args[1], "postgresql")) return verify(.postgres, cfg, identity, iam, env.get("ORM_ROLE_ARN").?);
     return verify(.mysql, cfg, identity, iam, env.get("ORM_ROLE_ARN").?);
 }
@@ -78,4 +84,39 @@ fn sessionId(token: []const u8) ![]const u8 {
     const end = std.mem.find(u8, tail, "%2F") orelse return error.MissingCredentials;
     if (end == 0 or std.mem.find(u8, tail, "X-Amz-Security-Token=") == null) return error.MissingCredentials;
     return tail[0..end];
+}
+
+fn expiry(comptime d: orm.Dialect, cfg: orm.Native.Config, iam: orm.Native.Iam) !void {
+    const Client = orm.Native.Client(d);
+    var c = cfg;
+    c.user = "iamuser";
+    c.host = "127.0.0.1";
+    c.password = "";
+    c.query_timeout_ms = 3000;
+    c.iam = iam;
+    c.iam.?.source.sts.duration_seconds = 900;
+    const start = std.Io.Timestamp.now(c.io, .real).toSeconds();
+    const mode: []const u8 = if (iam.source.sts.role_arn != null) "AssumeRole" else "GetSessionToken";
+    var probes: usize = 0;
+    const before = blk: {
+        const db = try Client.open(c);
+        defer db.close();
+        const info = db.iam_session orelse return error.MissingCredentials;
+        std.debug.print("{s} {s} start {d}, expires {s}\n", .{ @tagName(d), mode, start, info.expiration });
+        if (try info.expired(start + 895) or !try info.expired(start + 930)) return error.InvalidExpiration;
+        while (!try info.expired(std.Io.Timestamp.now(c.io, .real).toSeconds())) {
+            if (!db.healthy()) return error.PingFailed;
+            probes += 1;
+            try std.Io.sleep(c.io, .fromSeconds(15), .awake);
+        }
+        try std.Io.sleep(c.io, .fromSeconds(3), .awake);
+        break :blk info;
+    };
+    const now = std.Io.Timestamp.now(c.io, .real).toSeconds();
+    const db = try Client.open(c);
+    defer db.close();
+    const after = db.iam_session orelse return error.MissingCredentials;
+    if (!try before.expired(now) or try after.expired(now) or std.mem.eql(u8, &before.fingerprint, &after.fingerprint)) return error.CredentialsNotRotated;
+    if (!db.healthy()) return error.PingFailed;
+    std.debug.print("{s} {s} expiry passed after {d}s, {d} checks, new expiration {s}\n", .{ @tagName(d), mode, now - start, probes, after.expiration });
 }

@@ -9,14 +9,17 @@ pub const Credentials = struct {
     access_key: []const u8,
     secret_key: []const u8,
     session_token: ?[]const u8 = null,
+    expiration: ?[]const u8 = null,
 
     pub fn fromEnv(env: *const std.process.Environ.Map) !Credentials {
         return .{ .access_key = env.get("AWS_ACCESS_KEY_ID") orelse return error.MissingCredentials, .secret_key = env.get("AWS_SECRET_ACCESS_KEY") orelse return error.MissingCredentials, .session_token = env.get("AWS_SESSION_TOKEN") };
     }
 };
 region: []const u8,
-source: union(enum) {
-    /// Legacy AWS CLI provider. Native sources never fall back to it.
+source: Source = .automatic,
+
+pub const Source = union(enum) {
+    /// Native IMDSv2 by default. Use ecs or sts for other native providers.
     automatic,
     aws_cli,
     /// EC2 instance profile over IMDSv2.
@@ -28,7 +31,7 @@ source: union(enum) {
     credentials: Credentials,
     /// Called per physical open. Borrowed bytes must survive the signing call.
     provider: struct { context: ?*anyopaque = null, load: *const fn (?*anyopaque) anyerror!Credentials },
-} = .automatic,
+};
 
 fn escape(w: *Writer, value: []const u8) !void {
     const hex = "0123456789ABCDEF";
@@ -57,6 +60,7 @@ pub fn sign(self: Iam, host: []const u8, port: u16, user: []const u8, seconds: i
     if (c.access_key.len == 0 or c.secret_key.len == 0 or self.region.len == 0 or user.len == 0 or port == 0 or host.len == 0) return error.InvalidConfig;
     for (self.region) |b| if (!std.ascii.isAlphanumeric(b) and b != '-') return error.InvalidRegion;
     try std.Io.net.HostName.validate(host);
+    if (c.expiration) |exp| try Export.checkExpiry(exp, seconds);
     const date = try timestamp(seconds);
     var w = Writer.fixed(storage);
     for (host) |b| try w.writeByte(std.ascii.toLower(b));
@@ -158,10 +162,27 @@ const Export = struct {
     }
 };
 
+/// Native session metadata. No secret key, token or borrowed buffers.
+pub const SessionInfo = struct {
+    fingerprint: [32]u8,
+    expiration: [20]u8,
+    pub fn expired(self: SessionInfo, now: i64) !bool {
+        Export.checkExpiry(&self.expiration, now) catch |err| switch (err) {
+            error.ExpiredCredentials => return true,
+            else => return err,
+        };
+        return false;
+    }
+};
 /// Resolve credentials immediately before each physical login. No shared cache.
 pub fn signConnection(self: Iam, io: std.Io, allocator: std.mem.Allocator, host: []const u8, port: u16, user: []const u8, storage: []u8) ![]const u8 {
-    if (self.source == .ec2 or self.source == .ecs or self.source == .sts) return self.nativeLogin(io, allocator, host, port, user, storage);
-    if (self.source != .automatic and self.source != .aws_cli and self.source != .process_file)
+    return self.signTracked(io, allocator, host, port, user, storage, null);
+}
+pub fn signTracked(self: Iam, io: std.Io, allocator: std.mem.Allocator, host: []const u8, port: u16, user: []const u8, storage: []u8, info: ?*?SessionInfo) ![]const u8 {
+    if (info) |dest| dest.* = null;
+
+    if (self.source == .automatic or self.source == .ec2 or self.source == .ecs or self.source == .sts) return self.nativeLogin(io, allocator, host, port, user, storage, info);
+    if (self.source != .aws_cli and self.source != .process_file)
         return self.sign(host, port, user, std.Io.Timestamp.now(io, .real).toSeconds(), storage);
     const scratch = try allocator.alloc(u8, 512 * 1024);
     defer allocator.free(scratch);
@@ -169,7 +190,7 @@ pub fn signConnection(self: Iam, io: std.Io, allocator: std.mem.Allocator, host:
     var fixed = std.heap.FixedBufferAllocator.init(scratch);
     const a = fixed.allocator();
     const raw = switch (self.source) {
-        .automatic, .aws_cli => blk: {
+        .aws_cli => blk: {
             const result = try std.process.run(a, io, .{
                 .argv = &.{ "aws", "configure", "export-credentials", "--format", "process", "--no-cli-pager", "--no-cli-auto-prompt" },
                 .stdout_limit = .limited(65536),
@@ -254,16 +275,17 @@ fn signatureFor(c: Credentials, date: [16]u8, region: []const u8, service: []con
 pub const Sts = struct {
     bootstrap: Credentials,
     role_arn: ?[]const u8 = null,
+    duration_seconds: u16 = 3600,
     emulator: ?struct { port: u16, ca_file: []const u8 } = null,
 };
 
-fn nativeLogin(self: Iam, io: std.Io, allocator: std.mem.Allocator, host: []const u8, port: u16, user: []const u8, storage: []u8) anyerror![]const u8 {
+fn nativeLogin(self: Iam, io: std.Io, allocator: std.mem.Allocator, host: []const u8, port: u16, user: []const u8, storage: []u8, info: ?*?SessionInfo) anyerror![]const u8 {
     const Result = union(enum) { login: anyerror![]const u8, deadline: void };
     var queue: [2]Result = undefined;
     var select = std.Io.Select(Result).init(io, &queue);
     defer select.cancelDiscard();
     try select.concurrent(.deadline, timeout, .{io});
-    try select.concurrent(.login, resolve, .{ self, io, allocator, host, port, user, storage });
+    try select.concurrent(.login, resolve, .{ self, io, allocator, host, port, user, storage, info });
     return switch (try select.await()) {
         .deadline => error.CredentialTimeout,
         .login => |result| result,
@@ -273,7 +295,7 @@ fn timeout(io: std.Io) void {
     const deadline: std.Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(10000) } };
     deadline.sleep(io) catch {};
 }
-fn resolve(self: Iam, io: std.Io, allocator: std.mem.Allocator, host: []const u8, port: u16, user: []const u8, storage: []u8) anyerror![]const u8 {
+fn resolve(self: Iam, io: std.Io, allocator: std.mem.Allocator, host: []const u8, port: u16, user: []const u8, storage: []u8, info: ?*?SessionInfo) anyerror![]const u8 {
     // Wipe request, response and JSON scratch after the RDS token is signed.
     const scratch = try allocator.alloc(u8, 512 * 1024);
     defer allocator.free(scratch);
@@ -282,15 +304,25 @@ fn resolve(self: Iam, io: std.Io, allocator: std.mem.Allocator, host: []const u8
     const a = fixed.allocator();
     var client: std.http.Client = .{ .io = io, .allocator = allocator };
     defer client.deinit();
-    const credentials = switch (self.source) {
-        .ec2 => try instance(&client, a, "http://169.254.169.254/latest/"),
-        .ecs => |path| try container(&client, a, "http://169.254.170.2", path),
-        .sts => |opts| try self.session(&client, a, opts),
-        else => unreachable,
-    };
+    const credentials = try self.fetchNative(&client, a, "http://169.254.169.254/latest/", "http://169.254.170.2");
     var resolved = self;
+    if (info) |dest| {
+        const expiration = credentials.expiration orelse return error.InvalidExpiration;
+        var fingerprint: [32]u8 = undefined;
+        Hash.hash(credentials.access_key, &fingerprint, .{});
+        dest.* = .{ .fingerprint = fingerprint, .expiration = expiration[0..19].* ++ "Z".* };
+    }
     resolved.source = .{ .credentials = credentials };
     return resolved.sign(host, port, user, std.Io.Timestamp.now(io, .real).toSeconds(), storage);
+}
+
+fn fetchNative(self: Iam, client: *std.http.Client, a: std.mem.Allocator, instance_base: []const u8, task_base: []const u8) !Credentials {
+    return switch (self.source) {
+        .automatic, .ec2 => instance(client, a, instance_base),
+        .ecs => |path| container(client, a, task_base, path),
+        .sts => |opts| self.session(client, a, opts),
+        else => unreachable,
+    };
 }
 
 fn requestBody(client: *std.http.Client, a: std.mem.Allocator, url: []const u8, method: std.http.Method, headers: []const std.http.Header, payload: ?[]const u8) ![]const u8 {
@@ -318,7 +350,7 @@ fn metadata(a: std.mem.Allocator, raw: []const u8, now: i64) !Credentials {
 fn temporary(id: []const u8, secret: []const u8, token: []const u8, expires: []const u8, now: i64) !Credentials {
     if (id.len == 0 or secret.len == 0 or token.len == 0) return error.InvalidCredentials;
     try Export.checkExpiry(expires, now);
-    return .{ .access_key = id, .secret_key = secret, .session_token = token };
+    return .{ .access_key = id, .secret_key = secret, .session_token = token, .expiration = expires };
 }
 fn safePart(value: []const u8, extra: []const u8) !void {
     if (value.len == 0) return error.InvalidCredentials;
@@ -354,6 +386,7 @@ fn xml(raw: []const u8, comptime name: []const u8) ![]const u8 {
 fn session(self: Iam, client: *std.http.Client, a: std.mem.Allocator, opts: Sts) !Credentials {
     try safePart(self.region, "-");
     const c = opts.bootstrap;
+    if (c.expiration) |exp| try Export.checkExpiry(exp, std.Io.Timestamp.now(client.io, .real).toSeconds());
     try safePart(c.access_key, "");
     if (c.secret_key.len == 0) return error.MissingCredentials;
     const now = std.Io.Timestamp.now(client.io, .real);
@@ -373,7 +406,8 @@ fn session(self: Iam, client: *std.http.Client, a: std.mem.Allocator, opts: Sts)
         if (c.session_token != null) return error.InvalidCredentials;
         try body.writeAll("Action=GetSessionToken");
     }
-    try body.writeAll("&Version=2011-06-15&DurationSeconds=3600");
+    if (opts.duration_seconds < 900 or opts.duration_seconds > 3600) return error.InvalidDuration;
+    try body.print("&Version=2011-06-15&DurationSeconds={d}", .{opts.duration_seconds});
     const mime = "application/x-www-form-urlencoded; charset=utf-8";
     var lines = Writer.fixed(try a.alloc(u8, 65536));
     try lines.print("content-type:{s}\nhost:{s}\nx-amz-date:{s}\n", .{ mime, host, date });
@@ -449,7 +483,8 @@ test "IMDSv2 token, instance role, ECS task and redirect refusal" {
     defer arena.deinit();
     const a = arena.allocator();
     const base = try std.fmt.allocPrint(a, "http://127.0.0.1:{d}", .{server.socket.address.getPort()});
-    const role = try instance(&client, a, try std.mem.concat(a, u8, &.{ base, "/latest/" }));
+    const default_iam: Iam = .{ .region = "us-east-1" };
+    const role = try default_iam.fetchNative(&client, a, try std.mem.concat(a, u8, &.{ base, "/latest/" }), base);
     try std.testing.expectEqualStrings("temporary", role.session_token.?);
     const task = try container(&client, a, base, "/v2/credentials/example");
     try std.testing.expectEqualStrings("EXAMPLE", task.access_key);
@@ -463,4 +498,13 @@ test "native credentials reject expired, missing and malformed fields" {
     try std.testing.expectError(error.InvalidCredentials, temporary("id", "secret", "", "2099-01-01T00:00:00Z", 1767225600));
     try std.testing.expectError(error.InvalidCredentials, xml("<SessionToken>a</SessionToken><SessionToken>b</SessionToken>", "SessionToken"));
     try std.testing.expectError(error.InvalidCredentials, safePart("bad\r\nheader", "+/="));
+}
+
+test "session info expires at the boundary and stale keys are rejected" {
+    const info: SessionInfo = .{ .fingerprint = @splat(0), .expiration = "2026-01-01T00:00:00Z".* };
+    try std.testing.expect(!try info.expired(1767225599));
+    try std.testing.expect(try info.expired(1767225600));
+    const aws: Iam = .{ .region = "us-east-1", .source = .{ .credentials = .{ .access_key = "EXAMPLE", .secret_key = "example", .expiration = &info.expiration } } };
+    var buf: [1024]u8 = undefined;
+    try std.testing.expectError(error.ExpiredCredentials, aws.sign("db.example.org", 5432, "app", 1767225600, &buf));
 }
