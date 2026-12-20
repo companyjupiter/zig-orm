@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.2.0
+
+Use pool.acquire() with defer lease.release() or explicitly call finish() to report reset failures. Generated plans expose kind. Added scoped driver diagnostics, common error classes and a runnable lease example.
+
+직접 연결 대여와 반환, 세션 초기화 실패 확인, 쿼리 종류 메타데이터, 대여 범위의 오류 진단 및 예제를 추가했습니다.
+
 ## 3.1.1
 
 PostgreSQL and DuckDB stop iteration after a decoding error. Pools track failed opens via lastOpenError() and stats().open_failures. TLS clients reserve the stream before scheduling an asynchronous read. Continue to await or cancel each future before leaving its scope.

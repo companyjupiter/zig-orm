@@ -11,6 +11,11 @@ buffer: [512]u8 = @splat(0),
 len: usize = 0,
 truncated: bool = false,
 
+/// Clear a previous driver failure before starting another operation.
+pub fn clear(self: *Diagnostic) void {
+    self.* = .{};
+}
+
 pub fn message(self: *const Diagnostic) []const u8 {
     return self.buffer[0..self.len];
 }

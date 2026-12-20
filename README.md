@@ -1,6 +1,8 @@
 # zig-orm
 
-[v3.1.1 release](https://github.com/companyjupiter/zig-orm/releases/tag/v3.1.1) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Documentation](https://companyjupiter.github.io/zig-orm/) · [API](https://companyjupiter.github.io/zig-orm/api/)
+[v3.2.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v3.2.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Documentation](https://companyjupiter.github.io/zig-orm/) · [API](https://companyjupiter.github.io/zig-orm/api/)
+
+**3.2** — [Borrow a connection](examples/lease.zig) with `var lease = try pool.acquire(); defer lease.release();`. Use `try lease.finish()` when you need the reset error. Generated plans expose `Find.kind` at compile time.
 
 **New in 3.1** — Return `orm.OwnedResult(Find.Row)` from a helper and use `first()` to handle a missing row. Slices in the row stay valid until `result.deinit()`. [Pure Zig clients](docs/native.md) now retire a connection after a failed health probe. [Measure TLS lookups](docs/performance.md#pure-zig-tls-lookup-benchmark) separately from pool wait time.
 
@@ -37,7 +39,7 @@ Having trouble? Run `python3 tools/doctor.py` from the repository root. [Setup a
 Run this in your project root and commit the updated `build.zig.zon`.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.1.1/zig-orm-3.1.1.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.2.0/zig-orm-3.2.0.tar.gz
 ```
 
 In [build.zig](examples/quickstart/build.zig), after creating `exe` with the standard `target` and `optimize` options, add the module.

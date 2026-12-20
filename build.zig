@@ -84,7 +84,7 @@ pub fn build(b: *std.Build) void {
     integration.root_module.addImport("orm", orm);
     test_step.dependOn(&b.addRunArtifact(integration).step);
     const examples = b.step("example", "Run the standalone SQLite examples");
-    inline for (.{ "users", "transfer", "filters", "batch" }) |name| {
+    inline for (.{ "users", "transfer", "filters", "batch", "lease" }) |name| {
         const example = b.addExecutable(.{ .name = name, .root_module = b.createModule(.{ .root_source_file = b.path("examples/" ++ name ++ ".zig"), .target = target, .optimize = optimize }) });
         example.root_module.addImport("orm", orm);
         b.installArtifact(example);

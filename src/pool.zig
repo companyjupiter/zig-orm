@@ -278,7 +278,63 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
             return self.lease(context, callback, false);
         }
 
-        fn lease(self: *Self, context: anytype, comptime callback: anytype, comptime combined: bool) !void {
+        /// Move-only by convention. Close cursors before releasing the lease.
+        pub const Lease = struct {
+            pool: *Self,
+            index: usize,
+            db: Driver,
+
+            /// Discard a failed session even when used in a defer.
+            pub fn release(self: *Lease) void {
+                self.finish() catch {};
+            }
+
+            /// Return the connection exactly once and report reset errors.
+            pub fn finish(self: *Lease) !void {
+                const pool = self.pool;
+                const index = self.index;
+                self.* = undefined;
+                defer pool.checkin(index);
+                errdefer _ = pool.failures.fetchAdd(1, .monotonic);
+                try pool.reset(&pool.slots[index]);
+            }
+
+            /// A diagnostic belongs to this lease, never the next borrower.
+            pub fn diagnose(self: *Lease, dest: *@import("diagnostic.zig")) void {
+                dest.* = .{};
+                self.db.diagnostic = dest;
+            }
+        };
+
+        pub fn acquire(self: *Self) !Lease {
+            const index = try self.reserve(false);
+            return .{ .pool = self, .index = index, .db = self.slots[index].db.? };
+        }
+
+        fn reset(self: *Self, slot: *Slot) !void {
+            if (@hasDecl(Driver, "resetSession")) {
+                slot.db.?.resetSession(self.config) catch |err| {
+                    slot.db.?.close();
+                    slot.db = null;
+                    return err;
+                };
+                if (ResetProbe) {
+                    if (self.io) |io| slot.reset_at = std.Io.Timestamp.now(io, .awake);
+                }
+            }
+        }
+
+        inline fn checkin(self: *Self, index: usize) void {
+            _ = self.active.fetchSub(1, .monotonic);
+            if (self.options != null) {
+                const slot = &self.slots[index];
+                slot.leased.store(-1, .release);
+                slot.idle = self.nowMs();
+            }
+            self.release(index);
+        }
+
+        inline fn reserve(self: *Self, comptime combined: bool) !usize {
             var admitted = false;
             errdefer if (!admitted) {
                 _ = self.rejected.fetchAdd(1, .monotonic);
@@ -295,7 +351,8 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
                 if (index != reserved) {
                     if (slot.busy.cmpxchgStrong(false, true, .acquire, .monotonic) != null) continue;
                 }
-                defer self.release(index);
+                var claimed = false;
+                defer if (!claimed) self.release(index);
                 if (Network) {
                     const epoch = self.generation.load(.acquire);
                     if (slot.generation != epoch) {
@@ -348,42 +405,41 @@ pub fn Pool(comptime Driver: type, comptime size: usize) type {
                 }
                 // Never replay a callback: a write may already have committed.
                 if (self.options != null) slot.leased.store(self.nowMs(), .release);
-                defer if (self.options != null) {
-                    slot.leased.store(-1, .release);
-                    slot.idle = self.nowMs();
-                };
                 admitted = true;
+                claimed = true;
                 _ = self.acquired.fetchAdd(1, .monotonic);
                 _ = self.active.fetchAdd(1, .monotonic);
-                defer _ = self.active.fetchSub(1, .monotonic);
-                errdefer _ = self.failures.fetchAdd(1, .monotonic);
-                const single = comptime !combined and singleReadCallback(@TypeOf(callback));
-                if (single and !@hasDecl(Driver, "fetchAndReset")) @compileError("SingleRead requires PostgreSQL");
-                var state: if (single) ReadState else void = if (single) .{ .db = slot.db.?, .io = self.io } else {};
-                const result = if (single) callback(@as(*SingleRead, @ptrCast(&state)), context) else callback(slot.db.?, context);
-                if (@hasDecl(Driver, "resetSession")) {
-                    if (combined or (single and state.used)) {
-                        const clean = if (combined) context.clean else if (single) state.clean else unreachable;
-                        if (!clean) {
-                            slot.db.?.close();
-                            slot.db = null;
-                            try result;
-                            return error.ResetFailed;
-                        }
-                    } else slot.db.?.resetSession(self.config) catch |err| {
-                        slot.db.?.close();
-                        slot.db = null;
-                        try result;
-                        return err;
-                    };
-                    if (ResetProbe) {
-                        if (self.io) |io| slot.reset_at = if (single and state.used) state.reset_at else std.Io.Timestamp.now(io, .awake);
-                    }
-                }
-                return result;
+                return index;
             }
             if (unavailable) return error.ConnectionUnavailable;
             return error.PoolExhausted;
+        }
+
+        fn lease(self: *Self, context: anytype, comptime callback: anytype, comptime combined: bool) !void {
+            const index = try self.reserve(combined);
+            const slot = &self.slots[index];
+            defer self.checkin(index);
+            errdefer _ = self.failures.fetchAdd(1, .monotonic);
+            const single = comptime !combined and singleReadCallback(@TypeOf(callback));
+            if (single and !@hasDecl(Driver, "fetchAndReset")) @compileError("SingleRead requires PostgreSQL");
+            var state: if (single) ReadState else void = if (single) .{ .db = slot.db.?, .io = self.io } else {};
+            const result = if (single) callback(@as(*SingleRead, @ptrCast(&state)), context) else callback(slot.db.?, context);
+            if (combined or (single and state.used)) {
+                const clean = if (combined) context.clean else if (single) state.clean else unreachable;
+                if (!clean) {
+                    slot.db.?.close();
+                    slot.db = null;
+                    try result;
+                    return error.ResetFailed;
+                }
+                if (ResetProbe) {
+                    if (self.io) |io| slot.reset_at = if (single) state.reset_at else std.Io.Timestamp.now(io, .awake);
+                }
+            } else self.reset(slot) catch |err| {
+                try result;
+                return err;
+            };
+            return result;
         }
     };
 }
@@ -593,4 +649,33 @@ test "elastic open preserves transient errors and propagates resource failures" 
         try std.testing.expectEqual(@as(anyerror, if (oom) error.OutOfMemory else error.ConnectionRefused), pool.lastOpenError().?);
         try std.testing.expectEqual(1, pool.stats().open_failures);
     }
+}
+
+test "manual lease retires a failed reset before reusing a slot" {
+    const Fake = struct {
+        pub const PoolConfig = *usize;
+        count: *usize,
+        pub fn open(count: *usize) !@This() {
+            count.* += 1;
+            return .{ .count = count };
+        }
+        pub fn close(_: @This()) void {}
+        pub fn healthy(_: @This()) bool {
+            return true;
+        }
+        pub fn resetSession(self: @This(), _: PoolConfig) !void {
+            if (self.count.* == 1) return error.ResetFailed;
+        }
+    };
+    var opens: usize = 0;
+    var pool = try Pool(Fake, 1).init(&opens);
+    defer pool.deinit();
+    var first = try pool.acquire();
+    try std.testing.expectError(error.PoolExhausted, pool.acquire());
+    try std.testing.expectError(error.ResetFailed, first.finish());
+    try std.testing.expectEqual(0, pool.stats().active);
+    try std.testing.expectEqual(1, pool.stats().failures);
+    var second = try pool.acquire();
+    defer second.release();
+    try std.testing.expectEqual(2, opens);
 }

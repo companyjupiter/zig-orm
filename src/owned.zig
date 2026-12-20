@@ -48,7 +48,7 @@ pub fn collect(rows_cursor: anytype, allocator: std.mem.Allocator, comptime P: t
     return .{ .arena = arena, .rows = rows.items };
 }
 
-fn copyBytes(remaining: *[]u8, bytes: []const u8) ![]const u8 {
+fn copyBytes(remaining: *[]u8, bytes: []const u8) error{TextBufferTooSmall}![]const u8 {
     if (bytes.len > remaining.len) return error.TextBufferTooSmall;
     const dest = remaining.*[0..bytes.len];
     @memcpy(dest, bytes);

@@ -213,3 +213,24 @@ In the one-row fixtures in examples/integration/buffers.zig, the Zig fixed-buffe
 Keep an `orm.Observer.Prometheus` value at a stable address and set Observer.metrics to its pointer. Pass the observer to the driver. In your HTTP metrics handler call `try metrics.write(writer)` and optionally `try orm.Observer.Prometheus.writePool(&pool, writer)` once per response. Flush the writer and serve as text/plain version 0.0.4. Use one pool per endpoint. Counters are relaxed snapshots. Query duration is accumulated at microsecond precision. Close cursors to finish measurements.
 
 Set slow_ms and on_slow for a dedicated slow-event callback. The existing emit callback still receives every event. Both receive the same context and can serialize Event.otlp. Callbacks execute inline and must be thread-safe. Keep exporter network traffic outside the callback. Labels contain engine and operation only.
+
+## Direct pool leases
+
+Use [a scoped lease](../examples/lease.zig) for multiple operations on one connection.
+Acquire once, keep the lease in one scope and never copy it. Close all cursors and
+await asynchronous work before release. Keep config and diagnostic buffers alive.
+Call exactly one of `release()` (deferred cleanup) or `finish()` (reports reset
+errors, including on a successful query). Both discard a failed session before
+returning its slot. A reset failure does not establish whether a write committed.
+The managed queue and reset policy are shared with `withConnection`.
+For SQLite each in-memory connection has its own database.
+
+`lease.diagnose(&snapshot)` attaches a caller-owned diagnostic to a lease of
+a C driver. Use `snapshot.clear()` before the next operation. A later lease
+does not inherit this pointer. Inspect `pool.lastOpenError()` for the last
+failed reconnect across all slots. It may predate a successful reconnect.
+
+연결은 한 범위에서만 사용하고 복사하지 마세요. 커서와 비동기 작업을 먼저
+종료한 뒤 `release()`와 `finish()` 중 하나만 호출합니다. 두 방식 모두
+세션 초기화 실패 시 연결을 폐기합니다. 초기화 실패 후 쓰기를 자동으로
+재시도하지 마세요. SQLite 메모리 DB는 연결마다 독립적입니다.

@@ -395,7 +395,10 @@ pub fn Client(comptime dialect: orm.Dialect) type {
         }
         pub fn run(self: Self, comptime P: type, args: P.Args) !usize {
             if (P.dialect != dialect or P.Row != void) @compileError("expected a matching write plan");
-            if (comptime !std.mem.startsWith(u8, P.sql, "INSERT ") and !std.mem.startsWith(u8, P.sql, "UPDATE ") and !std.mem.startsWith(u8, P.sql, "DELETE ")) @compileError("expected INSERT, UPDATE or DELETE");
+            switch (comptime orm.statementKind(P)) {
+                .insert, .update, .delete => {},
+                else => @compileError("expected INSERT, UPDATE or DELETE"),
+            }
             if (!self.link.gate.tryLock()) return error.ConnectionBusy;
             defer self.link.gate.unlock(self.link.io);
             return self.link.timed(usize, Driver.run, .{ self.link, P, args });

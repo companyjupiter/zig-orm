@@ -1,5 +1,5 @@
 //! Typed query plans and database adapters. See docs/compatibility.md for the 3.x contract.
-pub const version = "3.1.1";
+pub const version = "3.2.0";
 const std = @import("std");
 const scalar = types_sql.scalar;
 pub const Db = @import("sqlite.zig");
@@ -21,8 +21,32 @@ pub const Dialect = enum {
         return if (d == .postgres) std.fmt.comptimePrint("${d}", .{n}) else "?";
     }
 };
-fn Plan(comptime statement: [:0]const u8, comptime A: type, comptime R: type, comptime d: Dialect) type {
+pub const ErrorClass = enum { admission, buffer, connection, other };
+/// Classify errors without dropping the original driver error.
+pub fn classifyError(err: anyerror) ErrorClass {
+    return switch (err) {
+        error.PoolExhausted, error.ConnectionUnavailable, error.Timeout, error.Canceled => .admission,
+        error.RowBufferTooSmall, error.TextBufferTooSmall => .buffer,
+        error.ConnectionLost, error.ResetFailed, error.ConnectionBusy, error.QueryTimeout => .connection,
+        else => .other,
+    };
+}
+
+/// Common pool admission failures. Opening a driver may propagate additional errors.
+pub const AdmissionError = error{ PoolExhausted, ConnectionUnavailable, Timeout, Canceled };
+pub const BufferError = error{ RowBufferTooSmall, TextBufferTooSmall };
+pub const StatementKind = enum { select, insert, update, delete, ddl, other };
+/// Raw plans predate kind metadata. Preserve their SQL prefix checks.
+pub fn statementKind(comptime P: type) StatementKind {
+    if (@hasDecl(P, "kind") and @TypeOf(P.kind) == StatementKind) return P.kind;
+    inline for (.{ .{ "SELECT ", .select }, .{ "INSERT ", .insert }, .{ "UPDATE ", .update }, .{ "DELETE ", .delete } }) |pair| {
+        if (std.mem.startsWith(u8, P.sql, pair[0])) return pair[1];
+    }
+    return .other;
+}
+fn Plan(comptime operation: StatementKind, comptime statement: [:0]const u8, comptime A: type, comptime R: type, comptime d: Dialect) type {
     return struct {
+        pub const kind = operation;
         pub const sql = statement;
         pub const Args = A;
         pub const Row = R;
@@ -78,7 +102,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 added = name;
             }
             const name = added orelse @compileError("no added column");
-            return Plan("ALTER TABLE " ++ d.quote(table) ++ " ADD COLUMN " ++ definition(d, name) ++ "", @Tuple(&.{}), void, d);
+            return Plan(.ddl, "ALTER TABLE " ++ d.quote(table) ++ " ADD COLUMN " ++ definition(d, name) ++ "", @Tuple(&.{}), void, d);
         }
 
         pub fn createTable(comptime d: Dialect, comptime options: TableOptions) type {
@@ -109,7 +133,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 }
                 sql = sql ++ ")";
             }
-            return Plan(sql ++ ")", @Tuple(&.{}), void, d);
+            return Plan(.ddl, sql ++ ")", @Tuple(&.{}), void, d);
         }
 
         pub const IndexColumn = struct {
@@ -137,7 +161,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 } else if (mysql and Base == []const u8) @compileError("TEXT index requires an explicit MySQL prefix length");
                 sql = sql ++ (if (col.direction == .desc) " DESC" else " ASC");
             }
-            return Plan(sql ++ ")", @Tuple(&.{}), void, d);
+            return Plan(.ddl, sql ++ ")", @Tuple(&.{}), void, d);
         }
 
         const JoinKind = enum { inner, left };
@@ -181,7 +205,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 op ++ through.model.quotedTable(d) ++ " AS j ON " ++
                     a ++ " = j." ++ d.quote(@tagName(through.left)) ++
                     to ++ "j." ++ d.quote(@tagName(through.right)) ++ " = " ++ b;
-            return Plan(sql ++ from ++ link, @Tuple(&.{}), Result, d);
+            return Plan(.select, sql ++ from ++ link, @Tuple(&.{}), Result, d);
         }
 
         fn Key(comptime key: Field) type {
@@ -208,7 +232,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 n += 1;
             }
             const suffix = if (n != 0) " (" ++ names ++ ") VALUES (" ++ markers ++ ")" else if (d == .mysql or d == .mariadb) " () VALUES ()" else " DEFAULT VALUES";
-            return Plan("INSERT INTO " ++ d.quote(table) ++ suffix, @Tuple(&types), void, d);
+            return Plan(.insert, "INSERT INTO " ++ d.quote(table) ++ suffix, @Tuple(&types), void, d);
         }
 
         pub fn returning(comptime Write: type, comptime cols: []const Field) type {
@@ -217,7 +241,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             if (Write.Row != void or !(std.mem.startsWith(u8, Write.sql, "INSERT INTO " ++ d.quote(table) ++ " ") or std.mem.startsWith(u8, Write.sql, "UPDATE " ++ d.quote(table) ++ " ") or std.mem.startsWith(u8, Write.sql, "DELETE FROM " ++ d.quote(table) ++ " "))) @compileError("expected a write for this table");
             var sql: []const u8 = Write.sql ++ " RETURNING ";
             for (cols, 0..) |col, i| sql = sql ++ (if (i == 0) "" else ", ") ++ d.quote(@tagName(col));
-            return Plan(sql ++ "", Write.Args, find(d, cols, .{}).Row, d);
+            return Plan(statementKind(Write), sql ++ "", Write.Args, find(d, cols, .{}).Row, d);
         }
 
         fn BatchArgs(comptime size: usize) type {
@@ -247,7 +271,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 }
                 sql = sql ++ ")";
             }
-            return Plan(sql ++ "", Args, void, d);
+            return Plan(.insert, sql ++ "", Args, void, d);
         }
         /// Atomic for transactional tables. Each subplan stays within the live bind limit.
         pub fn insertBatched(db: anytype, comptime d: Dialect, rows: []const T) !void {
@@ -299,7 +323,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 const name = d.quote(@tagName(col));
                 sql = sql ++ (if (i == 0) "" else ", ") ++ name ++ " = excluded." ++ name;
             }
-            return Plan(sql ++ "", base.Args, void, d);
+            return Plan(.insert, sql ++ "", base.Args, void, d);
         }
         /// Any unique-key collision updates the chosen field with the final argument.
         pub fn onDuplicateUpdate(comptime d: Dialect, comptime col: Field) type {
@@ -308,7 +332,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             var types: [fields.len + 1]type = undefined;
             for (fields, 0..) |name, i| types[i] = @FieldType(T, name);
             types[fields.len] = @FieldType(T, @tagName(col));
-            return Plan(insert(d).sql ++ " ON DUPLICATE KEY UPDATE " ++ d.quote(@tagName(col)) ++ " = ?", @Tuple(&types), void, d);
+            return Plan(.insert, insert(d).sql ++ " ON DUPLICATE KEY UPDATE " ++ d.quote(@tagName(col)) ++ " = ?", @Tuple(&types), void, d);
         }
         /// Each collision takes the selected values from its own incoming row.
         pub fn onDuplicateMany(comptime d: Dialect, comptime size: usize, comptime updates: []const Field) type {
@@ -325,7 +349,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 const value = if (d == .mysql) alias ++ "." ++ col else "VALUES(" ++ col ++ ")";
                 sql = sql ++ (if (i == 0) "" else ", ") ++ col ++ " = " ++ value;
             }
-            return Plan(sql ++ "", batch.Args, void, d);
+            return Plan(.insert, sql ++ "", batch.Args, void, d);
         }
         pub fn checkedSelect(comptime d: Dialect, comptime sql: []const u8) type {
             return @import("checked.zig").select(@This(), d, sql);
@@ -423,7 +447,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         /// Include one row for each distinct tuple, including tuples containing NULL.
         pub fn countDistinct(comptime d: Dialect, comptime cols: []const Field, comptime options: Options) type {
             const Sub = findDistinct(d, cols, .{ .filters = options.filters, .combine = options.combine });
-            return Plan("SELECT COUNT(*) AS " ++ d.quote("total") ++ " FROM (" ++ Sub.sql ++ ") AS distinct_rows", Sub.Args, struct { total: i64 }, d);
+            return Plan(.select, "SELECT COUNT(*) AS " ++ d.quote("total") ++ " FROM (" ++ Sub.sql ++ ") AS distinct_rows", Sub.Args, struct { total: i64 }, d);
         }
         fn project(comptime d: Dialect, comptime cols: []const Field, comptime options: Options, comptime distinct: bool) type {
             if (cols.len == 0) @compileError("empty projection");
@@ -553,7 +577,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 sql = sql ++ " OFFSET " ++ d.param(bound);
             }
             if (options.offset != 0) sql = sql ++ std.fmt.comptimePrint(" OFFSET {d}", .{options.offset});
-            return Plan(sql ++ "", @Tuple(args[0..bound]), R, d);
+            return Plan(.select, sql ++ "", @Tuple(args[0..bound]), R, d);
         }
         /// One numeric summary. A null group returns one row even on empty input.
         pub fn summarize(comptime d: Dialect, comptime value: Field, comptime group: ?Field, comptime having_min_count: bool) type {
@@ -575,7 +599,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             sql = sql ++ ", MIN(" ++ col ++ "), MAX(" ++ col ++ ") FROM " ++ d.quote(table);
             if (group != null) sql = sql ++ " GROUP BY " ++ key;
             if (having_min_count) sql = sql ++ " HAVING COUNT(*) >= " ++ d.param(1);
-            return Plan(sql ++ "", if (having_min_count) @Tuple(&.{i64}) else @Tuple(&.{}), Result, d);
+            return Plan(.select, sql ++ "", if (having_min_count) @Tuple(&.{i64}) else @Tuple(&.{}), Result, d);
         }
 
         /// A single-column subquery carries its own dialect and binding tuple.
@@ -588,7 +612,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             const alias = d.quote(if (std.ascii.eqlIgnoreCase(table, "orm_keys")) "orm_keys_2" else "orm_keys");
             const prefix = if (mode == .cte) "WITH " ++ alias ++ " AS (" ++ Sub.sql ++ ") " else "";
             const source = if (mode == .cte) "SELECT * FROM " ++ alias else Sub.sql;
-            return Plan(prefix ++ base.sql ++ " WHERE " ++ d.quote(@tagName(key)) ++ " IN (" ++ source ++ ")", Sub.Args, base.Row, d);
+            return Plan(.select, prefix ++ base.sql ++ " WHERE " ++ d.quote(@tagName(key)) ++ " IN (" ++ source ++ ")", Sub.Args, base.Row, d);
         }
 
         /// Opt-in lifecycle plans. Timestamps are Unix seconds from the database.
@@ -622,15 +646,15 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                     args = args ++ d.param(i);
                 }
             }
-            const InsertPlan = Plan("INSERT INTO " ++ d.quote(table) ++ " (" ++ names ++ ") VALUES (" ++ args ++ ")", @Tuple(&types), void, d);
+            const InsertPlan = Plan(.insert, "INSERT INTO " ++ d.quote(table) ++ " (" ++ names ++ ") VALUES (" ++ args ++ ")", @Tuple(&types), void, d);
             const ModelType = @This();
             return struct {
                 pub const add = InsertPlan;
-                pub const softDelete = Plan(target ++ deleted ++ " = " ++ now ++ ", " ++ updated ++ where ++ d.param(1) ++ active, Keys, void, d);
-                pub const restore = Plan(target ++ deleted ++ " = NULL, " ++ updated ++ where ++ d.param(1) ++ " AND " ++ deleted ++ " IS NOT NULL", Keys, void, d);
+                pub const softDelete = Plan(.update, target ++ deleted ++ " = " ++ now ++ ", " ++ updated ++ where ++ d.param(1) ++ active, Keys, void, d);
+                pub const restore = Plan(.update, target ++ deleted ++ " = NULL, " ++ updated ++ where ++ d.param(1) ++ " AND " ++ deleted ++ " IS NOT NULL", Keys, void, d);
                 pub fn change(comptime field: Field) type {
                     if (field == .created_at or field == .updated_at or field == .deleted_at or field == key) @compileError("cannot change a managed field");
-                    return Plan(target ++ d.quote(@tagName(field)) ++ " = " ++ d.param(1) ++ ", " ++ updated ++ where ++ d.param(2) ++ active, @Tuple(&.{ @FieldType(T, @tagName(field)), Key(key) }), void, d);
+                    return Plan(.update, target ++ d.quote(@tagName(field)) ++ " = " ++ d.param(1) ++ ", " ++ updated ++ where ++ d.param(2) ++ active, @Tuple(&.{ @FieldType(T, @tagName(field)), Key(key) }), void, d);
                 }
                 pub fn visible(comptime cols: []const Field) type {
                     return ModelType.find(d, cols, .{ .filters = &.{.{ .field = .deleted_at, .op = .is_null }} });
@@ -693,7 +717,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 types[types.len - 1] = i64;
                 sql = sql ++ " AND " ++ name ++ " = " ++ d.param(types.len) ++ " AND " ++ name ++ " < 9223372036854775807";
             }
-            return Plan(sql ++ "", @Tuple(&types), void, d);
+            return Plan(if (cols.len == 0) .delete else .update, sql ++ "", @Tuple(&types), void, d);
         }
     };
 }
@@ -733,4 +757,22 @@ test {
 pub const AwsEmulator = @import("emulator.zig");
 test {
     _ = AwsEmulator;
+}
+
+test "common error classes" {
+    try std.testing.expectEqual(ErrorClass.buffer, classifyError(error.RowBufferTooSmall));
+    try std.testing.expectEqual(ErrorClass.other, classifyError(error.OutOfMemory));
+}
+
+test "statement kinds include generated and legacy plans" {
+    const U = Model("users", struct { id: i64, name: []const u8 });
+    const t = std.testing;
+    try t.expectEqual(StatementKind.select, U.select(.sqlite, &.{.name}, .id).kind);
+    try t.expectEqual(StatementKind.insert, U.insert(.postgres).kind);
+    try t.expectEqual(StatementKind.update, U.update(.mysql, .name, .id).kind);
+    try t.expectEqual(StatementKind.delete, U.delete(.duckdb, .id).kind);
+    try t.expectEqual(StatementKind.ddl, U.createTable(.sqlite, .{}).kind);
+    try t.expectEqual(StatementKind.update, comptime statementKind(struct {
+        pub const sql = "UPDATE users SET id = 1";
+    }));
 }

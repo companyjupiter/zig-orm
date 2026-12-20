@@ -45,3 +45,11 @@ Attach one caller-owned snapshot per connection before issuing queries. Keep it 
 연결마다 별도 변수를 두고 모든 연결 복사본과 커서가 사용을 마칠 때까지 유지하세요. 마지막에 기록한 오류는 결과 해제나 성공한 호출 후에도 남습니다. 연결 실패나 로컬 검증 오류는 새 정보를 기록하지 않을 수 있으므로, 이전 오류와 구별하려면 호출 직전에 `detail = .{};`으로 초기화하세요.
 
 `code`에는 드라이버별 원본 코드가 들어가며 없을 수도 있습니다. PostgreSQL은 SQLSTATE 5바이트를 보관합니다. `detail.message()`는 최대 512바이트를 빌려주며 잘림 여부는 `detail.truncated`로 확인합니다. 메시지에 사용자 데이터나 SQL이 포함될 수 있으므로 공개 로그에 그대로 남기지 마세요.
+
+### Common errors in 3.2
+
+`orm.AdmissionError` and `orm.BufferError` name common subsets. Driver and
+callback failures can propagate other errors. Use `orm.classifyError(err)`
+for broad reporting while retaining the original value for handling.
+For example, `.connection` includes both a busy session and a query timeout.
+This category alone cannot determine whether retrying is safe.
