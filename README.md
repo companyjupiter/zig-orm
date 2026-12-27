@@ -1,6 +1,8 @@
 # zig-orm
 
-[v3.5.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v3.5.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Documentation](https://companyjupiter.github.io/zig-orm/) · [API](https://companyjupiter.github.io/zig-orm/api/)
+[v3.6.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v3.6.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Documentation](https://companyjupiter.github.io/zig-orm/) · [API](https://companyjupiter.github.io/zig-orm/api/)
+
+**3.6** — Use integers of several widths, enums, decimals, JSON, UUIDs, dates and custom types as [model fields](docs/usage.md#field-types) on every driver. Existing server tables usually need no casts.
 
 **3.5** — [Compare single-value reads](docs/performance.md#35-peer-comparison) on pg.zig, zig-sqlite and zig-orm. CI checks 4, 16 and 64 workers against v3.1.0. [Ownership and session cleanup](docs/design.md) explain when to release a lease and how long a row stays valid.
 
@@ -41,7 +43,7 @@ Having trouble? Run `python3 tools/doctor.py` from the repository root. [Setup a
 Run this in your project root and commit the updated `build.zig.zon`.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.5.0/zig-orm-3.5.0.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.6.0/zig-orm-3.6.0.tar.gz
 ```
 
 In [build.zig](examples/quickstart/build.zig), after creating `exe` with the standard `target` and `optimize` options, add the module.
@@ -79,7 +81,7 @@ SQLite, PostgreSQL, DuckDB, MySQL and MariaDB reject embedded NUL bytes in custo
 
 SQLite custom plans accept one statement. An extra command returns `error.MultipleStatements` before the first statement is stepped. Previously SQLite could execute the first command and silently ignore the rest. Use separate bound plans in a transaction for related writes. Reserve `db.exec` for trusted scripts. See the [SQLite integration test](examples/integration/users.zig).
 
-- Model fields support `i64`, `f64`, `bool`, `[]const u8` and their optionals. Insert values follow declaration order. Updates take new values first, then conditions. All matching rows can change.
+- Model fields support integers, `f64`, `bool`, `[]const u8`, enums, `orm.Uuid`, `orm.Date`, `orm.Timestamp`, `orm.Decimal(p, s)`, `orm.Json`, `orm.Blob`, custom types and their optionals. See [field types](docs/usage.md#field-types) for column mappings and limits. Types beyond `i64`, `f64`, `bool` and text on server databases require 3.6. Insert values follow declaration order. Updates take new values first, then conditions. All matching rows can change.
 - Use bound parameters for user input. Reserve `exec` for trusted SQL. Copy borrowed text before advancing or closing a cursor.
 - The model describes the expected schema. Call `db.checkColumns(Users)` to compare live column names, declared types and nullability. This does not verify keys, indexes or uniqueness.
 - SQLite rejects ambiguous double-quoted strings. Use single quotes for SQL literals. See [error handling and compatibility changes](docs/errors.md).
@@ -126,14 +128,14 @@ zig build example
 <details>
 <summary>Primary-key latency fell in all 24 pairs. Expand for full results and limitations.</summary>
 
-## Repeated reads on main after v3.5.0
+## Repeated reads since v3.5.0
 
 A pure Zig MySQL or MariaDB TLS session now keeps its last prepared SELECT.
 Repeating the same SQL skips a prepare round trip. Parameters are rebound
 and rows are read from the server every time. A different SELECT replaces the
 statement and a pool reset clears it. The numbers below exclude pool wait and reset.
 
-| Local Docker, verified TLS | v3.5.0 P99 | main P99 | Reduction | Faster pairs |
+| Local Docker, verified TLS | v3.5.0 P99 | 93b60fa P99 | Reduction | Faster pairs |
 | --- | ---: | ---: | ---: | ---: |
 | MySQL 8.4.5 | 313.25 µs | 140.00 µs | 55.3% | 10/10 |
 | MariaDB 11.4.5 | 559.42 µs | 178.19 µs | 68.1% | 9/10 |
@@ -141,7 +143,7 @@ statement and a pool reset clears it. The numbers below exclude pool wait and re
 For repeated SQLite reads of value fields, prepare once and call
 `try stmt.one(.{42})`. For one-off reads use `try db.one(Find, .{42})`.
 Both return `?Find.Row` and ignore extra rows. Use a cursor or `fetchOne`
-for text and blobs. These new APIs require a checkout after v3.5.0.
+for text and blobs. These APIs require v3.6.0 or newer.
 
 | SQLite integer read | zig-orm | zig-sqlite |
 | --- | ---: | ---: |

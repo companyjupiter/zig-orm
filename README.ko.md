@@ -1,6 +1,8 @@
 # zig-orm
 
-[v3.5.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v3.5.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [공식 문서](https://companyjupiter.github.io/zig-orm/ko.html) · [API](https://companyjupiter.github.io/zig-orm/api/)
+[v3.6.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v3.6.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [공식 문서](https://companyjupiter.github.io/zig-orm/ko.html) · [API](https://companyjupiter.github.io/zig-orm/api/)
+
+**3.6** — 모든 드라이버에서 여러 폭의 정수, enum, Decimal, JSON, UUID, 날짜, 사용자 정의 타입을 [모델 필드](docs/usage.md#field-types)로 쓸 수 있습니다. 기존 서버 테이블은 대부분 캐스팅 없이 읽습니다.
 
 **3.5** — [pg.zig 및 zig-sqlite와 단일 값 조회 비교](docs/performance.md#35-peer-comparison)를 공개했습니다. CI는 4·16·64스레드에서 v3.1.0과 성능을 비교합니다. [설계 문서](docs/design.md)에서 연결 반환 시점과 조회 결과 수명을 확인하세요.
 
@@ -41,7 +43,7 @@ zig build run
 프로젝트 루트에서 아래 명령을 실행하고 변경된 `build.zig.zon`을 커밋하세요.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.5.0/zig-orm-3.5.0.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.6.0/zig-orm-3.6.0.tar.gz
 ```
 
 앱의 [build.zig](examples/quickstart/build.zig)에서 `target`, `optimize`를 설정하고 실행 파일 `exe`를 만든 뒤 모듈을 연결하세요.
@@ -69,7 +71,7 @@ SQLite, PostgreSQL, DuckDB, MySQL, MariaDB에서 사용자 정의 SQL 문장에 
 
 SQLite 사용자 정의 쿼리에는 문장 하나만 넣으세요. 이전에는 첫 문장만 실행하고 뒤의 명령을 무시할 수 있었습니다. 이제 추가 명령이 있으면 첫 문장을 실행하기 전에 `error.MultipleStatements`를 반환합니다. 관련 쓰기 작업은 트랜잭션 안에서 각각 바인딩하고, `db.exec`는 신뢰할 수 있는 스크립트에만 사용하세요. [SQLite 통합 테스트](examples/integration/users.zig)에서 확인할 수 있습니다.
 
-- 모델은 `i64`, `f64`, `bool`, `[]const u8`와 각 타입의 옵셔널을 지원합니다. 삽입은 필드 선언 순서대로, 수정은 새 값 다음에 조건 값을 전달합니다. 조건에 맞는 모든 행이 수정·삭제될 수 있습니다.
+- 모델은 정수, `f64`, `bool`, `[]const u8`, enum, `orm.Uuid`, `orm.Date`, `orm.Timestamp`, `orm.Decimal(p, s)`, `orm.Json`, `orm.Blob`, 사용자 정의 타입과 각 타입의 옵셔널을 지원합니다. 컬럼 대응과 한계는 [필드 타입](docs/usage.md#field-types)을 확인하세요. 서버 DB에서 `i64`, `f64`, `bool`, 문자열 외의 타입은 3.6부터 쓸 수 있습니다. 삽입은 필드 선언 순서대로, 수정은 새 값 다음에 조건 값을 전달합니다. 조건에 맞는 모든 행이 수정·삭제될 수 있습니다.
 - 외부 입력은 파라미터로 바인딩하세요. `exec`에는 신뢰할 수 있는 SQL만 전달하세요. 조회한 문자열을 보관하려면 다음 행으로 넘어가거나 커서를 닫기 전에 복사하세요.
 - 모델과 실제 DB가 일치하는지 확인하려면 `db.checkColumns(Users)`를 실행하세요. 컬럼 이름, 선언 타입, NULL 허용 여부를 검사합니다. 키와 인덱스, 고유성은 별도로 확인하세요.
 - SQLite에서 문자열 리터럴은 작은따옴표로 감싸세요. [오류 처리와 호환성 변경](docs/errors.md)을 확인하세요.
@@ -114,14 +116,14 @@ zig build example
 <details>
 <summary>기본 키 조회 24쌍 모두 개선됐습니다. 전체 측정 이력과 제한 사항을 펼쳐 보세요.</summary>
 
-## v3.5.0 이후 main 브랜치의 반복 조회 성능
+## v3.5.0 이후의 반복 조회 성능
 
 순수 Zig MySQL·MariaDB TLS 드라이버는 연결마다 마지막 SELECT 준비 구문 하나를
 유지합니다. 같은 SQL을 반복하면 준비 단계의 네트워크 왕복을 한 번 줄입니다.
 매번 매개변수를 새로 바인딩하고 서버에서 결과를 읽습니다. 다른 SELECT로
 교체하거나 풀에서 세션을 초기화하면 기존 구문을 폐기합니다. 아래 결과는 풀 대기와 세션 초기화 시간을 제외했습니다.
 
-| 로컬 Docker, TLS 검증 사용 | v3.5.0 P99 | main P99 | 감소율 | 개선된 쌍 |
+| 로컬 Docker, TLS 검증 사용 | v3.5.0 P99 | 93b60fa P99 | 감소율 | 개선된 쌍 |
 | --- | ---: | ---: | ---: | ---: |
 | MySQL 8.4.5 | 313.25 µs | 140.00 µs | 55.3% | 10/10 |
 | MariaDB 11.4.5 | 559.42 µs | 178.19 µs | 68.1% | 9/10 |
@@ -129,7 +131,7 @@ zig build example
 SQLite에서 숫자 등 값으로 복사할 수 있는 필드를 반복 조회할 때는 준비 구문을
 한 번 만들고 `try stmt.one(.{42})`를 호출하세요. 단발 조회는 `try db.one(Find, .{42})`를
 사용할 수 있습니다. 두 함수는 첫 행만 `?Find.Row`로 반환합니다. 문자열과 Blob에는
-커서나 `fetchOne`을 사용하세요. 새 API는 v3.5.0 이후 소스에 포함되어 있습니다.
+커서나 `fetchOne`을 사용하세요. 이 API는 v3.6.0부터 쓸 수 있습니다.
 
 | SQLite 정수 조회 | zig-orm | zig-sqlite |
 | --- | ---: | ---: |

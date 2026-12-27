@@ -111,6 +111,7 @@ fn prepare(self: Db, comptime Plan: type, args: Plan.Args) !*c.sqlite3_stmt {
     return stmt;
 }
 fn bindArgs(self: Db, comptime Plan: type, stmt: *c.sqlite3_stmt, args: Plan.Args) !void {
+    @setEvalBranchQuota(types.branches(Plan.Args));
     if (self.trace) |log| log(Plan.sql);
     const fields = comptime std.meta.fieldNames(Plan.Args);
 
@@ -128,12 +129,25 @@ fn bind(stmt: *c.sqlite3_stmt, i: c_int, value: anytype) !void {
         if (c.sqlite3_bind_null(stmt, i) != c.SQLITE_OK) return error.BindFailed;
         return;
     }
+    // SQLITE_TRANSIENT copies text, so these buffers may end with this call.
+    var buf: types.Buffer(T) = undefined;
+    return bindStored(stmt, i, types.encode(T, value, &buf));
+}
+
+fn bindStored(stmt: *c.sqlite3_stmt, i: c_int, value: anytype) !void {
+    const T = @TypeOf(value);
+    if (comptime types.family(T) == .decimal) {
+        try value.check();
+        var text: [41]u8 = undefined;
+        return bindStored(stmt, i, value.write(&text));
+    }
     const rc = switch (T) {
         types.Date => c.sqlite3_bind_int64(stmt, i, value.days_since_epoch),
         types.Timestamp => c.sqlite3_bind_int64(stmt, i, value.unix_micros),
-        types.Uuid => return bind(stmt, i, types.Blob{ .bytes = &value }),
+        types.Uuid => return bindStored(stmt, i, types.Blob{ .bytes = &value }),
+        types.Json => return bindStored(stmt, i, value.text),
         types.Blob => c.sqlite3_bind_blob(stmt, i, if (value.bytes.len == 0) "" else value.bytes.ptr, std.math.cast(c_int, value.bytes.len) orelse return error.BlobTooLong, @ptrFromInt(std.math.maxInt(usize))),
-        i64, u32 => c.sqlite3_bind_int64(stmt, i, value),
+        i64 => c.sqlite3_bind_int64(stmt, i, value),
         f64 => c.sqlite3_bind_double(stmt, i, value),
         bool => c.sqlite3_bind_int(stmt, i, @intFromBool(value)),
         []const u8 => sqlite3_bind_text(stmt, i, if (value.len == 0) "" else value.ptr, std.math.cast(c_int, value.len) orelse return error.TextTooLong, @ptrFromInt(std.math.maxInt(usize))),
@@ -167,9 +181,10 @@ fn stepWrite(self: Db, stmt: *c.sqlite3_stmt) !usize {
 }
 
 fn requireValueRow(comptime Row: type) void {
+    @setEvalBranchQuota(types.branches(Row));
     inline for (std.meta.fieldNames(Row)) |field| {
         const T = types.scalar(@FieldType(Row, field));
-        if (T == []const u8 or T == types.Blob)
+        if (types.holdsSlice(T))
             @compileError("one requires value fields; use fetchOne or a cursor for text and blobs");
     }
 }
@@ -246,6 +261,7 @@ pub fn Cursor(comptime Row: type) type {
 }
 
 inline fn stepRow(self: Db, comptime Row: type, stmt: *c.sqlite3_stmt) !?Row {
+    @setEvalBranchQuota(types.branches(Row));
     switch (c.sqlite3_step(stmt)) {
         c.SQLITE_DONE => return null,
         c.SQLITE_ROW => {},
@@ -268,6 +284,10 @@ fn readTyped(comptime T: type, stmt: *c.sqlite3_stmt, i: c_int, kind: c_int) !T 
         return try readTyped(@typeInfo(T).optional.child, stmt, i, kind);
     }
     if (kind == c.SQLITE_NULL) return error.UnexpectedNull;
+    const Stored = types.Encoded(T);
+    if (T != Stored) return types.decode(T, try readTyped(Stored, stmt, i, kind));
+    if (comptime types.family(T) == .decimal) return T.parse(try readTyped([]const u8, stmt, i, kind));
+    if (T == types.Json) return .{ .text = try readTyped([]const u8, stmt, i, kind) };
     if (T == types.Date) return .{ .days_since_epoch = std.math.cast(i32, try readTyped(i64, stmt, i, kind)) orelse return error.InvalidDate };
     if (T == types.Timestamp) return .{ .unix_micros = try readTyped(i64, stmt, i, kind) };
     if (T == types.Blob or T == types.Uuid) {
@@ -478,6 +498,7 @@ pub fn PreparedRead(comptime P: type) type {
         }
         /// Reset on every exit, including conversion errors.
         pub fn one(self: *@This(), args: P.Args) !?P.Row {
+            @setEvalBranchQuota(types.branches(P.Row));
             comptime requireValueRow(P.Row);
             var timer = Observer.begin(self.db.observer, .sqlite, P.sql);
             defer Observer.Timer.finish(timer);
@@ -491,7 +512,10 @@ pub fn PreparedRead(comptime P: type) type {
             const owns_bytes = comptime blk: {
                 for (std.meta.fieldNames(P.Args)) |field| {
                     const T = types.scalar(@FieldType(P.Args, field));
-                    if (T == []const u8 or T == types.Blob or T == types.Uuid) break :blk true;
+                    switch (types.family(T)) {
+                        .int, .float, .boolean, .date, .timestamp => {},
+                        else => break :blk true,
+                    }
                 }
                 break :blk false;
             };

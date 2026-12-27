@@ -131,7 +131,7 @@ Use fetchInto for synchronous calls. fetchAsync schedules concurrent work on the
 
 Use only with a trusted local socket and an existing restricted account accepted without a password challenge, such as PostgreSQL peer authentication. Do not weaken authentication to enable this adapter. The integration fixtures use isolated containers without a network and disposable data. For statement caching and detailed diagnostics use the existing libpq and Connector/C drivers.
 
-Supported scalar types are i64 (signed BIGINT), f64 (double), bool and byte-slice text, including nullable fields. Use generated SELECT plans. Statement and binding scratch space is 32 KiB. MySQL limits each incoming packet to 32 KiB. PostgreSQL rejects frames over 64 MiB. No automatic retries. Test target OS and server versions before use.
+All [field types](usage.md#field-types) are supported. Set `.utc = true` before using orm.Timestamp with MySQL or MariaDB. Use generated SELECT plans. Statement and binding scratch space is 32 KiB. MySQL limits each incoming packet to 32 KiB. PostgreSQL rejects frames over 64 MiB. No automatic retries. Test target OS and server versions before use.
 
 ## Reproduce on Linux x86-64
 

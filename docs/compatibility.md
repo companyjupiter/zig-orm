@@ -17,6 +17,16 @@
 
 Existing 1.x drivers and plans remain available. Update the package hash and any consumer version checks. The [native local read adapters](native.md) are opt-in. No schema change is required.
 
+## Upgrade from 3.5
+
+No code or schema change is required. SQLite storage is unchanged. Three behaviors differ.
+
+- Some reads that returned `ColumnType` now succeed, such as `integer` columns into `i64`. New [conversion errors](errors.md) can appear in exhaustive switches.
+- `checkColumns` accepts columns that hold this model's values without loss, instead of requiring the generated declaration.
+- `orm.Timestamp` on MySQL and MariaDB requires [`.utc = true`](usage.md#mysql-and-mariadb-time-zones).
+
+3.5에서 올릴 때 코드나 스키마를 바꿀 필요는 없습니다. 전에 `ColumnType`이던 일부 조회가 성공하고, `checkColumns`는 값 손실 여부를 기준으로 검사합니다.
+
 ## 3.x contract
 
 The package name is zig_orm and the exported module is orm. The source version is available as `orm.version`. Version numbers follow [Semantic Versioning](https://semver.org/). Public behavior covers documented Model plan constructors, field selection, parameter order, nullability, result ownership, SQLite, PostgreSQL and MySQL/MariaDB driver methods, pool callbacks, observers and migration history. The [consumer contract](../examples/quickstart/src/compat.zig) exercises representative invariants against the packaged module.

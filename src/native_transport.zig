@@ -15,6 +15,8 @@ pub const Config = struct {
     password: []const u8 = "",
     iam: ?@import("native_iam.zig") = null,
     identity: ?@import("native_identity.zig") = null,
+    /// Set MySQL and MariaDB sessions to UTC. Timestamp fields require it there.
+    utc: bool = false,
     /// Deadline per SQL exchange, independent of the checkout wait. Zero disables it.
     query_timeout_ms: u32 = 0,
     /// Absolute PEM path. Defaults to the system trust store.
@@ -33,6 +35,7 @@ tx: [32768]u8,
 plain_in: [65536]u8,
 plain_out: [16384]u8,
 query_timeout_ms: u32,
+utc: bool,
 gate: Io.Mutex = .init,
 read_statement: ?ReadStatement = null,
 broken: bool = false,
@@ -51,6 +54,7 @@ pub fn connect(c: Config) !*Link {
     p.io = c.io;
     p.allocator = c.allocator;
     p.query_timeout_ms = c.query_timeout_ms;
+    p.utc = c.utc;
     p.gate = .init;
     p.read_statement = null;
     p.broken = false;

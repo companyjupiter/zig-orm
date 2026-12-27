@@ -56,7 +56,7 @@ sh examples/check-client.sh mariadb
 
 Connector/C를 별도 경로에 설치한 뒤 MySQL 8 인증이 실패하면 `$PREFIX/lib/mariadb/plugin`에 `caching_sha2_password.so`가 있는지 확인하세요. 파일이 있으면 클라이언트 검사 시 `MARIADB_PLUGIN_DIR="$PREFIX/lib/mariadb/plugin"`을 지정하세요. 신뢰할 수 있는 설치 디렉터리만 사용하세요.
 
-`db.query(Plan, args)`로 선택한 필드와 전체 건수를 조회합니다. Connector/C가 결과 전체를 메모리에 보관합니다. 문자열은 다음 행을 읽거나 커서를 닫기 전에 복사하고, 연결보다 커서를 먼저 닫으세요. BIGINT는 i64, DOUBLE은 f64, TINYINT의 0과 1은 bool, 문자열과 BLOB은 바이트 슬라이스로 읽습니다. NULL을 허용하는 필드는 옵셔널로 선언하세요.
+`db.query(Plan, args)`로 선택한 필드와 전체 건수를 조회합니다. Connector/C가 결과 전체를 메모리에 보관합니다. 문자열은 다음 행을 읽거나 커서를 닫기 전에 복사하고, 연결보다 커서를 먼저 닫으세요. 모든 폭의 정수, f64로 읽는 FLOAT과 DOUBLE, bool로 읽는 TINYINT의 0과 1, 바이트 슬라이스로 읽는 문자열과 BLOB을 지원합니다. 나머지는 [필드 타입](usage.md#field-types)을 확인하세요. NULL을 허용하는 필드는 옵셔널로 선언하세요.
 
 MySQL과 MariaDB에서도 InnoDB 같은 트랜잭션 지원 테이블에 `try db.transaction(context, callback)`을 사용하세요. 콜백에서 SQL 오류를 처리한 뒤 성공을 반환하면 일부 변경이 커밋될 수 있으므로 롤백이 필요하면 `try`로 오류를 전달하세요. 중첩 호출은 거부됩니다. DDL과 직접적인 트랜잭션 제어는 콜백 밖에서 실행하세요. 서버가 먼저 트랜잭션을 끝내면 `TransactionEnded`를 반환하며 롤백 여부는 보장되지 않습니다. 커밋 결과가 불명확하면 재시도 전에 저장 상태를 확인하세요.
 

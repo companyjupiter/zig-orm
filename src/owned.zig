@@ -1,4 +1,4 @@
-const Blob = @import("types.zig").Blob;
+const types = @import("types.zig");
 const std = @import("std");
 
 pub fn Result(comptime Row: type) type {
@@ -63,18 +63,28 @@ const Buffer = struct {
     }
 };
 fn copyRow(value: anytype, storage: anytype) !@TypeOf(value) {
+    @setEvalBranchQuota(types.branches(@TypeOf(value)));
     var row = value;
     inline for (comptime std.meta.fieldNames(@TypeOf(row))) |field| {
         const T = @FieldType(@TypeOf(row), field);
-        if (T == Blob or T == ?Blob) {
-            const maybe: ?Blob = @field(value, field);
-            if (maybe) |v| @field(row, field) = Blob{ .bytes = try storage.copy(v.bytes) };
-        } else if (T == []const u8 or T == ?[]const u8) {
-            const maybe: ?[]const u8 = @field(value, field);
-            if (maybe) |v| @field(row, field) = try storage.copy(v);
+        const F = types.scalar(T);
+        if (comptime types.holdsSlice(F)) {
+            const maybe: ?F = @field(value, field);
+            if (maybe) |v| @field(row, field) = try copyValue(F, v, storage);
         }
     }
     return row;
+}
+
+fn copyValue(comptime T: type, value: T, storage: anytype) !T {
+    // A custom type decides what its slices mean, so rebuild it from a copy.
+    if (comptime types.isCustom(T)) return T.fromSql(try copyValue(T.Sql, value.toSql(), storage));
+    return switch (T) {
+        []const u8 => try storage.copy(value),
+        types.Blob => .{ .bytes = try storage.copy(value.bytes) },
+        types.Json => .{ .text = try storage.copy(value.text) },
+        else => value,
+    };
 }
 
 pub fn into(cursor: anytype, comptime Plan: type, rows: []Plan.Row, text: []u8) ![]Plan.Row {

@@ -11,6 +11,8 @@ pub const Config = struct {
     user: [:0]const u8,
     database: [:0]const u8,
     ca: [:0]const u8,
+    /// Set MySQL sessions to UTC. Timestamp fields require it there.
+    utc: bool = false,
 
     pub fn token(self: Config) ![:0]u8 {
         if (self.port == 0) return error.InvalidConfig;
@@ -33,7 +35,7 @@ pub fn Iam(comptime Driver: type) type {
         pub const PoolConfig = Config;
         db: Driver,
         fn mysqlConfig(c: Config, password: [:0]const u8) orm.MySql.Config {
-            return .{ .host = c.host, .port = c.port, .user = c.user, .database = c.database, .password = password, .tls_ca = c.ca };
+            return .{ .host = c.host, .port = c.port, .user = c.user, .database = c.database, .password = password, .tls_ca = c.ca, .utc = c.utc };
         }
         pub fn open(c: Config) !Self {
             const password = try c.token();
@@ -70,4 +72,11 @@ test "RDS adapter uses native signer with a sentinel and explicit credentials" {
     defer cfg.allocator.free(signed);
     try std.testing.expect(std.mem.startsWith(u8, signed, "db.example.org:5432/?Action=connect&DBUser=app&"));
     try std.testing.expectEqual(0, signed[signed.len]);
+}
+
+test "RDS adapter passes the UTC session setting to MySQL" {
+    var cfg: Config = .{ .io = std.testing.io, .allocator = std.testing.allocator, .region = "us-east-1", .host = "db", .port = 3306, .user = "app", .database = "db", .ca = "/test.pem" };
+    try std.testing.expect(!Iam(orm.MySql).mysqlConfig(cfg, "").utc);
+    cfg.utc = true;
+    try std.testing.expect(Iam(orm.MySql).mysqlConfig(cfg, "").utc);
 }

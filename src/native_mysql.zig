@@ -8,6 +8,8 @@ io: Io,
 path: []const u8,
 user: []const u8,
 database: []const u8,
+/// Set the session time zone to UTC. Timestamp fields require it.
+utc: bool = false,
 
 const Wire = struct {
     r: *Reader,
@@ -49,50 +51,162 @@ fn number(r: *Reader) !usize {
     };
 }
 const common = @import("native_common.zig");
-const scalar = @import("types.zig").scalar;
+const types = @import("types.zig");
+const calendar = @import("calendar.zig");
+const scalar = types.scalar;
+/// Column type code and the unsigned flag from the result metadata.
+const Meta = struct { code: u8, unsigned: bool = false };
+
+/// Parameter type. A decimal sent as text would be compared as a double, and
+/// bytes sent as text would be converted from the connection character set.
 fn kind(comptime T: type) u8 {
-    return switch (scalar(T)) {
-        i64 => 8,
-        bool => 1,
-        f64 => 5,
-        []const u8 => 253,
-        else => @compileError("unsupported native MySQL type"),
+    return switch (comptime types.family(T)) {
+        .int => 8,
+        .boolean => 1,
+        .float => 5,
+        .text, .tag, .json => 253,
+        .blob, .uuid => 252,
+        .date => 10,
+        .timestamp => 12,
+        .decimal => 246,
     };
 }
-fn put(w: *Writer, value: anytype) !void {
-    const T = @TypeOf(value);
+fn accepts(comptime T: type, code: u8) bool {
+    // MariaDB can label a text expression involving a user variable
+    // as LONG_BLOB. All blob/string variants use length-coded bytes.
+    const bytes = code == 15 or (code >= 249 and code <= 254);
+    return switch (comptime types.family(T)) {
+        .int => switch (code) {
+            1, 2, 3, 8, 9, 13 => true,
+            else => false,
+        },
+        .float => code == 4 or code == 5,
+        .boolean => code == 1,
+        .text, .tag, .blob, .uuid => bytes,
+        .date => code == 10,
+        .timestamp => code == 7 or code == 12,
+        .decimal => code == 246,
+        // MariaDB stores JSON as LONGTEXT.
+        .json => code == 245 or bytes,
+    };
+}
+fn putBytes(w: *Writer, bytes: []const u8) !void {
+    if (bytes.len < 251) try w.writeByte(@intCast(bytes.len)) else {
+        if (bytes.len > 65535) return error.ParameterTooLarge;
+        try w.writeByte(252);
+        try w.writeInt(u16, @intCast(bytes.len), .little);
+    }
+    try w.writeAll(bytes);
+}
+fn putDate(w: *Writer, date: calendar.Civil) !void {
+    try w.writeInt(u16, try calendar.serverYear(date), .little);
+    try w.writeByte(date.month);
+    try w.writeByte(date.day);
+}
+fn put(w: *Writer, argument: anytype) !void {
+    const T = @TypeOf(argument);
     if (@typeInfo(T) == .optional) {
-        if (value) |v| try put(w, v);
+        if (argument) |v| try put(w, v);
         return;
     }
-    switch (T) {
-        i64, f64 => try w.writeInt(u64, @bitCast(value), .little),
-        bool => try w.writeByte(@intFromBool(value)),
-        []const u8 => {
-            if (value.len < 251) try w.writeByte(@intCast(value.len)) else {
-                if (value.len > 65535) return error.ParameterTooLarge;
-                try w.writeByte(252);
-                try w.writeInt(u16, @intCast(value.len), .little);
-            }
-            try w.writeAll(value);
+    var buffer: types.Buffer(T) = undefined;
+    const value = types.encode(T, argument, &buffer);
+    switch (comptime types.family(T)) {
+        .int, .float => try w.writeInt(u64, @bitCast(value), .little),
+        .boolean => try w.writeByte(@intFromBool(value)),
+        .text, .tag => try putBytes(w, value),
+        .json => try putBytes(w, value.text),
+        .blob => try putBytes(w, value.bytes),
+        .uuid => try putBytes(w, &value),
+        .decimal => {
+            try value.check();
+            var text: [41]u8 = undefined;
+            try putBytes(w, value.write(&text));
         },
-        else => @compileError("unsupported native MySQL type"),
+        .date => {
+            try w.writeByte(4);
+            try putDate(w, calendar.fromDays(value.days_since_epoch));
+        },
+        .timestamp => {
+            const v = calendar.split(value.unix_micros);
+            try w.writeByte(11);
+            putDate(w, v.date) catch |err| return if (err == error.InvalidDate) error.InvalidTimestamp else err;
+            try w.writeAll(&.{ v.hour, v.minute, v.second });
+            try w.writeInt(u32, v.micros, .little);
+        },
     }
 }
-fn validateField(bytes: []const u8, comptime T: type) !void {
+fn validateField(bytes: []const u8, comptime T: type) !Meta {
     var r = Reader.fixed(bytes);
     for (0..6) |_| try r.discardAll(try number(&r));
     if (try number(&r) != 12) return error.InvalidPacket;
     try r.discardAll(6);
     const code = try r.takeByte();
     const flags = try r.takeInt(u16, .little);
-    if (scalar(T) == []const u8) {
-        // MariaDB can label a text expression involving a user variable
-        // as LONG_BLOB. All blob/string variants use length-coded bytes.
-        if (code != 15 and (code < 249 or code > 254)) return error.ColumnType;
-    } else if (code != kind(T) or (scalar(T) == i64 and flags & 32 != 0)) return error.ColumnType;
+    if (!accepts(scalar(T), code)) return error.ColumnType;
+    return .{ .code = code, .unsigned = flags & 32 != 0 };
 }
-fn rowData(bytes: []const u8, comptime Row: type, remaining: *[]u8) !Row {
+fn integer(r: *Reader, meta: Meta) !i64 {
+    return switch (meta.code) {
+        1 => if (meta.unsigned) try r.takeInt(u8, .little) else try r.takeInt(i8, .little),
+        2, 13 => if (meta.unsigned) try r.takeInt(u16, .little) else try r.takeInt(i16, .little),
+        3, 9 => if (meta.unsigned) try r.takeInt(u32, .little) else try r.takeInt(i32, .little),
+        else => if (meta.unsigned)
+            std.math.cast(i64, try r.takeInt(u64, .little)) orelse error.IntegerOutOfRange
+        else
+            try r.takeInt(i64, .little),
+    };
+}
+fn instant(r: *Reader) !calendar.Instant {
+    const len = try r.takeByte();
+    // An empty value is the zero date, which has no month.
+    if (len == 0) return .{ .date = .{ .year = 0, .month = 0, .day = 0 } };
+    if (len != 4 and len != 7 and len != 11) return error.InvalidPacket;
+    var out: calendar.Instant = .{ .date = .{ .year = try r.takeInt(u16, .little), .month = try r.takeByte(), .day = try r.takeByte() } };
+    if (len >= 7) {
+        out.hour = try r.takeByte();
+        out.minute = try r.takeByte();
+        out.second = try r.takeByte();
+    }
+    if (len == 11) out.micros = try r.takeInt(u32, .little);
+    return out;
+}
+fn takeValue(r: *Reader, comptime T: type, meta: Meta, remaining: *[]u8) !types.Encoded(T) {
+    switch (comptime types.family(T)) {
+        .int => return integer(r, meta),
+        .float => return if (meta.code == 4) @as(f32, @bitCast(try r.takeInt(u32, .little))) else @bitCast(try r.takeInt(u64, .little)),
+        .boolean => return switch (try r.takeByte()) {
+            0 => false,
+            1 => true,
+            else => error.ColumnType,
+        },
+        .date => {
+            const days = calendar.toDays((try instant(r)).date) catch return error.InvalidDate;
+            return .{ .days_since_epoch = @intCast(days) };
+        },
+        .timestamp => return .{ .unix_micros = try calendar.join(try instant(r)) },
+        .text, .tag, .blob, .uuid, .decimal, .json => {},
+    }
+    const n = try number(r);
+    var bytes: []const u8 = undefined;
+    if (comptime types.holdsSlice(T)) {
+        if (n > remaining.len) return error.TextBufferTooSmall;
+        const dst = remaining.*[0..n];
+        @memcpy(dst, try r.take(n));
+        remaining.* = remaining.*[n..];
+        bytes = dst;
+    } else bytes = try r.take(n);
+    return switch (comptime types.family(T)) {
+        .text, .tag => bytes,
+        .blob => .{ .bytes = bytes },
+        .json => .{ .text = bytes },
+        .uuid => if (n == 16) bytes[0..16].* else error.ColumnType,
+        .decimal => types.Encoded(T).parse(bytes),
+        else => comptime unreachable,
+    };
+}
+fn rowData(bytes: []const u8, comptime Row: type, meta: [std.meta.fieldNames(Row).len]Meta, remaining: *[]u8) !Row {
+    @setEvalBranchQuota(types.branches(Row));
     var r = Reader.fixed(bytes);
     if (try r.takeByte() != 0) return error.InvalidPacket;
     const fields = comptime std.meta.fieldNames(Row);
@@ -103,29 +217,17 @@ fn rowData(bytes: []const u8, comptime Row: type, remaining: *[]u8) !Row {
         if (bits[(i + 2) / 8] & (@as(u8, 1) << ((i + 2) % 8)) != 0) {
             if (@typeInfo(T) != .optional) return error.UnexpectedNull;
             @field(out, name) = null;
-        } else {
-            @field(out, name) = switch (scalar(T)) {
-                bool => switch (try r.takeByte()) {
-                    0 => false,
-                    1 => true,
-                    else => return error.ColumnType,
-                },
-                i64, f64 => @as(scalar(T), @bitCast(try r.takeInt(u64, .little))),
-                []const u8 => blk: {
-                    const n = try number(&r);
-                    if (n > remaining.len) return error.TextBufferTooSmall;
-                    const dst = remaining.*[0..n];
-                    @memcpy(dst, try r.take(n));
-                    remaining.* = remaining.*[n..];
-                    break :blk dst;
-                },
-                else => @compileError("unsupported native MySQL type"),
-            };
-        }
+        } else @field(out, name) = try types.decode(scalar(T), try takeValue(&r, scalar(T), meta[i], remaining));
     }
     if (r.bufferedLen() != 0) return error.InvalidPacket;
     return out;
 }
+/// TIMESTAMP columns follow the session time zone, and the column type is
+/// unknown when writing. Refuse before anything is sent.
+pub fn requireUtc(comptime P: type, utc: bool) error{UtcSessionRequired}!void {
+    if (comptime types.uses(P, .timestamp)) if (!utc) return error.UtcSessionRequired;
+}
+const set_utc = "SET time_zone = '+00:00'";
 
 pub fn fetchAsync(self: Db, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) !Io.Future(anyerror![]P.Row) {
     return common.fetchAsync(self.io, self, P, args, rows, text);
@@ -133,6 +235,7 @@ pub fn fetchAsync(self: Db, comptime P: type, args: P.Args, rows: []P.Row, text:
 pub fn fetchInto(self: Db, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) ![]P.Row {
     if ((P.dialect != .mysql and P.dialect != .mariadb) or !comptime std.mem.startsWith(u8, P.sql, "SELECT ")) @compileError("expected MySQL SELECT");
     for ([_][]const u8{ self.user, self.database, self.path, P.sql }) |v| if (v.len == 0 or std.mem.findScalar(u8, v, 0) != null) return error.InvalidConfig;
+    try requireUtc(P, self.utc);
     const addr = try Io.net.UnixAddress.init(self.path);
     const stream = try addr.connect(self.io);
     defer stream.close(self.io);
@@ -157,6 +260,11 @@ pub fn fetchInto(self: Db, comptime P: type, args: P.Args, rows: []P.Row, text: 
         auth = try wire.receive();
     }
     if (auth[0] != 0) return error.UnsupportedAuthentication;
+    if (self.utc) {
+        wire.seq = 0;
+        try wire.send("\x03" ++ set_utc);
+        _ = try okPacket(try wire.receive(), false);
+    }
     const result = try select(wire.r, wire.w, P, args, rows, text, false);
     wire.seq = 0;
     try wire.send("\x01");
@@ -171,13 +279,15 @@ pub fn selectCached(p: *Link, comptime P: type, args: P.Args, rows: []P.Row, tex
 }
 
 fn read(r: *Reader, w: *Writer, comptime P: type, args: P.Args, rows: []P.Row, text: []u8, tx: bool, cache: ?*?Link.ReadStatement) ![]P.Row {
+    @setEvalBranchQuota(types.branches(P.Row));
     if ((P.dialect != .mysql and P.dialect != .mariadb) or !comptime std.mem.startsWith(u8, P.sql, "SELECT ")) @compileError("expected MySQL SELECT");
     var wire = Wire{ .r = r, .w = w };
     const fields = comptime std.meta.fieldNames(P.Row);
     const id = try execute(&wire, P, args, fields.len, cache);
     var h = Reader.fixed(try wire.receive());
     if (try number(&h) != fields.len) return error.ColumnCount;
-    inline for (fields) |name| try validateField(try wire.receive(), @FieldType(P.Row, name));
+    var meta: [fields.len]Meta = undefined;
+    inline for (fields, 0..) |name, i| meta[i] = try validateField(try wire.receive(), @FieldType(P.Row, name));
     if (!eof(try wire.receive())) return error.InvalidPacket;
     var count: usize = 0;
     var rest = text;
@@ -188,7 +298,7 @@ fn read(r: *Reader, w: *Writer, comptime P: type, args: P.Args, rows: []P.Row, t
             break;
         }
         if (count == rows.len) return error.RowBufferTooSmall;
-        rows[count] = try rowData(packet, P.Row, &rest);
+        rows[count] = try rowData(packet, P.Row, meta, &rest);
         count += 1;
     }
     if (cache == null) try closeStatement(&wire, id);
@@ -290,6 +400,7 @@ pub fn login(p: *Link, c: Link.Config) !void {
         answer = try wire.receive();
     }
     if (answer[0] != 0) return error.AuthenticationFailed;
+    if (c.utc) try control(p, set_utc, false);
 }
 
 fn closeStatement(wire: *Wire, id: [4]u8) !void {
@@ -326,6 +437,7 @@ fn prepare(wire: *Wire, comptime P: type, comptime columns: usize, cache: ?*?Lin
 }
 
 fn execute(wire: *Wire, comptime P: type, args: P.Args, comptime columns: usize, cache: ?*?Link.ReadStatement) ![4]u8 {
+    @setEvalBranchQuota(types.branches(P.Args));
     const id = try prepare(wire, P, columns, cache);
     const names = comptime std.meta.fieldNames(P.Args);
     var buf: [32768]u8 = undefined;
@@ -341,7 +453,7 @@ fn execute(wire: *Wire, comptime P: type, args: P.Args, comptime columns: usize,
         }
         try m.writeAll(&nulls);
         try m.writeByte(1);
-        inline for (names) |name| try m.writeInt(u16, kind(@FieldType(P.Args, name)), .little);
+        inline for (names) |name| try m.writeInt(u16, kind(scalar(@FieldType(P.Args, name))), .little);
         inline for (names) |name| try put(&m, @field(args, name));
     }
     try wire.send(m.buffered());
@@ -384,6 +496,8 @@ pub fn reset(p: *Link, c: Link.Config) !void {
     var buf: [256]u8 = undefined;
     try simple(p, try std.fmt.bufPrint(&buf, "\x02{s}", .{c.database}), false);
     try control(p, "SET NAMES utf8mb4", false);
+    if (c.utc) try control(p, set_utc, false);
+    p.utc = c.utc;
 }
 
 test "MariaDB length-coded text accepts blob family but rejects numeric metadata" {
@@ -391,7 +505,7 @@ test "MariaDB length-coded text accepts blob family but rejects numeric metadata
     metadata[6] = 12;
     for (249..255) |code| {
         metadata[13] = @intCast(code);
-        try validateField(&metadata, []const u8);
+        _ = try validateField(&metadata, []const u8);
     }
     metadata[13] = 8;
     try std.testing.expectError(error.ColumnType, validateField(&metadata, []const u8));
@@ -410,4 +524,58 @@ test "cached SELECT validates arity before using a server handle" {
     try std.testing.expectError(error.ColumnCount, prepare(&wire, Plan, 2, &slot));
     slot.?.params = 2;
     try std.testing.expectError(error.ColumnCount, prepare(&wire, Plan, 1, &slot));
+}
+
+fn decodeOne(comptime T: type, meta: Meta, body: []const u8) !T {
+    var packet: [128]u8 = undefined;
+    @memcpy(packet[0..2], "\x00\x00");
+    @memcpy(packet[2..][0..body.len], body);
+    var text: []u8 = &.{};
+    return (try rowData(packet[0 .. 2 + body.len], struct { v: T }, .{meta}, &text)).v;
+}
+
+test "integers widen from every column width and keep their sign" {
+    const t = std.testing;
+    try t.expectEqual(-2, try decodeOne(i64, .{ .code = 1 }, "\xfe"));
+    try t.expectEqual(254, try decodeOne(i64, .{ .code = 1, .unsigned = true }, "\xfe"));
+    try t.expectEqual(-2, try decodeOne(i32, .{ .code = 2 }, "\xfe\xff"));
+    try t.expectEqual(4294967295, try decodeOne(u32, .{ .code = 3, .unsigned = true }, "\xff\xff\xff\xff"));
+    try t.expectEqual(-2, try decodeOne(i64, .{ .code = 9 }, "\xfe\xff\xff\xff"));
+    try t.expectEqual(2025, try decodeOne(i64, .{ .code = 13, .unsigned = true }, "\xe9\x07"));
+    try t.expectError(error.IntegerOutOfRange, decodeOne(i64, .{ .code = 8, .unsigned = true }, "\xff\xff\xff\xff\xff\xff\xff\xff"));
+    try t.expectEqual(1.5, try decodeOne(f64, .{ .code = 4 }, "\x00\x00\xc0\x3f"));
+}
+
+test "temporal values accept every documented length" {
+    const t = std.testing;
+    const Timestamp = types.Timestamp;
+    try t.expectEqual(951_782_400_000_000, (try decodeOne(Timestamp, .{ .code = 12 }, "\x04\xd0\x07\x02\x1d")).unix_micros);
+    try t.expectEqual(951_786_061_000_000, (try decodeOne(Timestamp, .{ .code = 7 }, "\x07\xd0\x07\x02\x1d\x01\x01\x01")).unix_micros);
+    try t.expectEqual(951_786_061_000_002, (try decodeOne(Timestamp, .{ .code = 12 }, "\x0b\xd0\x07\x02\x1d\x01\x01\x01\x02\x00\x00\x00")).unix_micros);
+    try t.expectEqual(11016, (try decodeOne(types.Date, .{ .code = 10 }, "\x04\xd0\x07\x02\x1d")).days_since_epoch);
+    // 0000-00-00 is sent as an empty value or as zero fields.
+    try t.expectError(error.InvalidDate, decodeOne(types.Date, .{ .code = 10 }, "\x00"));
+    try t.expectError(error.InvalidDate, decodeOne(types.Date, .{ .code = 10 }, "\x04\x00\x00\x00\x00"));
+    try t.expectError(error.InvalidTimestamp, decodeOne(Timestamp, .{ .code = 12 }, "\x00"));
+    try t.expectError(error.InvalidPacket, decodeOne(Timestamp, .{ .code = 12 }, "\x05\xd0\x07\x02\x1d\x01"));
+}
+
+test "parameters carry their column type" {
+    const t = std.testing;
+    const D = types.Decimal(10, 2);
+    try t.expectEqual(246, kind(D));
+    try t.expectEqual(252, kind(types.Uuid));
+    try t.expectEqual(253, kind(types.Json));
+    try t.expectEqual(8, kind(i16));
+    var buf: [64]u8 = undefined;
+    var w = Writer.fixed(&buf);
+    try put(&w, D{ .unscaled = -5 });
+    try t.expectEqualStrings("\x05-0.05", w.buffered());
+    w.end = 0;
+    try put(&w, types.Timestamp{ .unix_micros = 951_786_061_000_002 });
+    try t.expectEqualStrings("\x0b\xd0\x07\x02\x1d\x01\x01\x01\x02\x00\x00\x00", w.buffered());
+    w.end = 0;
+    try t.expectError(error.InvalidTimestamp, put(&w, types.Timestamp{ .unix_micros = std.math.maxInt(i64) }));
+    try t.expectError(error.InvalidDate, put(&w, types.Date{ .days_since_epoch = std.math.minInt(i32) }));
+    try t.expectError(error.DecimalOverflow, put(&w, D{ .unscaled = 10_000_000_000 }));
 }

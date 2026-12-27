@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.6.0
+
+Models support `i16`, `i32`, `u8`, `u16`, `u32`, enums, `orm.Decimal(p, s)`, `orm.Json` and custom types with `Sql`, `toSql` and `fromSql`. `orm.Uuid`, `orm.Date`, `orm.Timestamp` and `orm.Blob` now work on every driver. See [field types](docs/usage.md#field-types).
+
+- Existing server tables need no casts. Integer columns up to 64 bits and float columns are read with a range check. Some reads that returned `ColumnType` now succeed.
+- `orm.Timestamp` on MySQL and MariaDB requires the new `.utc = true` connection setting. It is off by default.
+- `checkColumns` reports columns that would lose data for the model instead of requiring the generated declaration.
+- SQLite `db.one()` and prepared `stmt.one()` return the first row of value fields. Pure Zig MySQL and MariaDB TLS sessions reuse the last prepared SELECT.
+- New errors are `IntegerOutOfRange`, `InvalidEnum`, `InvalidDecimal`, `DecimalInexact`, `DecimalOverflow`, `InvalidDate`, `InvalidTimestamp` and `UtcSessionRequired`.
+
+모든 드라이버에서 여러 폭의 정수, enum, Decimal, JSON, UUID, 날짜, 시각, Blob과 사용자 정의 타입을 지원합니다. 기존 테이블을 캐스팅 없이 읽습니다. MySQL과 MariaDB에서 `orm.Timestamp`를 쓰려면 `.utc = true`가 필요합니다. `checkColumns`는 값 손실 여부를 기준으로 검사합니다. SQLite에 `db.one()`과 `stmt.one()`을 추가했고, 순수 Zig MySQL·MariaDB TLS 연결은 마지막 SELECT 준비 구문을 재사용합니다.
+
 ## 3.5.0
 
 Shared driver contracts, allocation-failure tests, cancellation checks and an external consumer test cover the 3.x APIs. CI compares SQLite load against v3.1.0. See docs/performance.md for the pinned pg.zig and zig-sqlite comparisons. IAM parsing preserves OutOfMemory.

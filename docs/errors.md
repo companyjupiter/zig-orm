@@ -16,11 +16,22 @@ Some failures that previously returned `WriteFailed`, `ExecFailed`, `PrepareFail
 | `SchemaMismatch` | Missing table or column, or changed schema / 테이블·컬럼 누락 또는 스키마 변경 | SQLite, PostgreSQL, MySQL, MariaDB |
 | `DatabaseBusy` | Lock conflict or timeout / 잠금 충돌 또는 시간 초과 | SQLite, PostgreSQL, MySQL, MariaDB |
 | `ConnectionLost` | Connection interrupted / 연결 끊김 | PostgreSQL, MySQL, MariaDB |
+| `IntegerOutOfRange` | Column value does not fit the field / 필드 범위를 넘는 정수 | All |
+| `InvalidEnum` | Stored name is not a tag / 모르는 enum 이름 | All |
+| `InvalidDecimal` | NaN, infinity or malformed text / 숫자가 아닌 값 | All |
+| `DecimalInexact` | Reading would drop decimals / 소수 자릿수 손실 | All |
+| `DecimalOverflow` | More than p digits / 전체 자릿수 초과 | All |
+| `InvalidDate`, `InvalidTimestamp` | Zero date, infinity or out of range / 0 날짜, 무한대, 범위 초과 | PostgreSQL, MySQL, MariaDB, DuckDB |
+| `UtcSessionRequired` | Timestamp field without `.utc = true`. Nothing was sent / `.utc` 설정 없음, 실행 전 중단 | MySQL, MariaDB |
 | `UnsafeSqliteConfiguration` | Cannot disable double-quoted string literals / 큰따옴표 문자열 해석을 끌 수 없음 | SQLite |
 
 SQLite now disables [double-quoted string literals](https://sqlite.org/quirks.html#double_quoted_string_literals_are_accepted) for both DML and DDL on every connection. Missing columns in generated filters must fail before any rows change. Upgrade SQLite if opening fails with `UnsafeSqliteConfiguration`. Use bound values or single-quoted SQL literals. SQLite reports several unrelated errors as `SQLITE_ERROR`, so missing names are recognized from the native message when possible.
 
 SQLite는 모든 연결에서 DML과 DDL의 큰따옴표 문자열 해석을 끕니다. 필터에 지정한 컬럼이 실제 테이블에 없으면 데이터를 변경하기 전에 실패합니다. `UnsafeSqliteConfiguration`으로 연결이 실패하면 SQLite를 업데이트하세요. 값은 바인딩하거나 SQL 문자열에 작은따옴표를 사용하세요. SQLite는 여러 오류에 같은 코드를 사용하므로 테이블·컬럼 누락은 원본 메시지로 식별할 수 있을 때 분류합니다.
+
+Conversion errors end the cursor and leave libpq, Connector/C, SQLite and DuckDB connections usable. The Pure Zig TLS clients close the connection, because unread rows may remain. `UtcSessionRequired` never closes it.
+
+변환 오류가 나면 커서만 끝나고 연결은 계속 쓸 수 있습니다. 순수 Zig TLS 클라이언트는 읽지 않은 행이 남을 수 있어 연결을 닫습니다.
 
 ## Optional diagnostics / 원본 오류 확인
 

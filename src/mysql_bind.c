@@ -4,10 +4,18 @@
 #include <stdlib.h>
 #include <string.h>
 
+// These declarations match Kind, Param and Time in mysql.zig.
+enum kind { NIL, INTEGER, REAL, BOOLEAN, TEXT, BLOB, DECIMAL, DATE, DATETIME, JSON };
+
 struct param {
     const void *ptr;
     unsigned long len;
     int kind;
+};
+
+struct orm_time_value {
+    unsigned int year, month, day, hour, minute, second;
+    unsigned long micros;
 };
 
 int orm_mariadb_114(MYSQL *conn) {
@@ -20,7 +28,9 @@ int orm_execute(MYSQL_STMT *stmt, const struct param *params, size_t n,
                 const char *sql, size_t len) {
     static const enum enum_field_types types[] = {
         MYSQL_TYPE_NULL, MYSQL_TYPE_LONGLONG, MYSQL_TYPE_DOUBLE,
-        MYSQL_TYPE_TINY, MYSQL_TYPE_STRING, MYSQL_TYPE_LONG
+        MYSQL_TYPE_TINY, MYSQL_TYPE_STRING, MYSQL_TYPE_BLOB,
+        MYSQL_TYPE_NEWDECIMAL, MYSQL_TYPE_DATE, MYSQL_TYPE_DATETIME,
+        MYSQL_TYPE_STRING
     };
     if (sql) {
         unsigned int count = (unsigned int)n;
@@ -29,10 +39,31 @@ int orm_execute(MYSQL_STMT *stmt, const struct param *params, size_t n,
     if (!n) return mysql_stmt_execute(stmt);
     MYSQL_BIND local[16] = {0};
     MYSQL_BIND *binds = n <= 16 ? local : calloc(n, sizeof(*binds));
-    if (!binds) return 1;
+    MYSQL_TIME local_times[16];
+    MYSQL_TIME *times = n <= 16 ? local_times : calloc(n, sizeof(*times));
+    if (!binds || !times) {
+        if (binds != local) free(binds);
+        if (times != local_times) free(times);
+        return 1;
+    }
     for (size_t i = 0; i < n; i++) {
         binds[i].buffer_type = types[params[i].kind];
-        binds[i].is_unsigned = types[params[i].kind] == MYSQL_TYPE_LONG;
+        if (params[i].kind == DATE || params[i].kind == DATETIME) {
+            const struct orm_time_value *v = params[i].ptr;
+            MYSQL_TIME *t = &times[i];
+            memset(t, 0, sizeof(*t));
+            t->year = v->year;
+            t->month = v->month;
+            t->day = v->day;
+            t->hour = v->hour;
+            t->minute = v->minute;
+            t->second = v->second;
+            t->second_part = v->micros;
+            t->time_type = params[i].kind == DATE ? MYSQL_TIMESTAMP_DATE : MYSQL_TIMESTAMP_DATETIME;
+            binds[i].buffer = t;
+            binds[i].buffer_length = sizeof(*t);
+            continue;
+        }
         binds[i].buffer = (void *)params[i].ptr;
         binds[i].buffer_length = params[i].len;
         binds[i].length = &binds[i].buffer_length;
@@ -40,6 +71,7 @@ int orm_execute(MYSQL_STMT *stmt, const struct param *params, size_t n,
     int failed = mysql_stmt_bind_param(stmt, binds) ||
         (sql ? mariadb_stmt_execute_direct(stmt, sql, len) : mysql_stmt_execute(stmt));
     if (binds != local) free(binds);
+    if (times != local_times) free(times);
     return failed;
 }
 
@@ -74,26 +106,46 @@ int orm_columns(MYSQL_STMT *stmt, const int *kinds, size_t n, MYSQL_BIND **out, 
         enum enum_field_types type = fields[i].type;
         status = 2;
         switch (kinds[i]) {
-        case 1:
-            if (type != MYSQL_TYPE_LONGLONG) goto done;
+        case INTEGER:
+            if (type != MYSQL_TYPE_TINY && type != MYSQL_TYPE_SHORT && type != MYSQL_TYPE_INT24 &&
+                type != MYSQL_TYPE_LONG && type != MYSQL_TYPE_LONGLONG && type != MYSQL_TYPE_YEAR) goto done;
             b->buffer_type = MYSQL_TYPE_LONGLONG;
             b->buffer_length = sizeof(long long);
+            b->is_unsigned = (fields[i].flags & UNSIGNED_FLAG) != 0;
             break;
-        case 2:
-            if (type != MYSQL_TYPE_DOUBLE) goto done;
+        case REAL:
+            if (type != MYSQL_TYPE_DOUBLE && type != MYSQL_TYPE_FLOAT) goto done;
             b->buffer_type = MYSQL_TYPE_DOUBLE;
             b->buffer_length = sizeof(double);
             break;
-        case 3:
+        case BOOLEAN:
             if (type != MYSQL_TYPE_TINY) goto done;
             b->buffer_type = MYSQL_TYPE_TINY;
             b->buffer_length = 1;
             break;
-        case 4:
+        case DATE:
+            if (type != MYSQL_TYPE_DATE) goto done;
+            b->buffer_type = MYSQL_TYPE_DATE;
+            b->buffer_length = sizeof(MYSQL_TIME);
+            break;
+        case DATETIME:
+            if (type != MYSQL_TYPE_DATETIME && type != MYSQL_TYPE_TIMESTAMP) goto done;
+            b->buffer_type = MYSQL_TYPE_DATETIME;
+            b->buffer_length = sizeof(MYSQL_TIME);
+            break;
+        case DECIMAL:
+            if (type != MYSQL_TYPE_NEWDECIMAL) goto done;
+            b->buffer_type = MYSQL_TYPE_STRING;
+            b->buffer_length = fields[i].max_length;
+            break;
+        case JSON:
+        case TEXT:
+        case BLOB:
+            // MariaDB stores JSON as LONGTEXT.
             if (type != MYSQL_TYPE_STRING && type != MYSQL_TYPE_VAR_STRING &&
                 type != MYSQL_TYPE_VARCHAR && type != MYSQL_TYPE_BLOB &&
                 type != MYSQL_TYPE_TINY_BLOB && type != MYSQL_TYPE_MEDIUM_BLOB &&
-                type != MYSQL_TYPE_LONG_BLOB) goto done;
+                type != MYSQL_TYPE_LONG_BLOB && !(kinds[i] == JSON && type == MYSQL_TYPE_JSON)) goto done;
             b->buffer_type = MYSQL_TYPE_BLOB;
             b->buffer_length = fields[i].max_length;
             break;
@@ -125,13 +177,19 @@ done:
     return status;
 }
 
-int orm_cell(MYSQL_BIND *cols, size_t i, const void **data, unsigned long *len) {
+int orm_cell(MYSQL_BIND *cols, size_t i, const void **data, unsigned long *len, int *is_unsigned) {
     MYSQL_BIND *b = &cols[i];
     if (b->is_null_value) return 0;
     if (b->error_value || b->length_value > b->buffer_length) return -1;
     *data = b->buffer;
     *len = b->length_value;
+    *is_unsigned = b->is_unsigned;
     return 1;
+}
+
+void orm_time(const MYSQL_BIND *cols, size_t i, struct orm_time_value *out) {
+    const MYSQL_TIME *t = cols[i].buffer;
+    *out = (struct orm_time_value){ t->year, t->month, t->day, t->hour, t->minute, t->second, t->second_part };
 }
 
 int orm_in_transaction(const MYSQL *conn) {

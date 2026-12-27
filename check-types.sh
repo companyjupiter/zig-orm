@@ -3,7 +3,12 @@ set -eu
 zig_bin=${ZIG:-zig}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# SHARD=k/n runs every n-th check so shards can run side by side.
+shard=${SHARD:-1/1}
+index=0
 check() {
+    index=$((index + 1))
+    if [ $(((index - 1) % ${shard#*/} + 1)) -ne "${shard%/*}" ]; then return; fi
     cat > "$tmp/check.zig" <<ZIG
 const orm = @import("orm");
 const U = orm.Model("users", struct { id: i64, name: []const u8 });
@@ -113,3 +118,30 @@ check 'const db: orm.Native.Client(.postgres) = undefined; _ = try db.run(U.crea
 check 'const db: orm.Native.Client(.postgres) = undefined; _ = try db.run(U.delete(.mysql,.id), .{1});' 'expected a matching write plan'
 check 'const db: orm.Db = undefined; _ = try db.one(U.select(.sqlite,&.{.name},.id), .{1});' 'one requires value fields'
 check 'const B = orm.Model("b", struct {id:i64, b:?orm.Blob}); var stmt: orm.Db.PreparedRead(B.select(.sqlite,&.{.b},.id)) = undefined; _ = try stmt.one(.{1});' 'one requires value fields'
+check 'const T = orm.Model("t", struct {id:i64, role:enum{a,b}, amount:orm.Decimal(10,2), doc:orm.Json}); _ = T.find(.postgres,&.{.id},.{.filters=&.{.{.field=.role,.op=.gt}}});' 'enum fields support equality only'
+check 'const T = orm.Model("t", struct {id:i64, role:enum{a,b}, amount:orm.Decimal(10,2), doc:orm.Json}); _ = T.find(.mysql,&.{.id},.{.filters=&.{.{.field=.role,.op=.like}}});' 'enum fields support equality only'
+check 'const T = orm.Model("t", struct {id:i64, role:enum{a,b}, amount:orm.Decimal(10,2), doc:orm.Json}); _ = T.find(.postgres,&.{.id},.{.order_by=.role});' 'enum fields support equality only'
+check 'const T = orm.Model("t", struct {id:i64, role:enum{a,b}, amount:orm.Decimal(10,2), doc:orm.Json}); _ = T.find(.postgres,&.{.id},.{.order_by=.id,.tie_breaker=.role,.limit=5,.bind_after=true});' 'enum fields support equality only'
+check 'const T = orm.Model("t", struct {id:i64, role:enum{a,b}, amount:orm.Decimal(10,2), doc:orm.Json}); _ = T.find(.sqlite,&.{.id},.{.filters=&.{.{.field=.amount,.op=.lt}}});' 'SQLite decimals support equality only'
+check 'const T = orm.Model("t", struct {id:i64, role:enum{a,b}, amount:orm.Decimal(10,2), doc:orm.Json}); _ = T.find(.sqlite,&.{.id},.{.order_by=.amount});' 'SQLite decimals support equality only'
+check 'const T = orm.Model("t", struct {id:i64, role:enum{a,b}, amount:orm.Decimal(10,2), doc:orm.Json}); _ = T.select(.postgres,&.{.id},.doc);' 'JSON fields support null checks only'
+check 'const T = orm.Model("t", struct {id:i64, role:enum{a,b}, amount:orm.Decimal(10,2), doc:orm.Json}); _ = T.deleteBy(.mysql,&.{.doc});' 'JSON fields support null checks only'
+check 'const T = orm.Model("t", struct {id:i64, role:enum{a,b}, amount:orm.Decimal(10,2), doc:orm.Json}); _ = T.find(.duckdb,&.{.id},.{.order_by=.doc});' 'JSON fields support null checks only'
+check 'const T = orm.Model("t", struct {id:i64, role:enum{a,b}, amount:orm.Decimal(10,2), doc:orm.Json}); _ = T.findDistinct(.postgres,&.{.doc},.{});' 'JSON fields support null checks only'
+check 'const T = orm.Model("t", struct {id:i64, role:enum{a,b}, amount:orm.Decimal(10,2), doc:orm.Json}); _ = T.createTable(.postgres,.{.primary_key=&.{.doc}});' 'JSON fields support null checks only'
+check 'const T = orm.Model("t", struct {id:i64, role:enum{a,b}, amount:orm.Decimal(10,2), doc:orm.Json}); _ = T.createIndex(.postgres,"i",&.{.{.field=.doc}},.{});' 'JSON fields support null checks only'
+check 'const T = orm.Model("t", struct {id:i64, role:enum{a,b}, amount:orm.Decimal(10,2), doc:orm.Json}); _ = T.summarize(.postgres,.amount,null,false);' 'expected an integer or f64 aggregate field'
+check '_ = orm.Model("t",struct{v:orm.Decimal(38,31)}).createTable(.mysql,.{});' 'MySQL decimals support scale up to 30'
+check '_ = orm.Model("t",struct{v:orm.Decimal(38,31)}).insert(.mariadb);' 'MySQL decimals support scale up to 30'
+check '_ = orm.Decimal(39,2);' 'invalid Decimal precision or scale'
+check '_ = orm.Decimal(4,5);' 'invalid Decimal precision or scale'
+check 'const C=struct{v:i64, pub const Sql=i64;}; _ = orm.Model("t",struct{v:C}).createTable(.sqlite,.{});' 'custom type requires Sql, toSql and fromSql'
+check 'const C=struct{v:?i64, pub const Sql=?i64; pub fn toSql(s:@This())Sql{return s.v;} pub fn fromSql(v:Sql)!@This(){return .{.v=v};}}; _ = orm.Model("t",struct{v:C}).createTable(.sqlite,.{});' 'Sql must be a built-in non-optional type'
+check 'const C=struct{v:[]const u8, pub const Sql=[]const u8; pub const sql_buffer_len=4; pub fn toSql(s:@This())Sql{return s.v;} pub fn fromSql(v:Sql)!@This(){return .{.v=v};}}; _ = orm.Model("t",struct{v:C}).createTable(.sqlite,.{});' 'buffered custom type cannot hold slices'
+check '_ = orm.Model("t",struct{v:enum(u8){a,_}}).createTable(.sqlite,.{});' 'enum must be exhaustive'
+check '_ = orm.Model("t",struct{v:u64}).createTable(.sqlite,.{});' 'unsupported field type: u64'
+check '_ = orm.Relation(orm.Model("p",struct{id:i32}),.id,orm.Model("c",struct{p:i64}),.p,.many);' 'eager loading requires i64 keys'
+# Wide models and large batches must compile on every driver.
+if [ "${shard%/*}" = 1 ]; then
+    "$zig_bin" build-exe -fno-emit-bin -lc --dep orm -Mroot=examples/integration/wide.zig -Morm=src/root.zig
+fi
