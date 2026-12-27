@@ -26,6 +26,7 @@ pub const Model = @import("model.zig").Model;
 
 test {
     _ = @import("tests.zig");
+    _ = @import("type_tests.zig");
 }
 pub const Postgres = @import("postgres.zig");
 pub const MySql = @import("mysql.zig");
@@ -36,6 +37,8 @@ pub const Blob = types_sql.Blob;
 pub const Uuid = types_sql.Uuid;
 pub const Date = types_sql.Date;
 pub const Timestamp = types_sql.Timestamp;
+pub const Decimal = types_sql.Decimal;
+pub const Json = types_sql.Json;
 pub const Pool = @import("pool.zig").Pool;
 
 pub const Relation = @import("relation.zig").Relation;
