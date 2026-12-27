@@ -23,7 +23,7 @@ zig build -Dpostgres=true
 sh examples/check-postgres.sh
 ```
 
-Use `orm.Postgres.open(conninfo)` and `.postgres` plans with `run` and `query`. Binary bindings support BIGINT (i64), DOUBLE PRECISION (f64), BOOLEAN, TEXT and nullable values. VARCHAR results are accepted. Embedded zero bytes in text are rejected. libpq buffers the full result. Close the cursor to free it and invalidate text slices. Only SQLite provides fetchInto.
+Use `orm.Postgres.open(conninfo)` and `.postgres` plans with `run` and `query`. Binary bindings support BIGINT (i64), DOUBLE PRECISION (f64), BOOLEAN, TEXT and nullable values. VARCHAR results are accepted. Embedded zero bytes in text are rejected. libpq buffers the full result. Close the cursor to free it and invalidate text slices. Use `fetchInto` to read into your own buffers.
 
 PostgreSQL supports `try db.transaction(context, callback)`. Nested calls fail with `NestedTransaction`. If a callback catches a server error but leaves the transaction failed, the helper rolls back and returns `TransactionAborted`. A lost connection during commit can return `CommitOutcomeUnknown`. Check persisted state before retrying. The example also exercises deferred constraints.
 
@@ -179,3 +179,32 @@ _ = try db.run(Save, Stock.batchArgs(batch.len, &batch));
 On SQLite, PostgreSQL and DuckDB, the [stock example](../examples/integration/upsert.zig) inserts new rows and updates only the quantity for an existing shop and item. An empty update list skips conflicts. Supply each key at most once per batch because engines handle repeated keys within one statement differently.
 
 For MySQL 8.4 and MariaDB 11.4, use `Stock.onDuplicateMany(d, batch.len, &.{.qty})` with the same batch arguments. Each collision uses that row's incoming quantity. Any unique key may trigger the update. Select the matching dialect because MySQL uses an incoming row alias and MariaDB uses VALUES. A changed row counts as two affected rows on the example connection.
+
+### Query and write rules
+
+SQLite `run` and `prepareWrite` return zero for table and index creation even immediately after an insert. The [SQLite integration test](../examples/integration/users.zig) checks both counts. Trigger writes are excluded from the direct row count.
+
+SQLite, PostgreSQL, DuckDB, MySQL and MariaDB reject embedded NUL bytes in custom SQL templates with `error.InvalidSql`. MySQL and MariaDB also reject them in raw exec statements, including comments. Binary values bound through Connector/C can still contain zeros. The [regression example](../examples/integration/plan_text.zig) verifies that a truncated DELETE cannot discard its WHERE clause. This check applies to SQL text. Supply data through bound parameters.
+
+SQLite custom plans accept one statement. An extra command returns `error.MultipleStatements` before the first statement is stepped. Previously SQLite could execute the first command and silently ignore the rest. Use separate bound plans in a transaction for related writes. Reserve `db.exec` for trusted scripts. See the [SQLite integration test](../examples/integration/users.zig).
+
+- Model fields support integers, `f64`, `bool`, `[]const u8`, enums, `orm.Uuid`, `orm.Date`, `orm.Timestamp`, `orm.Decimal(p, s)`, `orm.Json`, `orm.Blob`, custom types and their optionals. See [field types](usage.md#field-types) for column mappings and limits. Types beyond `i64`, `f64`, `bool` and text on server databases require 3.6. Insert values follow declaration order. Updates take new values first, then conditions. All matching rows can change.
+- Use bound parameters for user input. Reserve `exec` for trusted SQL. Copy borrowed text before advancing or closing a cursor.
+- The model describes the expected schema. Call `db.checkColumns(Users)` to compare live column names, declared types and nullability. This does not verify keys, indexes or uniqueness.
+- SQLite rejects ambiguous double-quoted strings. Use single quotes for SQL literals. See [error handling and compatibility changes](errors.md).
+
+Use `try Users.exists(db, .sqlite, .{ .filters = &.{.{ .field = .id }} }, .{id})` to check for a matching row. The [shared example](../examples/integration/joins.zig) combines a nullable field with an ID. Like count, exists ignores ordering and pagination. It selects a constant with LIMIT 1 and closes its cursor before returning. A separate write still needs its own constraint or transaction.
+
+[Checked SELECT](../examples/integration/joins.zig) accepts `IN (?, ?)`, `BETWEEN ? AND ?` and `LIKE ?`. Use `NOT IN`, `NOT BETWEEN` or `NOT LIKE` to exclude matches, or set `.negate = true` on those filters. Include NULL rows explicitly with a clause such as `OR bio IS NULL`. Bind one value per placeholder from left to right. For example, `id IN (?, ?) AND name LIKE ?` takes `.{ 1, 2, "A%" }`.
+
+For [keyset pagination](../examples/integration/joins.zig), use `.bind_after = true` on find with an order and limit. Bind filter values, the last sort value, the last tie-breaker if present, then the optional runtime limit. Use non-nullable fields whose combination is unique. Omit bind_after on page one. Offset cannot be combined with a cursor.
+
+[Optimistic updates](../examples/integration/versioned.zig) use `Docs.updateVersioned(d, &.{.title}, &.{.id}, .revision)`. Bind the new title, ID and expected i64 revision. The same statement increments the revision on a match. Use a unique key. Zero affected rows can mean a missing row, a stale revision or an exhausted i64 counter. All writers must follow the same revision protocol.
+
+For a guarded delete, use `Docs.deleteVersioned(d, &.{.id}, .revision)` with `.{ id, expected_revision }`. The [example](../examples/integration/versioned.zig) rejects a stale delete and removes the current revision. A zero count means the key or version no longer matches. Do not reuse key and revision pairs across different records.
+
+Use `try tx.savepoint("optional_step", context, callback)` inside a SQLite, PostgreSQL, MySQL or MariaDB transaction. The [example](../examples/integration/savepoints.zig) handles a failed step and commits the surrounding changes. A successful savepoint still rolls back with its outer transaction. Use distinct names, avoid implicit commits and propagate cleanup errors.
+
+[Runtime search](developer.md#runtime-filters) accepts bound limits, offsets and keyset cursors. Pass every optional filter value first, then cursor values, limit or offset as requested. Null omits only its filter.
+
+Use `Books.findDistinct(d, &.{.author_id}, options)` or [SELECT DISTINCT](../examples/integration/joins.zig) to deduplicate selected rows before pagination. Sort only by projected fields. `Books.countDistinct(d, &.{.author_id}, options)` ignores page bounds and counts unique result rows, including one for NULL.

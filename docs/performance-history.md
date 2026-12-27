@@ -1,0 +1,171 @@
+# Release measurements
+
+[한국어](performance-history.ko.md) · [Methods and individual runs](performance.md)
+
+Results recorded with each release, newest first. They come from local Docker and one Mac, use different workloads and are not comparable with each other. Regressions and incomplete runs are kept.
+
+## Repeated reads since v3.5.0
+
+A pure Zig MySQL or MariaDB TLS session now keeps its last prepared SELECT.
+Repeating the same SQL skips a prepare round trip. Parameters are rebound
+and rows are read from the server every time. A different SELECT replaces the
+statement and a pool reset clears it. The numbers below exclude pool wait and reset.
+
+| Local Docker, verified TLS | v3.5.0 P99 | 93b60fa P99 | Reduction | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| MySQL 8.4.5 | 313.25 µs | 140.00 µs | 55.3% | 10/10 |
+| MariaDB 11.4.5 | 559.42 µs | 178.19 µs | 68.1% | 9/10 |
+
+For repeated SQLite reads of value fields, prepare once and call
+`try stmt.one(.{42})`. For one-off reads use `try db.one(Find, .{42})`.
+Both return `?Find.Row` and ignore extra rows. Use a cursor or `fetchOne`
+for text and blobs. These APIs require v3.6.0 or newer.
+
+| SQLite integer read | zig-orm | zig-sqlite |
+| --- | ---: | ---: |
+| Prepare each time | 351.46 ns | 350.21 ns |
+| Reuse a prepared statement | 56.88 ns | 62.50 ns |
+
+The prepared path took 9.0% less time. One-off reads were 0.4% slower.
+SQLite values are median batch times per call. The TLS table reports
+medians of per-run P99 over ten pairs. [Method and variability](performance.md#repeated-reads-after-v350).
+
+## SQLite mixed workload — interrupted before 24 hours
+
+**Incomplete.** The last checkpoint recorded 2 h 44 min 2.285 s of awake time (9,842,285 ms, 11.39% of the target), 7,442,000 writes and 29,768,000 verified reads. The process stopped before logging `final reopen verified`. The exact runtime and cause of interruption are unknown.
+
+The [runner](../examples/integration/mixed.zig) used the v1.0.7 library, updated a single row, checked the revision four times per write and paused 10 ms after each ten-write transaction. Across 163 checkpoints, all 162 intervals were 60.014–61.386 s. Median writes/s fell from 774.8 over the first 60 intervals to 721.3 over the last 60 (−6.9%). These paced rates do not measure peak throughput.
+
+A read-only inspection returned `ok` from `PRAGMA integrity_check`. The stored revision was 7,448,430, or 6,430 beyond the last logged write count. Writes between checkpoints can explain the gap, but the final revision could not be matched to a completion record. This run does not establish leak freedom or crash recovery. [Reproduction steps](reliability.md#sqlite-mixed-workload)
+
+## PostgreSQL single-read callbacks in v1.0.7
+
+Declare the first `withConnection` callback argument as [`*Pool.SingleRead`](usage.md#single-read-callbacks) to pipeline one bound SELECT and session cleanup with libpq 14+. FIFO admission and confirmed reset still apply. Existing `orm.Postgres` callbacks keep their multi-command behavior.
+
+| Workload | Workers | End-to-end p99 (ms) regular → SingleRead | Reduction | Pairs faster | Median paired saving (ms) | Reads/s |
+|---|---:|---:|---:|---:|---:|---:|
+| Bound echo | 4 | 0.757 → 0.482 | 36.3% | 12/12 | 0.284 | 7,875 → 12,900 |
+| Bound echo | 16 | 2.823 → 1.769 | 37.3% | 11/12 | 1.115 | 7,574 → 12,711 |
+| Primary key | 4 | 0.831 → 0.573 | 31.0% | 12/12 | 0.254 | 7,330 → 11,776 |
+| Primary key | 16 | 3.109 → 1.819 | 41.5% | 12/12 | 1.212 | 7,164 → 11,677 |
+
+Medians of 12 alternating pairs on local PostgreSQL 17.5 with four connections. Echo uses v1.0.6 as the regular baseline. Both primary-key paths use the same build and repeatedly read one hot key from 10,001 rows. All 2,304,000 calls completed without errors, rejections or reconnects. See [individual runs and reproduction steps](performance.md#single-read-callback-comparison).
+
+## PostgreSQL checkout in v1.0.6
+
+Managed `withConnection` calls can claim an idle connection directly when nobody is waiting. FIFO handoff and session cleanup still apply. With four workers, **checkout p99 fell 33.3% from 375 to 250 ns**.
+
+| API | Workers | End-to-end p99 (ms) v1.0.5 → v1.0.6 | Change | Reads/s |
+|---|---:|---:|---:|---:|
+| `withConnection` | 4 | 0.895 → 0.886 | -1.0% | 7,366 → 7,424 |
+| `withConnection` | 16 | 3.359 → 3.179 | -5.3% | 7,284 → 7,490 |
+| `pool.fetchAll` | 4 | 0.556 → 0.515 | -7.4% | 12,336 → 12,714 |
+| `pool.fetchAll` | 16 | 1.893 → 1.728 | -8.7% | 12,118 → 12,140 |
+
+Medians of 12 runs per build on local Docker with four connections. All 2,304,000 reads across both builds completed without errors, rejections or reconnects. Callback p99 was lower in only 5 of 12 pairs at each worker count. The earlier 0.5% increase has no confirmed cause. The unchanged `pool.fetchAll` path also varied. See [individual results and the pool-only control](performance.md#managed-callback-checkout).
+
+## Single PostgreSQL reads in v1.0.5
+
+For one bound SELECT, [`pool.fetchAll`](usage.md#postgresql-pool-reads) sends `DISCARD ALL` before waiting for the read response. FIFO admission and confirmed session reset still apply. This opt-in API requires libpq 14+. Existing `withConnection` callbacks keep their separate reset.
+
+| Database | Workers | End-to-end p99 (ms), v1.0.4 → new API | Change | Reads/s |
+|---|---:|---:|---:|---:|
+| PostgreSQL 17.5 | 4 | 0.682 → 0.452 | -33.8% | 8,076 → 13,586 |
+| PostgreSQL 17.5 | 16 | 2.702 → 1.844 | -31.8% | 7,944 → 12,932 |
+
+Medians of six runs per path on local Docker with four connections, comparing v1.0.4 `withConnection` against the new API. All 576,000 calls completed without errors, rejections or reconnects. See [raw results and the separate callback comparison](performance.md#postgresql-single-read-pipeline). In 12 separate four-worker pairs using the existing callback on both builds, p99 moved from 0.657 to 0.661 ms (+0.5%) and throughput from 8,604 to 8,770 reads/s.
+
+## PostgreSQL and MariaDB pool latency in v1.0.4
+
+Four connections served bound reads. End-to-end p99 includes FIFO checkout, query and session cleanup. Each figure is the median per build (four runs for PostgreSQL and six for MariaDB), alternating build order between pairs.
+
+| Database | Workers | p99 (ms) v1.0.3 → v1.0.4 | Change | Reads/s v1.0.3 → v1.0.4 |
+|---|---:|---:|---:|---:|
+| PostgreSQL 17.5 | 4 | 0.829 → 0.725 | -12.5% | 8,270 → 8,553 |
+| PostgreSQL 17.5 | 16 | 2.255 → 2.195 | -2.7% | 9,736 → 9,939 |
+| MariaDB 11.4.5 | 4 | 1.933 → 1.323 | -31.6% | 3,065 → 4,719 |
+| MariaDB 11.4.5 | 16 | 7.199 → 4.984 | -30.8% | 3,174 → 4,792 |
+
+PostgreSQL uses the simple query protocol for fixed commands including `DISCARD ALL`. MariaDB 11.4 pipelines preparation and execution for simple bound reads and saves one round trip when the database, character sets and collation match after reset. Across both builds, 960,000 local Docker reads completed without errors, rejections or reconnects. Production results may vary. See [phase timings and reproduction steps](performance.md#postgresql-and-mariadb-pool-latency).
+
+## MySQL pool latency in v1.0.3
+
+The pool still resets every MySQL 8 session. One check now verifies the database, character sets and collation together. The pool restores settings when they differ. FIFO admission and the single-use rule for reset acknowledgements under 1 ms are unchanged.
+
+| Workers | v1.0.2 p99 | Previous p99 | v1.0.3 p99 | Reduction vs previous | Previous reads/s | v1.0.3 reads/s |
+|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 3.06 ms | 2.66 ms | 1.69 ms | 36.3% | 2,836 | 3,678 |
+| 16 | 9.60 ms | 9.33 ms | 7.95 ms | 14.8% | 2,934 | 3,552 |
+
+Medians of six runs per build on MySQL 8.4.5 in local Docker with four connections. The previous build is `191b1a9`. At 16 workers, p99 for connection return fell from 1.35 to 1.01 ms. Results vary with server settings and workload. [Individual runs and reproduction steps](performance.md#mysql-session-reset)
+
+## Pool latency on 191b1a9
+
+With four workers and four connections, the queue is usually empty. In v1.0.2 the pool then discarded the server’s reset acknowledgement and probed again on the next checkout. The pool now checks local driver state and reuses an acknowledgement once if it is less than 1 ms old, even without a waiter. FIFO handoff, session reset and probing after 1 ms are unchanged.
+
+**Four workers.** Medians of six local Docker runs per build, 20,000 reads per run. End-to-end latency includes queueing through connection return.
+
+| Engine | v1.0.2 p99 (ms) | 191b1a9 p99 (ms) | Reduction | v1.0.2 reads/s | 191b1a9 reads/s |
+|:---|---:|---:|---:|---:|---:|
+| PostgreSQL 17.5 | 1.146 | 0.814 | 29.0% | 5,732 | 8,246 |
+| MySQL 8.4.5 | 1.938 | 1.673 | 13.7% | 3,328 | 3,940 |
+| MariaDB 11.4.5 | 2.981 | 1.889 | 36.6% | 2,498 | 3,106 |
+
+**Sixteen workers.** Across seven runs of 32,000 reads per build, median p99 went from 2.744 to 2.655 ms on PostgreSQL, 9.51 to 13.63 ms on MySQL and 14.47 to 10.20 ms on MariaDB. In a separate 12-run check per build, MySQL p99 also rose from 6.72 to 7.26 ms. The shorter mixed sweep also showed a higher four-worker p99 on MariaDB. [Individual runs, phase percentiles and reproduction steps](performance.md#immediate-reuse-and-fifo)
+
+## FIFO pool latency in v1.0.2
+
+With 16 workers sharing four connections, each extra server probe delays callers further down the queue. When a queued caller receives a connection less than 1 ms after a successful session reset, the pool checks local driver state and avoids one redundant round trip. FIFO ordering and session resets remain in place. Idle connections and handoffs taking 1 ms or longer still get a server probe.
+
+| Database | v1.0.1 p99 (ms) | v1.0.2 p99 (ms) | Reduction | v1.0.1 reads/s | v1.0.2 reads/s |
+|:---|---:|---:|---:|---:|---:|
+| PostgreSQL 17.5 | 9.19 | 4.20 | 54.3% | 4,566 | 6,926 |
+| MySQL 8.4.5 | 20.84 | 10.69 | 48.7% | 2,082 | 2,922 |
+| MariaDB 11.4.5 | 18.78 | 10.11 | 46.2% | 2,259 | 2,776 |
+
+Medians of three runs per version on local Docker, with 32,000 calls per run. Latency includes queueing through connection return. Reductions use unrounded values. At four workers, median p99 increased by 0.11–0.18 ms across the three engines. [Individual measurements and reproduction steps](performance.md#fifo-handoff-latency)
+
+A separate load test completed 210,000 reads without errors and 100,000 result-allocation checks per server engine.
+
+## v1.0.0 stability and performance
+
+**2,100,000 reads completed without errors** on in-memory SQLite. A separate test ran 1,000,000 cycles. After each cycle, the test found zero outstanding result allocations and zero open SQLite statements.
+
+| Workers | Reads | Errors | Reads/s | p50 (µs) | p95 (µs) | p99 (µs) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 100,000 | 0 | 399,355 | 2.21 | 3.63 | 5.75 |
+| 4 | 400,000 | 0 | 415,998 | 4.88 | 41.08 | 62.04 |
+| 16 | 1,600,000 | 0 | 143,166 | 66.38 | 365.25 | 599.92 |
+
+One run on Apple M5 Pro, macOS 26.7.3, Zig 0.17.1, ReleaseSafe, with other builds and tests running concurrently. Each worker executed 100,000 `SELECT ?` queries through a shared four-connection pool and checked each result. Measurements exclude disk and network I/O.
+
+All 48 Debug tests passed. The SQLite text binding fuzz target completed 10,005 runs without failure. [Reproduce the measurements](https://github.com/companyjupiter/zig-orm/releases/tag/v1.0.0) · [All 8 release jobs passed](https://github.com/companyjupiter/zig-orm/actions/runs/50196040974)
+
+## v1.0.1 connection pool results
+
+The pool now reserves returned connections for the oldest queued caller. In a 16-worker MariaDB stress test with a 100 ms admission deadline, **rejections fell from 391 to zero in 16,000 attempts**. End-to-end p99 fell from 100.22 ms to 11.04 ms. The earlier failure under the 10-second deadline had no recorded error type, so its cause remains unknown.
+
+At the normal 10-second deadline with 16 MariaDB workers, maximum latency fell from 7.50 seconds to 42.17 ms while p99 increased from 3.24 ms to 10.34 ms.
+
+The separate runs below used the default benchmark deadline of 10 seconds. All 2,100,000 SQLite reads and 210,000 reads per server engine succeeded. Each server also passed 100,000 additional reads with zero outstanding Zig result bytes after each read. All three recovered on the next checkout after a forced disconnect without replaying interrupted work.
+
+| Database | Workers | Reads/s | p50 (µs) | p95 (µs) | p99 (µs) | Max (ms) |
+|:---|---:|---:|---:|---:|---:|---:|
+| SQLite | 1 | 426,032 | 2.13 | 3.13 | 5.50 | 0.11 |
+| SQLite | 4 | 465,887 | 4.67 | 38.46 | 58.83 | 1.35 |
+| SQLite | 16 | 140,957 | 107.54 | 165.50 | 204.58 | 14.07 |
+| PostgreSQL 17.5 | 1 | 1,700 | 548.00 | 827.00 | 1,475.96 | 18.13 |
+| PostgreSQL 17.5 | 4 | 5,392 | 708.88 | 922.38 | 1,198.67 | 9.18 |
+| PostgreSQL 17.5 | 16 | 4,890 | 3,102.46 | 3,948.38 | 6,277.71 | 81.58 |
+| MySQL 8.4.5 | 1 | 1,085 | 825.29 | 1,359.00 | 2,157.67 | 15.69 |
+| MySQL 8.4.5 | 4 | 2,244 | 1,722.96 | 2,346.00 | 3,447.29 | 20.69 |
+| MySQL 8.4.5 | 16 | 2,144 | 7,101.46 | 9,601.50 | 17,541.50 | 51.24 |
+| MariaDB 11.4.5 | 1 | 721 | 1,216.75 | 2,388.04 | 3,986.46 | 25.19 |
+| MariaDB 11.4.5 | 4 | 2,476 | 1,506.96 | 2,064.17 | 2,772.63 | 36.51 |
+| MariaDB 11.4.5 | 16 | 3,040 | 4,859.92 | 7,235.79 | 10,336.25 | 42.17 |
+
+Four pooled connections served queries returning one bound parameter. Each worker ran 100,000 reads on in-memory SQLite or 10,000 on a server. Latencies include pool wait and result validation. Server timings also include local TCP traffic and session reset. FIFO handoff can reduce extreme waits while increasing latency for other callers.
+
+Apple M5 Pro · macOS 26.7.3 · Docker Engine 29.4.0 · Zig 0.17.1 ReleaseSafe · one run per configuration. [Server methodology](performance.md#server-pool-load) · [Reproduce contention](performance.md#pool-contention-regression)
+
+[Pool disconnect sweep](performance.md#pool-disconnect-sweep) measures recovery and tail latency after interrupting 1% of leased sockets across three servers.

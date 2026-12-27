@@ -18,7 +18,7 @@
 
 시스템 libpq가 있으면 `zig build -Dpostgres=true`로 빌드하세요. 필요한 경우 `-Dpq-lib=/절대경로/lib`를 추가하세요. `sh examples/check-postgres.sh`는 임시 Docker 컨테이너에서 [예제](../examples/integration/postgres.zig)를 검증한 뒤 컨테이너를 삭제합니다.
 
-`orm.Postgres.open(conninfo)`로 연결하고 `.postgres` 쿼리를 `run` 또는 `query`에 전달하세요. BIGINT, DOUBLE PRECISION, BOOLEAN, TEXT와 각 타입의 NULL을 지원하며 VARCHAR도 읽습니다. 문자열 안의 0 바이트는 거부합니다. libpq가 결과 전체를 메모리에 보관하므로 커서를 닫기 전에 필요한 문자열을 복사하세요. fetchInto는 현재 SQLite 전용입니다.
+`orm.Postgres.open(conninfo)`로 연결하고 `.postgres` 쿼리를 `run` 또는 `query`에 전달하세요. BIGINT, DOUBLE PRECISION, BOOLEAN, TEXT와 각 타입의 NULL을 지원하며 VARCHAR도 읽습니다. 문자열 안의 0 바이트는 거부합니다. libpq가 결과 전체를 메모리에 보관하므로 커서를 닫기 전에 필요한 문자열을 복사하세요. 직접 준비한 버퍼로 읽으려면 `fetchInto`를 사용하세요.
 
 PostgreSQL에서도 `try db.transaction(context, callback)`을 사용할 수 있습니다. 중첩 호출은 `NestedTransaction`으로 거부합니다. 콜백에서 SQL 오류를 잡아도 서버의 트랜잭션이 실패 상태라면 롤백하고 `TransactionAborted`를 반환합니다. 커밋 중 연결이 끊겨 `CommitOutcomeUnknown`이 발생하면 재시도 전에 저장 여부를 확인하세요. 예제에서 커밋 시점의 제약 조건 위반도 검증합니다.
 
@@ -119,3 +119,32 @@ SQLite, PostgreSQL, DuckDB에서 `Stock.onConflictMany(d, batch.len, &.{ .shop, 
 ### MySQL과 MariaDB의 일괄 갱신
 
 [재고 예제](../examples/integration/upsert.zig)에서 `Stock.onDuplicateMany(d, batch.len, &.{.qty})`는 기본 키나 고유 키가 충돌하면 입력 행마다 해당 수량을 반영합니다. MySQL 8.4는 행 별칭, MariaDB 11.4는 VALUES를 사용하므로 서버에 맞는 방언을 선택하세요. 예제 연결에서 기존 행 하나를 변경하면 영향받은 행 수는 2로 계산됩니다.
+
+### 조회와 쓰기 규칙
+
+SQLite의 `run`과 `prepareWrite`는 삽입 직후에도 테이블이나 인덱스를 생성하면 변경 행 수로 0을 반환합니다. 트리거가 별도로 쓴 행은 집계에서 제외합니다. [SQLite 통합 테스트](../examples/integration/users.zig)에서 두 반환값을 확인할 수 있습니다.
+
+SQLite, PostgreSQL, DuckDB, MySQL, MariaDB에서 사용자 정의 SQL 문장에 NUL 바이트가 포함되면 `error.InvalidSql`을 반환합니다. MySQL과 MariaDB에서는 exec에 전달한 SQL 주석 안의 NUL도 거부합니다. Connector/C로 바인딩한 바이너리 값에는 0 바이트를 사용할 수 있습니다. [회귀 예제](../examples/integration/plan_text.zig)는 DELETE의 WHERE 조건이 잘려 전체 행이 삭제되는 문제를 검증합니다. 이 검사는 SQL 문장에 적용되며 데이터는 매개변수로 전달하세요.
+
+SQLite 사용자 정의 쿼리에는 문장 하나만 넣으세요. 이전에는 첫 문장만 실행하고 뒤의 명령을 무시할 수 있었습니다. 이제 추가 명령이 있으면 첫 문장을 실행하기 전에 `error.MultipleStatements`를 반환합니다. 관련 쓰기 작업은 트랜잭션 안에서 각각 바인딩하고, `db.exec`는 신뢰할 수 있는 스크립트에만 사용하세요. [SQLite 통합 테스트](../examples/integration/users.zig)에서 확인할 수 있습니다.
+
+- 모델은 정수, `f64`, `bool`, `[]const u8`, enum, `orm.Uuid`, `orm.Date`, `orm.Timestamp`, `orm.Decimal(p, s)`, `orm.Json`, `orm.Blob`, 사용자 정의 타입과 각 타입의 옵셔널을 지원합니다. 컬럼 대응과 한계는 [필드 타입](usage.md#field-types)을 확인하세요. 서버 DB에서 `i64`, `f64`, `bool`, 문자열 외의 타입은 3.6부터 쓸 수 있습니다. 삽입은 필드 선언 순서대로, 수정은 새 값 다음에 조건 값을 전달합니다. 조건에 맞는 모든 행이 수정·삭제될 수 있습니다.
+- 외부 입력은 파라미터로 바인딩하세요. `exec`에는 신뢰할 수 있는 SQL만 전달하세요. 조회한 문자열을 보관하려면 다음 행으로 넘어가거나 커서를 닫기 전에 복사하세요.
+- 모델과 실제 DB가 일치하는지 확인하려면 `db.checkColumns(Users)`를 실행하세요. 컬럼 이름, 선언 타입, NULL 허용 여부를 검사합니다. 키와 인덱스, 고유성은 별도로 확인하세요.
+- SQLite에서 문자열 리터럴은 작은따옴표로 감싸세요. [오류 처리와 호환성 변경](errors.md)을 확인하세요.
+
+`try Users.exists(db, .sqlite, .{ .filters = &.{.{ .field = .id }} }, .{id})`로 일치하는 행이 있는지 확인합니다. [공통 예제](../examples/integration/joins.zig)는 NULL 조건과 ID를 조합합니다. count처럼 정렬과 페이지 제한은 무시하며 상수 하나만 LIMIT 1로 조회한 뒤 커서를 닫습니다. 이후 별도 쓰기 작업의 일관성은 제약 조건이나 트랜잭션으로 보장하세요.
+
+[checkedSelect 예제](../examples/integration/joins.zig)에서 `IN (?, ?)`, `BETWEEN ? AND ?`, `LIKE ?`를 조합할 수 있습니다. 제외 조건은 `NOT IN`, `NOT BETWEEN`, `NOT LIKE` 또는 필터의 `.negate = true`로 지정합니다. NULL인 행도 포함하려면 `OR bio IS NULL`처럼 명시하세요. 물음표마다 왼쪽부터 값을 하나씩 전달하세요. 예를 들어 `id IN (?, ?) AND name LIKE ?`에는 `.{ 1, 2, "A%" }`을 전달합니다.
+
+[커서 페이지 조회](../examples/integration/joins.zig)는 find에 정렬과 개수 제한을 설정하고 두 번째 페이지부터 `.bind_after = true`를 지정합니다. 필터 값, 이전 페이지의 마지막 정렬값, 보조 정렬값이 있다면 그 값, 실행 시 지정하는 개수 제한 순으로 전달하세요. NULL을 허용하지 않고 조합이 고유한 정렬 키를 선택하세요. offset과 함께 사용할 수 없습니다.
+
+[낙관적 잠금 예제](../examples/integration/versioned.zig)의 `Docs.updateVersioned(d, &.{.title}, &.{.id}, .revision)`에 새 제목, ID, 예상 버전을 순서대로 전달하세요. 일치하면 같은 SQL 문장에서 i64 버전을 1 증가시킵니다. 고유 키를 사용하고 모든 쓰기 경로에서 동일한 버전 규칙을 따르세요. 변경 행이 0개이면 행이 없거나 버전이 다르거나 i64 최댓값에 도달한 경우입니다.
+
+삭제 시에도 버전을 확인하려면 `Docs.deleteVersioned(d, &.{.id}, .revision)`에 `.{ id, expected_revision }`을 전달하세요. [예제](../examples/integration/versioned.zig)는 이전 버전의 삭제 요청을 거부하고 현재 버전만 삭제합니다. 변경 행이 0개이면 키 또는 버전이 일치하지 않은 경우입니다. 다른 레코드에 같은 키와 버전 조합을 재사용하지 마세요.
+
+SQLite, PostgreSQL, MySQL, MariaDB 트랜잭션 안에서 `try tx.savepoint("optional_step", context, callback)`으로 일부 작업만 롤백할 수 있습니다. [예제](../examples/integration/savepoints.zig)는 실패한 작업만 취소하고 나머지를 커밋합니다. 외부 트랜잭션이 롤백되면 성공한 작업도 취소됩니다. 서로 다른 이름을 사용하고 암묵적 커밋을 피하며 정리 오류는 상위로 전달하세요.
+
+[런타임 검색](developer.md#runtime-filters)에서 페이지 크기, 오프셋, 커서 값을 실행 시 전달할 수 있습니다. 옵셔널 필터 값을 먼저 모두 넣고 설정에 따라 커서 값, 페이지 크기, 오프셋을 차례로 전달하세요. null은 해당 필터만 생략합니다.
+
+`Books.findDistinct(d, &.{.author_id}, options)` 또는 [SELECT DISTINCT](../examples/integration/joins.zig)로 페이지를 나누기 전에 선택한 컬럼 조합의 중복을 제거합니다. 정렬에는 조회하는 컬럼만 사용하세요. `Books.countDistinct(d, &.{.author_id}, options)`는 페이지 제한을 무시하고 NULL도 한 행으로 포함해 고유한 결과 수를 셉니다.
