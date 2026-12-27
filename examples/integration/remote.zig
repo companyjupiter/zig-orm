@@ -1,7 +1,15 @@
 const std = @import("std");
 const orm = @import("orm");
+const Types = @import("types.zig");
 pub fn main(init: std.process.Init) !void {
     const env = init.environ_map;
+    if (env.contains("ORM_DDL")) {
+        // The native clients run no DDL, so the script creates this table.
+        inline for (.{ orm.Dialect.postgres, orm.Dialect.mysql, orm.Dialect.mariadb }) |engine|
+            if (std.mem.eql(u8, env.get("ORM_ENGINE") orelse return error.MissingOrmEngine, @tagName(engine)))
+                return std.Io.File.stdout().writeStreamingAll(init.io, Types.Every.createTable(engine, .{}).sql);
+        return error.InvalidEngine;
+    }
     const ca_file = env.get("ORM_CA") orelse return error.MissingOrmCa;
     const cfg: orm.Native.Config = .{
         .io = init.io,
@@ -75,6 +83,7 @@ fn verify(comptime d: orm.Dialect, c: orm.Native.Config, wrong_ca: []const u8, t
         try std.testing.expectEqual(42, (try db.fetchInto(Id, .{42}, &ids, &.{}))[0].id);
         try std.testing.expectEqualStrings("hello", (try db.fetchInto(P, .{42}, &rows, &text))[0].name);
     }
+    if (d == .postgres) try Types.verifyInto(db, d);
     // Once a result cannot be fully consumed, the next call must not read
     // the tail of the old response as a new result.
     try std.testing.expectError(error.TextBufferTooSmall, db.fetchInto(P, .{42}, &rows, text[0..1]));

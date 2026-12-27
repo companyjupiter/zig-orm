@@ -70,7 +70,7 @@ for i in $(seq 1 90); do
  if [ "$(docker inspect -f '{{.State.Running}}' "$db")" != true ]; then exit 1; fi
  sleep 1
 done
-sql="CREATE TABLE native_items(id BIGINT PRIMARY KEY,name VARCHAR(128)); INSERT INTO native_items VALUES(42,'hello');"
+sql="CREATE TABLE native_items(id BIGINT PRIMARY KEY,name VARCHAR(128)); INSERT INTO native_items VALUES(42,'hello'); $(ORM_DDL=1 "$binary");"
 if [ "$engine" = postgres ]; then
  docker exec "$db" psql -U fixture -v ON_ERROR_STOP=1 -c "$sql"
 else

@@ -27,6 +27,7 @@ pub const Model = @import("model.zig").Model;
 test {
     _ = @import("tests.zig");
     _ = @import("type_tests.zig");
+    _ = @import("pg_codec.zig");
 }
 pub const Postgres = @import("postgres.zig");
 pub const MySql = @import("mysql.zig");

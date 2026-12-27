@@ -3,6 +3,9 @@ const std = @import("std");
 const Db = @This();
 const Observer = @import("telemetry.zig");
 const Diagnostic = @import("diagnostic.zig");
+const codec = @import("pg_codec.zig");
+const field_types = @import("types.zig");
+const scalar = field_types.scalar;
 const Conn = opaque {};
 const Result = opaque {};
 observer: ?*const Observer = null,
@@ -52,47 +55,31 @@ pub fn open(config: [:0]const u8) !Db {
 pub fn close(self: Db) void {
     PQfinish(self.handle);
 }
-fn Base(comptime T: type) type {
-    return if (@typeInfo(T) == .optional) @typeInfo(T).optional.child else T;
-}
-fn oid(comptime T: type) c_uint {
-    return switch (T) {
-        bool => 16,
-        i64 => 20,
-        f64 => 701,
-        []const u8 => 25,
-        else => @compileError("unsupported PostgreSQL type " ++ @typeName(T)),
-    };
+fn parameterTypes(comptime Args: type) [std.meta.fieldNames(Args).len]c_uint {
+    const fields = std.meta.fieldNames(Args);
+    var out: [fields.len]c_uint = undefined;
+    for (fields, &out) |name, *oid| oid.* = codec.parameterOid(scalar(@FieldType(Args, name)));
+    return out;
 }
 fn execute(self: Db, comptime P: type, args: P.Args, expected: c_int, prepared: ?[*:0]const u8, comptime pipeline: bool) !*Result {
     if (P.dialect != .postgres) @compileError("expected PostgreSQL plan");
     if (comptime std.mem.findScalar(u8, P.sql, 0) != null) return error.InvalidSql;
     const fields = comptime std.meta.fieldNames(P.Args);
     const n = fields.len;
-    var storage: [n][8]u8 = undefined;
+    var storage: codec.Slots(P.Args) = undefined;
     var values: [n]?[*]const u8 = @splat(null);
     var lengths: [n]c_int = @splat(0);
-    var types: [n]c_uint = undefined;
-    const formats: [n]c_int = @splat(1);
+    const types = comptime parameterTypes(P.Args);
+    var formats: [n]c_int = undefined;
     inline for (fields, 0..) |name, i| {
-        const T = Base(@FieldType(P.Args, name));
-        types[i] = oid(if (T == u32) i64 else T);
+        const T = scalar(@FieldType(P.Args, name));
+        formats[i] = comptime codec.parameterFormat(T);
         const v: ?T = @field(args, name);
         if (v) |value| {
-            if (T == []const u8) {
-                if (std.mem.findScalar(u8, value, 0) != null) return error.InvalidText;
-                lengths[i] = std.math.cast(c_int, value.len) orelse return error.TextTooLong;
-                values[i] = if (value.len == 0) "" else value.ptr;
-            } else {
-                if (T == bool) {
-                    storage[i][0] = @intFromBool(value);
-                } else {
-                    const bits: u64 = if (T == u32) value else @bitCast(value);
-                    std.mem.writeInt(u64, &storage[i], bits, .big);
-                }
-                lengths[i] = if (T == bool) 1 else 8;
-                values[i] = &storage[i];
-            }
+            const bytes = try codec.encode(T, value, &storage[i]);
+            lengths[i] = std.math.cast(c_int, bytes.len) orelse return error.TextTooLong;
+            // A null pointer would mean SQL NULL.
+            values[i] = if (bytes.len == 0) "" else bytes.ptr;
         }
     }
     if (pipeline) {
@@ -198,17 +185,18 @@ fn resultCursor(comptime P: type, result: *Result) !Cursor(P.Row) {
     errdefer PQclear(result);
     const fields = comptime std.meta.fieldNames(P.Row);
     if (PQnfields(result) != fields.len) return error.ColumnCount;
+    var oids: [fields.len]c_uint = undefined;
     inline for (fields, 0..) |field, i| {
-        const T = Base(@FieldType(P.Row, field));
-        const actual = PQftype(result, i);
-        if (actual != oid(T) and !(T == []const u8 and actual == 1043)) return error.ColumnType;
+        oids[i] = PQftype(result, i);
+        if (!codec.accepts(scalar(@FieldType(P.Row, field)), oids[i])) return error.ColumnType;
     }
-    return .{ .result = result };
+    return .{ .result = result, .oids = oids };
 }
 pub fn Cursor(comptime Row: type) type {
     return struct {
         timer: ?Observer.Timer = null,
         result: *Result,
+        oids: [std.meta.fieldNames(Row).len]c_uint,
         index: c_int = 0,
         done: bool = false,
         pub fn remainingRows(self: *const @This()) usize {
@@ -234,12 +222,8 @@ pub fn Cursor(comptime Row: type) type {
                     @field(row, name) = null;
                 } else {
                     const bytes = PQgetvalue(self.result, self.index, i)[0..@intCast(PQgetlength(self.result, self.index, i))];
-                    @field(row, name) = switch (Base(T)) {
-                        []const u8 => bytes,
-                        bool => if (bytes.len == 1) bytes[0] != 0 else return error.ColumnType,
-                        i64, f64 => if (bytes.len == 8) @as(Base(T), @bitCast(std.mem.readInt(u64, bytes[0..8], .big))) else return error.ColumnType,
-                        else => unreachable,
-                    };
+                    const F = scalar(T);
+                    @field(row, name) = try field_types.decode(F, try codec.read(F, self.oids[i], bytes));
                 }
             }
             self.index += 1;
@@ -326,9 +310,10 @@ pub fn checkColumns(self: Db, comptime Model: type) !void {
         pub const Args = @Tuple(&.{[]const u8});
         pub const Row = struct { name: []const u8, decl: []const u8, required: i64 };
         pub const sql: [:0]const u8 =
-            "SELECT attname::text, pg_catalog.format_type(atttypid,atttypmod), " ++
+            // Name native enums by kind. Their labels are not compared.
+            "SELECT attname::text, CASE WHEN typtype = 'e' THEN 'enum' ELSE pg_catalog.format_type(atttypid,atttypmod) END, " ++
             "CASE WHEN attnotnull THEN 1 ELSE 0 END::bigint " ++
-            "FROM pg_catalog.pg_attribute " ++
+            "FROM pg_catalog.pg_attribute JOIN pg_catalog.pg_type t ON t.oid = atttypid " ++
             "WHERE attrelid = pg_catalog.to_regclass(pg_catalog.quote_ident($1)) " ++
             "AND attnum > 0 AND NOT attisdropped AND attgenerated = ''";
     };
@@ -356,11 +341,7 @@ pub fn prepareRead(self: Db, comptime P: type) !PreparedRead(P) {
     if (comptime P.dialect != .postgres or !std.mem.startsWith(u8, P.sql, "SELECT ")) @compileError("expected PostgreSQL SELECT");
     if (comptime std.mem.findScalar(u8, P.sql, 0) != null) return error.InvalidSql;
     const fields = comptime std.meta.fieldNames(P.Args);
-    var types: [fields.len]c_uint = undefined;
-    inline for (fields, 0..) |field, i| {
-        const T = Base(@FieldType(P.Args, field));
-        types[i] = oid(if (T == u32) i64 else T);
-    }
+    const types = comptime parameterTypes(P.Args);
     var stmt = PreparedRead(P){ .db = self };
     const name = try std.fmt.bufPrintSentinel(&stmt.name, "zig_orm_{d}", .{serial.fetchAdd(1, .monotonic)}, 0);
     PQclear(try self.checked(PQprepare(self.handle, name.ptr, P.sql.ptr, fields.len, &types), 1));

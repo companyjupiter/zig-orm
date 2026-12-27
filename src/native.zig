@@ -6,38 +6,33 @@ const Writer = Io.Writer;
 const orm = @import("root.zig");
 
 const common = @import("native_common.zig");
-const scalar = @import("types.zig").scalar;
-fn oid(comptime T: type) u32 {
-    return switch (scalar(T)) {
-        i64 => 20,
-        f64 => 701,
-        bool => 16,
-        []const u8 => 25,
-        else => @compileError("unsupported native PostgreSQL type"),
-    };
-}
+const codec = @import("pg_codec.zig");
+const types = @import("types.zig");
+const scalar = types.scalar;
 fn put(w: *Writer, v: anytype) !void {
     const T = @TypeOf(v);
     if (@typeInfo(T) == .optional) {
         if (v) |value| return put(w, value);
         return w.writeInt(i32, -1, .big);
     }
-    switch (T) {
-        i64, f64 => {
-            try w.writeInt(u32, 8, .big);
-            try w.writeInt(u64, @bitCast(v), .big);
-        },
-        bool => {
-            try w.writeInt(u32, 1, .big);
-            try w.writeByte(@intFromBool(v));
-        },
-        []const u8 => {
-            if (v.len > std.math.maxInt(i32)) return error.ParameterTooLarge;
-            try w.writeInt(u32, @intCast(v.len), .big);
-            try w.writeAll(v);
-        },
-        else => @compileError("unsupported native PostgreSQL argument"),
+    var slot: codec.Slot(T) = undefined;
+    const bytes = try codec.encode(T, v, &slot);
+    if (bytes.len > std.math.maxInt(i32)) return error.ParameterTooLarge;
+    try w.writeInt(u32, @intCast(bytes.len), .big);
+    try w.writeAll(bytes);
+}
+/// Read one value. Slices move to caller storage, everything else is decoded in place.
+fn take(r: *Reader, comptime T: type, id: u32, n: usize, text: *[]u8) !T {
+    if (comptime types.holdsSlice(T)) {
+        if (n > text.len) return error.TextBufferTooSmall;
+        const dest = text.*[0..n];
+        try r.readSliceAll(dest);
+        text.* = text.*[n..];
+        return types.decode(T, try codec.read(T, id, dest));
     }
+    // Longer than any valid value of these types.
+    if (n > r.buffer.len) return error.ColumnType;
+    return types.decode(T, try codec.read(T, id, try r.take(n)));
 }
 fn frame(w: *Writer, kind: u8, data: []const u8) !void {
     if (kind != 0) try w.writeByte(kind);
@@ -51,32 +46,37 @@ fn packet(r: *Reader) !struct { tag: u8, len: usize } {
     if (tag == 'E') return error.ServerError;
     return .{ .tag = tag, .len = n - 4 };
 }
-fn description(r: *Reader, comptime Row: type, len: usize) !void {
+fn Oids(comptime Row: type) type {
+    return [std.meta.fieldNames(Row).len]u32;
+}
+fn description(r: *Reader, comptime Row: type, len: usize) !Oids(Row) {
     const fields = comptime std.meta.fieldNames(Row);
     if (len < 2) return error.InvalidPacket;
     if (try r.takeInt(u16, .big) != fields.len) return error.ColumnCount;
     var consumed: usize = 2;
-    inline for (fields) |name| {
+    var oids: Oids(Row) = undefined;
+    inline for (fields, 0..) |name, i| {
         if (len - consumed < 19) return error.InvalidPacket;
         const label = try r.takeSentinel(0);
         if (label.len > len - consumed - 19) return error.InvalidPacket;
         consumed += label.len + 19;
         try r.discardAll(6);
         const id = try r.takeInt(u32, .big);
-        const expected = oid(@FieldType(Row, name));
-        if (id != expected and !(expected == 25 and (id == 1043 or id == 1042))) return error.ColumnType;
+        if (!codec.accepts(scalar(@FieldType(Row, name)), id)) return error.ColumnType;
+        oids[i] = id;
         try r.discardAll(6);
         if (try r.takeInt(u16, .big) != 1) return error.InvalidPacket;
     }
     if (consumed != len) return error.InvalidPacket;
+    return oids;
 }
-fn dataRow(r: *Reader, comptime Row: type, len: usize, text: *[]u8) !Row {
+fn dataRow(r: *Reader, comptime Row: type, oids: Oids(Row), len: usize, text: *[]u8) !Row {
     const fields = comptime std.meta.fieldNames(Row);
     if (len < 2) return error.InvalidPacket;
     if (try r.takeInt(u16, .big) != fields.len) return error.ColumnCount;
     var row: Row = undefined;
     var consumed: usize = 2;
-    inline for (fields) |name| {
+    inline for (fields, 0..) |name, i| {
         const T = @FieldType(Row, name);
         if (len - consumed < 4) return error.InvalidPacket;
         const size = try r.takeInt(i32, .big);
@@ -89,22 +89,7 @@ fn dataRow(r: *Reader, comptime Row: type, len: usize, text: *[]u8) !Row {
             const n: usize = @intCast(size);
             consumed += n;
             if (consumed > len) return error.InvalidPacket;
-            @field(row, name) = switch (scalar(T)) {
-                i64, f64 => if (n == 8) @as(scalar(T), @bitCast(try r.takeInt(u64, .big))) else return error.ColumnType,
-                bool => if (n == 1) switch (try r.takeByte()) {
-                    0 => false,
-                    1 => true,
-                    else => return error.ColumnType,
-                } else return error.ColumnType,
-                []const u8 => blk: {
-                    if (n > text.len) return error.TextBufferTooSmall;
-                    const dest = text.*[0..n];
-                    try r.readSliceAll(dest);
-                    text.* = text.*[n..];
-                    break :blk dest;
-                },
-                else => @compileError("unsupported native row type"),
-            };
+            @field(row, name) = try take(r, scalar(T), oids[i], n, text);
         }
     }
     if (consumed != len) return error.InvalidPacket;
@@ -165,20 +150,20 @@ pub const Postgres = struct {
         try execute(w, P, args, true);
         var count: usize = 0;
         var remaining = text;
-        var described = false;
+        var described: ?Oids(P.Row) = null;
         var complete = false;
         while (true) {
             const p = try packet(r);
             switch (p.tag) {
                 '1', '2', 'N', 'S' => try r.discardAll(p.len),
                 'T' => {
-                    try description(r, P.Row, p.len);
-                    described = true;
+                    described = try description(r, P.Row, p.len);
                 },
                 'D' => {
-                    if (!described or complete) return error.InvalidPacket;
+                    const oids = described orelse return error.InvalidPacket;
+                    if (complete) return error.InvalidPacket;
                     if (count == rows.len) return error.RowBufferTooSmall;
-                    rows[count] = try dataRow(r, P.Row, p.len, &remaining);
+                    rows[count] = try dataRow(r, P.Row, oids, p.len, &remaining);
                     count += 1;
                 },
                 'C' => {
@@ -186,7 +171,7 @@ pub const Postgres = struct {
                     complete = true;
                 },
                 'Z' => {
-                    if (!described or !complete or p.len != 1 or try r.takeByte() != @as(u8, if (tx) 'T' else 'I')) return error.InvalidPacket;
+                    if (described == null or !complete or p.len != 1 or try r.takeByte() != @as(u8, if (tx) 'T' else 'I')) return error.InvalidPacket;
                     return rows[0..count];
                 },
                 else => return error.InvalidPacket,
@@ -202,10 +187,13 @@ pub const Postgres = struct {
         try msg.writeAll(P.sql);
         try msg.writeByte(0);
         try msg.writeInt(u16, fields.len, .big);
-        inline for (fields) |name| try msg.writeInt(u32, oid(@FieldType(P.Args, name)), .big);
+        inline for (fields) |name| try msg.writeInt(u32, codec.parameterOid(scalar(@FieldType(P.Args, name))), .big);
         try frame(w, 'P', msg.buffered());
         msg.end = 0;
-        try msg.writeAll("\x00\x00\x00\x01\x00\x01");
+        // Unnamed portal and statement, then one format per parameter.
+        try msg.writeAll("\x00\x00");
+        try msg.writeInt(u16, fields.len, .big);
+        inline for (fields) |name| try msg.writeInt(u16, codec.parameterFormat(scalar(@FieldType(P.Args, name))), .big);
         try msg.writeInt(u16, fields.len, .big);
         inline for (fields) |name| try put(&msg, @field(args, name));
         try msg.writeAll("\x00\x01\x00\x01");
@@ -261,7 +249,7 @@ test "reject malformed wire lengths and unexpected null" {
     var b: [0]u8 = .{};
     var text: []u8 = &b;
     r = Reader.fixed("\x00\x01\xff\xff\xff\xff");
-    try std.testing.expectError(error.UnexpectedNull, dataRow(&r, struct { id: i64 }, 6, &text));
+    try std.testing.expectError(error.UnexpectedNull, dataRow(&r, struct { id: i64 }, .{20}, 6, &text));
 }
 pub const MySql = @import("native_mysql.zig");
 
@@ -454,7 +442,7 @@ test "PostgreSQL does not read a field header past a short frame" {
     const Row = struct { id: ?i64 };
     var r = Reader.fixed("\x00\x01\xff\xff\xff\xff");
     var text: []u8 = &.{};
-    try std.testing.expectError(error.InvalidPacket, dataRow(&r, Row, 2, &text));
+    try std.testing.expectError(error.InvalidPacket, dataRow(&r, Row, .{20}, 2, &text));
     try std.testing.expectEqual(4, r.bufferedLen());
 
     var desc = Reader.fixed("\x00\x01next");

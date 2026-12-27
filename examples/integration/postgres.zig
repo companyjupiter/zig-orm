@@ -79,6 +79,8 @@ pub fn main(init: std.process.Init) !void {
     var diagnostic: orm.Diagnostic = .{};
     db.diagnostic = &diagnostic;
     try @import("joins.zig").verify(db, init.gpa, .postgres);
+    try @import("types.zig").verify(db, init.gpa, .postgres);
+    try legacy(db);
     try @import("server.zig").bench(init.io, db, .postgres);
     if (init.environ_map.get("ORM_ITERATIONS") != null) try @import("load.zig").run(init, orm.Postgres, config, .postgres);
     try std.testing.expectError(error.NoVisibleColumns, db.checkColumns(Users));
@@ -127,6 +129,60 @@ pub fn main(init: std.process.Init) !void {
     try std.testing.expectEqual(1, try db.run(Users.delete(.postgres, .id), .{3}));
     try @import("retry.zig").verify(db, "DO $$ BEGIN RAISE EXCEPTION 'serialization fixture' USING ERRCODE = '40001'; END $$");
     std.debug.print("PostgreSQL CRUD and transactions passed\n", .{});
+}
+
+/// A table the ORM did not create, read and written without casts.
+fn legacy(db: orm.Postgres) !void {
+    const t = std.testing;
+    inline for (.{
+        "SET TIME ZONE 'Asia/Seoul'",
+        "CREATE TYPE pg_temp.mood AS ENUM ('happy', 'sad', 'later')",
+        "CREATE TEMP TABLE legacy(id serial PRIMARY KEY, at timestamptz(6) NOT NULL, local_at timestamp NOT NULL, uid uuid NOT NULL, amount numeric(10,2) NOT NULL, meta json NOT NULL, mood pg_temp.mood NOT NULL)",
+    }) |text| _ = try db.run(Statement(text, void), .{});
+    const Mood = enum { happy, sad };
+    const Legacy = orm.Model("legacy", struct { id: i64, at: orm.Timestamp, local_at: orm.Timestamp, uid: orm.Uuid, amount: orm.Decimal(10, 2), meta: orm.Json, mood: Mood });
+    try db.checkColumns(Legacy);
+    const at: orm.Timestamp = .{ .unix_micros = 1_750_000_000_123_456 };
+    const uid: orm.Uuid = "0123456789abcdef".*;
+    _ = try db.run(Legacy.insert(.postgres), .{ 1, at, at, uid, .{ .unscaled = -1234 }, .{ .text = "{ \"a\":1}" }, .sad });
+    {
+        const Get = Legacy.find(.postgres, std.enums.values(Legacy.Field), .{ .filters = &.{ .{ .field = .mood }, .{ .field = .local_at }, .{ .field = .at } } });
+        var rows = try db.query(Get, .{ .sad, at, at });
+        defer rows.close();
+        const row = (try rows.next()).?;
+        try t.expectEqual(at, row.at);
+        try t.expectEqual(at, row.local_at);
+        try t.expectEqual(uid, row.uid);
+        try t.expectEqual(-1234, row.amount.unscaled);
+        try t.expectEqualStrings("{ \"a\":1}", row.meta.text);
+        try t.expectEqual(Mood.sad, row.mood);
+    }
+    // Both columns must hold the same UTC instant despite the session time zone.
+    const Epochs = Statement("SELECT (extract(epoch from at) * 1000000)::bigint AS a, (extract(epoch from local_at) * 1000000)::bigint AS b FROM legacy", struct { a: i64, b: i64 });
+    {
+        var rows = try db.query(Epochs, .{});
+        defer rows.close();
+        const row = (try rows.next()).?;
+        try t.expectEqual(at.unix_micros, row.a);
+        try t.expectEqual(at.unix_micros, row.b);
+    }
+    _ = try db.run(Statement("UPDATE legacy SET mood = 'later'", void), .{});
+    {
+        var rows = try db.query(Legacy.select(.postgres, &.{.mood}, .id), .{1});
+        defer rows.close();
+        try t.expectError(error.InvalidEnum, rows.next());
+    }
+    // An unknown label ends only its cursor.
+    try t.expect(db.healthy());
+    _ = try db.run(Statement("SET TIME ZONE DEFAULT", void), .{});
+}
+fn Statement(comptime text: [:0]const u8, comptime Result: type) type {
+    return struct {
+        pub const dialect = orm.Dialect.postgres;
+        pub const Args = @Tuple(&.{});
+        pub const Row = Result;
+        pub const sql = text;
+    };
 }
 
 fn add(db: orm.Postgres, name: []const u8) !void {

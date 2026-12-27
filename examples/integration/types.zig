@@ -156,6 +156,23 @@ pub fn verify(db: anytype, gpa: std.mem.Allocator, comptime d: orm.Dialect) !voi
     try only(db, Every.select(d, &.{.id}, .at), .{rows[0].at}, 1);
     const Empty = Every.find(d, &.{.id}, .{ .filters = &.{.{ .field = .doc, .op = .is_null }} });
     try only(db, Empty, .{}, 3);
+    try bulk(db, gpa, d);
+}
+
+/// Paths where a server must infer untyped parameters.
+fn bulk(db: anytype, gpa: std.mem.Allocator, comptime d: orm.Dialect) !void {
+    const Small = orm.Model("orm_types_bulk", struct { id: i64, role: ?Role, at: ?orm.Timestamp, price: ?Money, doc: ?orm.Json });
+    _ = try db.run(Small.createTable(d, .{ .temporary = true, .primary_key = &.{.id} }), .{});
+    const at: orm.Timestamp = .{ .unix_micros = 86_400_000_001 };
+    const Many = Small.insertMany(d, 2);
+    try t.expectEqual(2, try db.run(Many, .{ 1, .admin, at, .{ .unscaled = 250 }, .{ .text = "[]" }, 2, null, null, null, null }));
+    const options = Small.Options{ .filters = &.{ .{ .field = .role, .op = .in_list, .list_size = 2 }, .{ .field = .at, .op = .gte } } };
+    try only(db, Small.find(d, &.{.id}, options), .{ .member, .admin, at }, 1);
+    try t.expectEqual(1, try db.run(Small.updateFields(d, &.{ .role, .at, .doc }, &.{.id}), .{ .member, at, .{ .text = "{}" }, 2 }));
+    var found = try Small.search(db, gpa, d, &.{ .id, .role }, .{ .filters = &.{ .{ .field = .role }, .{ .field = .price } }, .order_by = .id }, .{ @as(?Role, .member), @as(?Money, null) });
+    defer found.deinit();
+    try t.expectEqual(1, found.rows.len);
+    try t.expectEqual(Role.member, found.rows[0].role.?);
 }
 
 /// Projections have their own row type, so compare field by field.
@@ -174,4 +191,23 @@ fn only(db: anytype, comptime P: type, args: P.Args, id: i64) !void {
     defer found.close();
     try t.expectEqual(id, (try found.next() orelse return error.NoRow).id);
     try t.expect(try found.next() == null);
+}
+
+/// The native clients expose run and fetchInto only. The caller creates the table.
+pub fn verifyInto(db: anytype, comptime d: orm.Dialect) !void {
+    const Add = Every.insert(d);
+    for (rows) |row| try t.expectEqual(1, try db.run(Add, values(Add, row)));
+    const All = Every.find(d, comptime std.enums.values(Every.Field), .{ .order_by = .id, .bind_limit = true });
+    var got: [3]All.Row = undefined;
+    var text: [512]u8 = undefined;
+    try same(&rows, try db.fetchInto(All, .{3}, &got, &text));
+    inline for (.{ .role, .uid, .price, .code, .at }, .{ 0, 1, 0, 1, 0 }) |field, index| {
+        const P = Every.select(d, &.{.id}, field);
+        var ids: [2]P.Row = undefined;
+        const found = try db.fetchInto(P, .{@field(rows[index], @tagName(field))}, &ids, &.{});
+        try t.expectEqual(1, found.len);
+        try t.expectEqual(rows[index].id, found[0].id);
+    }
+    try t.expectEqual(1, try db.run(Every.update(d, .doc, .id), .{ orm.Json{ .text = "[1]" }, 3 }));
+    try t.expectEqual(1, try db.run(Every.update(d, .maybe_role, .id), .{ Role.admin, 3 }));
 }
