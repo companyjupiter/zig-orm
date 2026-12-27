@@ -29,9 +29,9 @@ SQLite now disables [double-quoted string literals](https://sqlite.org/quirks.ht
 
 SQLite는 모든 연결에서 DML과 DDL의 큰따옴표 문자열 해석을 끕니다. 필터에 지정한 컬럼이 실제 테이블에 없으면 데이터를 변경하기 전에 실패합니다. `UnsafeSqliteConfiguration`으로 연결이 실패하면 SQLite를 업데이트하세요. 값은 바인딩하거나 SQL 문자열에 작은따옴표를 사용하세요. SQLite는 여러 오류에 같은 코드를 사용하므로 테이블·컬럼 누락은 원본 메시지로 식별할 수 있을 때 분류합니다.
 
-Conversion errors end the cursor and leave the connection usable. The Pure Zig TLS clients [close it](native.md#errors-and-session-reuse) if more than 1 MiB of rows remains unread. They return `ServerError` for server codes without a name above, and `TransactionAborted` for calls after a rejected statement in a transaction.
+Conversion errors end the cursor and leave the connection usable. The Pure Zig TLS clients [close it](native.md#errors-and-session-reuse) if more than 1 MiB of rows follows the failed row. They return `ServerError` for server codes without a name above, and `TransactionAborted` for calls after a rejected statement in a transaction.
 
-변환 오류가 나면 커서만 끝나고 연결은 계속 쓸 수 있습니다. 순수 Zig TLS 클라이언트는 읽지 않은 행이 1MiB를 넘으면 연결을 닫습니다. 위 표에 없는 서버 오류는 `ServerError`로, 트랜잭션에서 문장이 거절된 뒤의 호출은 `TransactionAborted`로 반환합니다.
+변환 오류가 나면 커서만 끝나고 연결은 계속 쓸 수 있습니다. 순수 Zig TLS 클라이언트는 실패한 행 뒤에 남은 행이 1MiB를 넘으면 연결을 닫습니다. 위 표에 없는 서버 오류는 `ServerError`로, 트랜잭션에서 문장이 거절된 뒤의 호출은 `TransactionAborted`로 반환합니다.
 
 ## Optional diagnostics / 원본 오류 확인
 

@@ -495,14 +495,25 @@ pub fn Client(comptime dialect: orm.Dialect) type {
             if (!self.link.gate.tryLock()) return false;
             defer self.link.gate.unlock(self.link.io);
             if (self.link.broken or self.link.session.in_transaction) return false;
-            self.link.timed(void, Driver.ping, .{self.link}) catch return false;
+            self.restore(Driver.ping, .{self.link}) catch return false;
             return true;
         }
         pub fn resetSession(self: Self, c: Config) !void {
             if (!self.link.gate.tryLock()) return error.ConnectionBusy;
             defer self.link.gate.unlock(self.link.io);
             if (self.link.broken or self.link.session.in_transaction) return error.ResetFailed;
-            try self.link.timed(void, Driver.reset, .{ self.link, c });
+            try self.restore(Driver.reset, .{ self.link, c });
+        }
+        /// Run a command that must leave the session clean. Any failure closes
+        /// it, even a rejection that was read to its end.
+        fn restore(self: Self, comptime operation: anytype, args: anytype) !void {
+            errdefer self.link.abort();
+            try self.link.timed(void, operation, args);
+        }
+        /// A session with an open transaction must not survive, because the
+        /// next BEGIN would commit it on MySQL and MariaDB.
+        fn rollback(self: Self) !void {
+            return self.restore(Driver.control, .{ self.link, "ROLLBACK", false });
         }
         pub fn run(self: Self, comptime P: type, args: P.Args) !usize {
             if (P.dialect != dialect or P.Row != void) @compileError("expected a matching write plan");
@@ -534,20 +545,20 @@ pub fn Client(comptime dialect: orm.Dialect) type {
                 p.session.failed = false;
             }
             result catch |err| {
-                if (!p.broken) p.timed(void, Driver.control, .{ p, "ROLLBACK", false }) catch return error.RollbackFailed;
+                if (!p.broken) self.rollback() catch return error.RollbackFailed;
                 return err;
             };
             if (p.broken) return error.TransactionAborted;
             if (p.session.failed) {
                 // The callback swallowed a rejected statement. Never commit the rest.
-                p.timed(void, Driver.control, .{ p, "ROLLBACK", false }) catch return error.RollbackFailed;
+                self.rollback() catch return error.RollbackFailed;
                 return error.TransactionAborted;
             }
             p.session.diagnostic = self.diagnostic;
             p.timed(void, Driver.control, .{ p, "COMMIT", false }) catch |err| {
                 if (p.broken) return error.CommitOutcomeUnknown;
                 // PostgreSQL has already ended the transaction here.
-                if (dialect != .postgres) p.timed(void, Driver.control, .{ p, "ROLLBACK", false }) catch return error.CommitOutcomeUnknown;
+                if (dialect != .postgres) self.rollback() catch return error.CommitOutcomeUnknown;
                 return if (err == error.ServerError) error.TransactionAborted else err;
             };
         }

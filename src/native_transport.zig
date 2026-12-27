@@ -112,6 +112,8 @@ fn interrupt(io: Io, stream: Io.net.Stream, deadline: Io.Timeout) bool {
     return true;
 }
 pub fn timed(p: *Link, comptime Result: type, comptime operation: anytype, args: anytype) anyerror!Result {
+    // The link outlives the caller's diagnostic.
+    defer p.session.diagnostic = null;
     if (p.broken) return error.ConnectionLost;
     // A failed exchange (including a health probe) may leave unread bytes. Keep
     // the stream only if the operation reached the end of the response.

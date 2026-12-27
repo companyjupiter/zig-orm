@@ -78,6 +78,12 @@ else
 fi
 ORM_PORT=$(docker inspect -f "{{(index (index .NetworkSettings.Ports \"$port/tcp\") 0).HostPort}}" "$db")
 export ORM_PORT
+if [ "$engine" != postgres ]; then
+ # Accounts whose query limit runs out during a transaction or a reset.
+ for name in limited_rollback limited_commit limited_reset; do
+  docker exec -e MYSQL_PWD="$root_password" "$db" "$engine" -uroot -e "CREATE USER '$name'@'%' IDENTIFIED BY '$ORM_PASSWORD' WITH MAX_QUERIES_PER_HOUR 21; GRANT ALL ON fixture.* TO '$name'@'%'"
+ done
+fi
 "$binary"
 if [ "${ORM_BENCH_ONLY:-0}" = 1 ]; then exit 0; fi
 if [ "$engine" = postgres ]; then

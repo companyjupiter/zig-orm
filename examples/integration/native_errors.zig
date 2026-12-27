@@ -31,6 +31,7 @@ pub fn verify(comptime d: orm.Dialect, c: orm.Native.Config) !void {
     if (d == .postgres) try returning(c.allocator, db);
     try t.expect(db.healthy());
     try drained(d, c);
+    if (d != .postgres) try exhausted(d, c);
     _ = try db.run(Big.deleteBy(d, &.{.id}), .{1});
 }
 
@@ -41,6 +42,8 @@ fn rejected(comptime d: orm.Dialect, db: anytype) !void {
     try t.expectError(error.UniqueViolation, db.run(Items.insert(d), .{ 42, "duplicate" }));
     if (d == .postgres) try t.expectEqualStrings("23505", &detail.code.?.postgres) else try t.expectEqual(1062, detail.code.?.mysql);
     try t.expect(std.mem.find(u8, detail.message(), "uplicate") != null);
+    // The link outlives the caller's diagnostic, so it must not keep the pointer.
+    try t.expectEqual(null, db.link.session.diagnostic);
     try t.expect(db.healthy());
     const Missing = orm.Model("orm_missing", struct { id: i64 });
     const Get = Missing.select(d, &.{.id}, .id);
@@ -63,6 +66,63 @@ fn rejected(comptime d: orm.Dialect, db: anytype) !void {
         try t.expectError(error.ServerError, db.fetchInto(Late, .{}, &late, &.{}));
     }
     try t.expect(db.healthy());
+}
+
+/// The server rejects every command once the account's query limit is used up.
+/// An unfinished transaction must end with its connection, because the next
+/// BEGIN would commit it.
+fn exhausted(comptime d: orm.Dialect, c: orm.Native.Config) !void {
+    const Client = orm.Native.Client(d);
+    const Work = struct {
+        fn fail(tx: Client, _: void) !void {
+            _ = try tx.run(Items.insert(d), .{ 70, "rolled back" });
+            return error.Business;
+        }
+        fn succeed(tx: Client, _: void) !void {
+            _ = try tx.run(Items.deleteBy(d, &.{.id}), .{-1});
+        }
+    };
+    var limited = c;
+    limited.user = "limited_rollback";
+    {
+        const db = try Client.open(limited);
+        defer db.close();
+        for (0..20) |_| {
+            db.transaction({}, Work.fail) catch |err| if (err == error.Business) continue else {
+                try t.expectEqual(error.RollbackFailed, err);
+                break;
+            };
+        } else return error.LimitNotReached;
+        try t.expect(db.link.broken);
+        try t.expectError(error.ConnectionLost, db.transaction({}, Work.succeed));
+    }
+    limited.user = "limited_commit";
+    {
+        const db = try Client.open(limited);
+        defer db.close();
+        for (0..20) |_| {
+            db.transaction({}, Work.succeed) catch |err| {
+                try t.expectEqual(error.CommitOutcomeUnknown, err);
+                break;
+            };
+        } else return error.LimitNotReached;
+        try t.expect(db.link.broken);
+    }
+    // MariaDB does not count resets towards the limit.
+    if (d == .mariadb) return;
+    // A rejected reset leaves the previous caller's session state behind.
+    limited.user = "limited_reset";
+    {
+        const Get = Items.select(d, &.{.id}, .id);
+        var rows: [1]Get.Row = undefined;
+        const db = try Client.open(limited);
+        defer db.close();
+        for (0..30) |_| {
+            db.resetSession(limited) catch break;
+        } else return error.LimitNotReached;
+        try t.expect(db.link.broken);
+        try t.expectError(error.ConnectionLost, db.fetchInto(Get, .{42}, &rows, &.{}));
+    }
 }
 
 /// Errors found by the client before or after the exchange.

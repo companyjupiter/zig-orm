@@ -36,7 +36,8 @@ defer page.deinit();
 | --- | --- | --- |
 | Rejected statement, such as `UniqueViolation` | Kept | Rolls back |
 | Invalid argument, such as `DecimalOverflow`. Nothing was sent | Kept | Continues |
-| Buffer too small, or a value that does not fit the field | Kept. Closed if more than 1 MiB of rows remains | Continues if kept |
+| Buffer too small, or a value that does not fit the field | Kept. Closed if more than 1 MiB of rows follows the failed row | Continues if kept |
+| Rejected ROLLBACK, reset or health probe | Closed | Rolls back |
 | Timeout, network failure or unexpected response | Closed | Rolls back |
 
 Server errors use the [same names as the C drivers](errors.md). Codes without a name return `ServerError`. Set `db.diagnostic` to a caller-owned `orm.Diagnostic` for the server code and message. Failed logins always return `ServerError`. A COMMIT that the server rejects returns its own error, such as `SerializationFailure`, or `TransactionAborted` when it has no name.
@@ -168,7 +169,7 @@ For arm64 Docker use aarch64-linux.
 
 query_timeout_ms는 연결 후 SQL 작업별 제한 시간입니다. 0은 비활성화입니다. 시간 초과 시 연결을 폐기하고 쓰기를 자동 재시도하지 않습니다. 연결 설정과 풀 대기는 별도입니다.
 
-서버가 거절한 문장이나 변환 오류는 응답을 끝까지 읽은 뒤 연결을 유지합니다. 트랜잭션에서 문장이 거절되면 이후 호출은 `TransactionAborted`를 반환하고 롤백합니다. 인자 오류는 전송 전에 발견하므로 트랜잭션을 계속 쓸 수 있습니다. 시간 초과와 네트워크 오류는 연결을 닫습니다. 버퍼가 부족하고 남은 행이 1MiB를 넘을 때도 닫습니다. `fetchAll`과 `fetchOne`은 결과를 복사하므로 `deinit()`으로 해제하세요. PostgreSQL의 `RETURNING` 결과를 읽다가 실패해도 쓰기는 이미 커밋됐을 수 있습니다. MySQL 계열의 문장, 인자 묶음, 행은 각각 16MiB보다 작아야 합니다.
+서버가 거절한 문장이나 변환 오류는 응답을 끝까지 읽은 뒤 연결을 유지합니다. 트랜잭션에서 문장이 거절되면 이후 호출은 `TransactionAborted`를 반환하고 롤백합니다. 인자 오류는 전송 전에 발견하므로 트랜잭션을 계속 쓸 수 있습니다. 시간 초과와 네트워크 오류는 연결을 닫습니다. 버퍼가 부족하고 실패한 행 뒤에 남은 행이 1MiB를 넘을 때나, 서버가 롤백, 초기화, 상태 확인을 거절할 때도 닫습니다. `fetchAll`과 `fetchOne`은 결과를 복사하므로 `deinit()`으로 해제하세요. PostgreSQL의 `RETURNING` 결과를 읽다가 실패해도 쓰기는 이미 커밋됐을 수 있습니다. MySQL 계열의 문장, 인자 묶음, 행은 각각 16MiB보다 작아야 합니다.
 
 ## Automatic IAM login
 
