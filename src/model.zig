@@ -433,7 +433,17 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
 
         /// Test for a matching row without loading model fields or applying pagination.
         pub fn exists(db: anytype, comptime d: Dialect, comptime options: Options, args: existencePlan(d, options).Args) !bool {
-            var rows = try db.query(existencePlan(d, options), args);
+            const P = existencePlan(d, options);
+            const Driver = switch (@typeInfo(@TypeOf(db))) {
+                .pointer => |p| p.child,
+                else => @TypeOf(db),
+            };
+            if (comptime !@hasDecl(Driver, "query")) {
+                var found: [1]P.Row = undefined;
+                var text: [1]u8 = undefined;
+                return (try db.fetchInto(P, args, &found, &text)).len != 0;
+            }
+            var rows = try db.query(P, args);
             defer rows.close();
             return try rows.next() != null;
         }

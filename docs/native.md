@@ -21,7 +21,25 @@ var text: [256]u8 = undefined;
 const found = try db.fetchInto(Plan, .{42}, &rows, &text);
 ```
 
-Each session owns one stream. Use it serially and close exactly once. Await or cancel fetchAsync before any reuse. Errors during a query retire the stream to avoid reusing partial responses. The caller controls credentials. PostgreSQL supports SCRAM-SHA-256 (password bytes supplied as-is) and password exchange within TLS. MySQL supports caching_sha2_password and mysql_native_password. See [automatic IAM login](#automatic-iam-login) for RDS.
+Each session owns one stream. Use it serially and close exactly once. Await or cancel fetchAsync before any reuse. A rejected statement or a conversion error keeps the session once its response is read to the end. See [errors and session reuse](#errors-and-session-reuse). The caller controls credentials. PostgreSQL supports SCRAM-SHA-256 (password bytes supplied as-is) and password exchange within TLS. MySQL supports caching_sha2_password and mysql_native_password. See [automatic IAM login](#automatic-iam-login) for RDS.
+
+Use `fetchAll` or `fetchOne` with an allocator when the size is unknown. Both return an [owned result](usage.md) to release with `deinit()`. `fetchOne` skips the remaining rows, so add a limit to large queries. `Model.exists` and `Relation.load` accept these clients. PostgreSQL also reads `Users.returning(...)` plans with `fetchInto`, `fetchOne` and `fetchAll`. If reading a returned row fails, the write may already be committed.
+
+```zig
+var page = try db.fetchAll(init.gpa, Plan, .{42});
+defer page.deinit();
+```
+
+## Errors and session reuse
+
+| Error | Session | Open transaction |
+| --- | --- | --- |
+| Rejected statement, such as `UniqueViolation` | Kept | Rolls back |
+| Invalid argument, such as `DecimalOverflow`. Nothing was sent | Kept | Continues |
+| Buffer too small, or a value that does not fit the field | Kept. Closed if more than 1 MiB of rows remains | Continues if kept |
+| Timeout, network failure or unexpected response | Closed | Rolls back |
+
+Server errors use the [same names as the C drivers](errors.md). Codes without a name return `ServerError`. Set `db.diagnostic` to a caller-owned `orm.Diagnostic` for the server code and message. Failed logins always return `ServerError`. A COMMIT that the server rejects returns its own error, such as `SerializationFailure`, or `TransactionAborted` when it has no name.
 
 A failed health probe retires the stream too. Close the client even if it
 has already disconnected. [Measure a single TLS lookup](performance.md#pure-zig-tls-lookup-benchmark)
@@ -86,7 +104,7 @@ The daily [TLS Watch workflow](https://github.com/companyjupiter/zig-orm/actions
 
 ## Writes, transactions and pooling
 
-Use `db.run(Users.insert(.postgres), .{ id, name })` for a bound write. INSERT, UPDATE and DELETE plans with a void row type return the affected row count. A single transaction callback runs on one session. Propagate errors from the callback. A business error rolls back. Nested transactions are rejected. A query or transport failure discards the physical connection, rolling back any uncommitted work on a transactional engine. Use InnoDB for MySQL and MariaDB. An uncertain COMMIT response returns CommitOutcomeUnknown. Reconcile state before retrying any write. The driver never replays a callback.
+Use `db.run(Users.insert(.postgres), .{ id, name })` for a bound write. INSERT, UPDATE and DELETE plans with a void row type return the affected row count. A single transaction callback runs on one session. Propagate errors from the callback. A business error rolls back. Nested transactions are rejected. After a rejected statement the transaction can only roll back. Later calls in the callback return `TransactionAborted` without sending anything, even if the callback catches the first error. A transport failure discards the physical connection, rolling back any uncommitted work on a transactional engine. Use InnoDB for MySQL and MariaDB. An uncertain COMMIT response returns CommitOutcomeUnknown. Reconcile state before retrying any write. The driver never replays a callback.
 
 ```zig
 const Work = struct {
@@ -131,7 +149,7 @@ Use fetchInto for synchronous calls. fetchAsync schedules concurrent work on the
 
 Use only with a trusted local socket and an existing restricted account accepted without a password challenge, such as PostgreSQL peer authentication. Do not weaken authentication to enable this adapter. The integration fixtures use isolated containers without a network and disposable data. For statement caching and detailed diagnostics use the existing libpq and Connector/C drivers.
 
-All [field types](usage.md#field-types) are supported. Set `.utc = true` before using orm.Timestamp with MySQL or MariaDB. Use generated SELECT plans. Statement and binding scratch space is 32 KiB. MySQL limits each incoming packet to 32 KiB. PostgreSQL rejects frames over 64 MiB. No automatic retries. Test target OS and server versions before use.
+All [field types](usage.md#field-types) are supported. Set `.utc = true` before using orm.Timestamp with MySQL or MariaDB. Use generated SELECT plans. Statements, parameters and rows are not limited by driver buffers. A MySQL or MariaDB statement, parameter set or row must fit one 16 MiB packet and the server's `max_allowed_packet`. A PostgreSQL row must fit 64 MiB. No automatic retries. Test target OS and server versions before use.
 
 ## Reproduce on Linux x86-64
 
@@ -149,6 +167,8 @@ For arm64 Docker use aarch64-linux.
 원격 접속에는 orm.Native.Client와 데이터베이스 DNS 이름을 사용합니다. 클라이언트가 TLS 인증서와 호스트명을 확인합니다. CA 파일은 절대 경로로 지정하며 생략하면 시스템 신뢰 저장소를 사용합니다. PostgreSQL의 SCRAM-SHA-256과 MySQL 계열의 caching_sha2_password 및 mysql_native_password를 지원합니다. 연결 하나는 순차적으로 사용하세요. 기존 로컬 Unix 소켓 조회 API는 그대로 사용할 수 있습니다.
 
 query_timeout_ms는 연결 후 SQL 작업별 제한 시간입니다. 0은 비활성화입니다. 시간 초과 시 연결을 폐기하고 쓰기를 자동 재시도하지 않습니다. 연결 설정과 풀 대기는 별도입니다.
+
+서버가 거절한 문장이나 변환 오류는 응답을 끝까지 읽은 뒤 연결을 유지합니다. 트랜잭션에서 문장이 거절되면 이후 호출은 `TransactionAborted`를 반환하고 롤백합니다. 인자 오류는 전송 전에 발견하므로 트랜잭션을 계속 쓸 수 있습니다. 시간 초과와 네트워크 오류는 연결을 닫습니다. 버퍼가 부족하고 남은 행이 1MiB를 넘을 때도 닫습니다. `fetchAll`과 `fetchOne`은 결과를 복사하므로 `deinit()`으로 해제하세요. PostgreSQL의 `RETURNING` 결과를 읽다가 실패해도 쓰기는 이미 커밋됐을 수 있습니다. MySQL 계열의 문장, 인자 묶음, 행은 각각 16MiB보다 작아야 합니다.
 
 ## Automatic IAM login
 

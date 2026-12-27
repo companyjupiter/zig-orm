@@ -29,9 +29,9 @@ SQLite now disables [double-quoted string literals](https://sqlite.org/quirks.ht
 
 SQLite는 모든 연결에서 DML과 DDL의 큰따옴표 문자열 해석을 끕니다. 필터에 지정한 컬럼이 실제 테이블에 없으면 데이터를 변경하기 전에 실패합니다. `UnsafeSqliteConfiguration`으로 연결이 실패하면 SQLite를 업데이트하세요. 값은 바인딩하거나 SQL 문자열에 작은따옴표를 사용하세요. SQLite는 여러 오류에 같은 코드를 사용하므로 테이블·컬럼 누락은 원본 메시지로 식별할 수 있을 때 분류합니다.
 
-Conversion errors end the cursor and leave libpq, Connector/C, SQLite and DuckDB connections usable. The Pure Zig TLS clients close the connection, because unread rows may remain. `UtcSessionRequired` never closes it.
+Conversion errors end the cursor and leave the connection usable. The Pure Zig TLS clients [close it](native.md#errors-and-session-reuse) if more than 1 MiB of rows remains unread. They return `ServerError` for server codes without a name above, and `TransactionAborted` for calls after a rejected statement in a transaction.
 
-변환 오류가 나면 커서만 끝나고 연결은 계속 쓸 수 있습니다. 순수 Zig TLS 클라이언트는 읽지 않은 행이 남을 수 있어 연결을 닫습니다.
+변환 오류가 나면 커서만 끝나고 연결은 계속 쓸 수 있습니다. 순수 Zig TLS 클라이언트는 읽지 않은 행이 1MiB를 넘으면 연결을 닫습니다. 위 표에 없는 서버 오류는 `ServerError`로, 트랜잭션에서 문장이 거절된 뒤의 호출은 `TransactionAborted`로 반환합니다.
 
 ## Optional diagnostics / 원본 오류 확인
 
@@ -51,7 +51,7 @@ db.exec("SELECT * FROM missing") catch |err| {
 
 Attach one caller-owned snapshot per connection before issuing queries. Keep it alive while any connection copy or cursor can write to it. The last recorded driver failure survives result cleanup and successful calls. Clear it with `detail = .{};` before an operation if you need to distinguish an older failure. Open failures and local validation errors may leave it unchanged.
 
-`code` is optional. Its tags are `.sqlite` (extended code), `.postgres` (five SQLSTATE bytes), `.mysql` (Connector/C number) and `.duckdb` (error type). DuckDB preparation can provide only a message. `detail.message()` borrows up to 512 bytes from the snapshot. Check `detail.truncated` before displaying it. Messages can contain user data or SQL. Avoid exposing them in public logs.
+`code` is optional. Its tags are `.sqlite` (extended code), `.postgres` (five SQLSTATE bytes), `.mysql` (server or Connector/C number) and `.duckdb` (error type). DuckDB preparation can provide only a message. `detail.message()` borrows up to 512 bytes from the snapshot. Check `detail.truncated` before displaying it. Messages can contain user data or SQL. Avoid exposing them in public logs.
 
 연결마다 별도 변수를 두고 모든 연결 복사본과 커서가 사용을 마칠 때까지 유지하세요. 마지막에 기록한 오류는 결과 해제나 성공한 호출 후에도 남습니다. 연결 실패나 로컬 검증 오류는 새 정보를 기록하지 않을 수 있으므로, 이전 오류와 구별하려면 호출 직전에 `detail = .{};`으로 초기화하세요.
 

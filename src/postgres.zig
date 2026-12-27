@@ -136,18 +136,7 @@ fn checked(self: Db, raw: ?*Result, expected: c_int) !*Result {
         // Copy before PQclear. SQLSTATE is exactly five ASCII bytes.
         const state = if (PQresultErrorField(result, 'C')) |v| std.mem.span(v) else "";
         Diagnostic.record(self.diagnostic, if (state.len == 5) .{ .postgres = state[0..5].* } else null, std.mem.span(PQresultErrorMessage(result)));
-        const eql = std.mem.eql;
-        if (eql(u8, state, "25006")) return error.ReadOnlyServer;
-        if (eql(u8, state, "40P01")) return error.Deadlock;
-        if (eql(u8, state, "57014")) return error.QueryCanceled;
-        if (eql(u8, state, "40001")) return error.SerializationFailure;
-        if (eql(u8, state, "23505")) return error.UniqueViolation;
-        if (eql(u8, state, "23503")) return error.ForeignKeyViolation;
-        if (eql(u8, state, "23502")) return error.NotNullViolation;
-        if (eql(u8, state, "23514")) return error.CheckViolation;
-        if (eql(u8, state, "42P01") or eql(u8, state, "42703")) return error.SchemaMismatch;
-        if (eql(u8, state, "55P03")) return error.DatabaseBusy;
-        if (eql(u8, state, "42601")) return error.InvalidSql;
+        if (@import("server_errors.zig").postgres(state)) |err| return err;
         if (PQstatus(self.handle) != 0 or std.mem.startsWith(u8, state, "08")) return error.ConnectionLost;
         return error.ExecutionFailed;
     }

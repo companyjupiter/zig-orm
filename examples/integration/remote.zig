@@ -1,13 +1,14 @@
 const std = @import("std");
 const orm = @import("orm");
 const Types = @import("types.zig");
+const Errors = @import("native_errors.zig");
 pub fn main(init: std.process.Init) !void {
     const env = init.environ_map;
     if (env.contains("ORM_DDL")) {
         // The native clients run no DDL, so the script creates this table.
         inline for (.{ orm.Dialect.postgres, orm.Dialect.mysql, orm.Dialect.mariadb }) |engine|
             if (std.mem.eql(u8, env.get("ORM_ENGINE") orelse return error.MissingOrmEngine, @tagName(engine)))
-                return std.Io.File.stdout().writeStreamingAll(init.io, Types.Every.createTable(engine, .{}).sql ++ (if (engine == .postgres) "" else ";" ++ Types.Legacy.table));
+                return std.Io.File.stdout().writeStreamingAll(init.io, Types.Every.createTable(engine, .{}).sql ++ (if (engine == .postgres) "" else ";" ++ Types.Legacy.table[0 .. Types.Legacy.table.len - 1]) ++ comptime Errors.table(engine));
         return error.InvalidEngine;
     }
     const ca_file = env.get("ORM_CA") orelse return error.MissingOrmCa;
@@ -84,11 +85,7 @@ fn verify(comptime d: orm.Dialect, c: orm.Native.Config, wrong_ca: []const u8, t
         try std.testing.expectEqualStrings("hello", (try db.fetchInto(P, .{42}, &rows, &text))[0].name);
     }
     if (d == .postgres) try Types.verifyInto(db, d) else try mysqlTypes(d, c);
-    // Once a result cannot be fully consumed, the next call must not read
-    // the tail of the old response as a new result.
-    try std.testing.expectError(error.TextBufferTooSmall, db.fetchInto(P, .{42}, &rows, text[0..1]));
-    try std.testing.expect(!db.healthy());
-    try std.testing.expectError(error.ConnectionLost, db.fetchInto(P, .{42}, &rows, &text));
+    try Errors.verify(d, c);
     try exercise(d, c);
     try timeoutProbe(d, c);
     inline for (.{ "host", "password", "ca_file" }) |field| {
@@ -171,9 +168,9 @@ fn mysqlTypes(comptime d: orm.Dialect, c: orm.Native.Config) !void {
     try pool.withConnection({}, Zone.change);
     try pool.withConnection({}, Zone.check);
     try t.expectEqual(0, pool.stats().reconnects);
-    // Last, because a conversion error leaves the result unread.
     var ids: [1]L.Huge(d).Row = undefined;
     try t.expectError(error.IntegerOutOfRange, db.fetchInto(L.Huge(d), .{}, &ids, &.{}));
+    try t.expect(db.healthy());
 }
 
 fn exercise(comptime d: orm.Dialect, c: orm.Native.Config) !void {
@@ -254,9 +251,9 @@ fn exercise(comptime d: orm.Dialect, c: orm.Native.Config) !void {
     try pool.withConnection({}, Work.dirty);
     try pool.withConnection({}, Work.clean);
     try std.testing.expectEqual(0, pool.stats().reconnects);
-    try std.testing.expectError(error.ServerError, pool.withConnection({}, Work.fail));
+    try std.testing.expectError(error.UniqueViolation, pool.withConnection({}, Work.fail));
     try pool.withConnection({}, Work.verifyRecovery);
-    try std.testing.expectEqual(1, pool.stats().reconnects);
+    try std.testing.expectEqual(0, pool.stats().reconnects);
     try Work.expect(db, 43, null);
     try std.testing.expectEqual(0, pool.stats().active);
 }

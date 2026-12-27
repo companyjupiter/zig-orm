@@ -28,6 +28,8 @@ test {
     _ = @import("tests.zig");
     _ = @import("type_tests.zig");
     _ = @import("pg_codec.zig");
+    _ = @import("server_errors.zig");
+    _ = @import("native_common.zig");
 }
 pub const Postgres = @import("postgres.zig");
 pub const MySql = @import("mysql.zig");
