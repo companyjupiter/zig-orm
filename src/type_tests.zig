@@ -169,3 +169,97 @@ test "relations accept matching integer and uuid keys" {
         try t.expect(@FieldType(P.Row, "left_id") == Id and @FieldType(P.Row, "right_parent") == ?Id);
     }
 }
+
+test "columns that hold every model value are compatible" {
+    const compatible = @import("columns.zig").compatible;
+    const D = orm.Decimal(10, 2);
+    const Case = struct { orm.Dialect, type, []const u8, bool };
+    inline for (@as([]const Case, &.{
+        .{ .sqlite, i64, "bigint", true },
+        .{ .sqlite, i16, "INTEGER", true },
+        .{ .sqlite, i64, "NUMERIC", false },
+        .{ .sqlite, D, "TEXT", true },
+        // NUMERIC affinity would turn the text into a float.
+        .{ .sqlite, D, "DECIMAL(10,2)", false },
+        .{ .sqlite, orm.Json, "TEXT", true },
+        .{ .sqlite, Role, "VARCHAR(2)", true },
+        .{ .sqlite, orm.Uuid, "BLOB", true },
+        .{ .sqlite, orm.Uuid, "TEXT", false },
+        .{ .postgres, i64, "integer", true },
+        .{ .postgres, i64, "smallint", true },
+        .{ .postgres, i16, "bigint", true },
+        .{ .postgres, i64, "numeric(10,0)", false },
+        .{ .postgres, i64, "text", false },
+        .{ .postgres, f64, "double precision", true },
+        .{ .postgres, f64, "real", false },
+        .{ .postgres, bool, "boolean", true },
+        .{ .postgres, []const u8, "text", true },
+        .{ .postgres, []const u8, "character varying(20)", true },
+        .{ .postgres, []const u8, "character(20)", false },
+        .{ .postgres, Role, "enum", true },
+        .{ .postgres, Role, "character varying(6)", true },
+        .{ .postgres, Role, "character varying(5)", false },
+        .{ .postgres, Role, "integer", false },
+        .{ .postgres, orm.Uuid, "uuid", true },
+        .{ .postgres, orm.Blob, "bytea", true },
+        .{ .postgres, orm.Date, "date", true },
+        .{ .postgres, orm.Date, "timestamp with time zone", false },
+        .{ .postgres, orm.Timestamp, "timestamp with time zone", true },
+        .{ .postgres, orm.Timestamp, "timestamp without time zone", true },
+        .{ .postgres, orm.Timestamp, "timestamp(6) without time zone", true },
+        .{ .postgres, orm.Timestamp, "timestamp(0) without time zone", false },
+        .{ .postgres, orm.Timestamp, "date", false },
+        .{ .postgres, D, "numeric(10,2)", true },
+        .{ .postgres, D, "numeric(12,2)", true },
+        .{ .postgres, D, "numeric(9,2)", false },
+        .{ .postgres, D, "numeric(10,1)", false },
+        .{ .postgres, D, "numeric(12,3)", false },
+        .{ .postgres, D, "numeric", true },
+        .{ .postgres, D, "money", false },
+        .{ .postgres, orm.Json, "json", true },
+        .{ .postgres, orm.Json, "jsonb", true },
+        .{ .postgres, orm.Json, "text", false },
+        .{ .postgres, Email, "text", true },
+        .{ .mysql, i64, "bigint(20)", true },
+        .{ .mysql, i64, "int unsigned", true },
+        .{ .mysql, i32, "int(11)", true },
+        .{ .mysql, u8, "tinyint(3) unsigned", true },
+        .{ .mysql, i64, "decimal(10,0)", false },
+        .{ .mysql, bool, "BOOLEAN", true },
+        .{ .mysql, []const u8, "varchar(20)", true },
+        .{ .mysql, []const u8, "longtext", true },
+        .{ .mysql, []const u8, "varbinary(128)", false },
+        .{ .mysql, []const u8, "char(20)", false },
+        .{ .mysql, Role, "varchar(6)", true },
+        .{ .mysql, Role, "varchar(5)", false },
+        .{ .mysql, Role, "enum('admin','member')", true },
+        .{ .mysql, orm.Uuid, "binary(16)", true },
+        .{ .mysql, orm.Uuid, "binary(20)", false },
+        .{ .mysql, orm.Uuid, "char(36)", false },
+        .{ .mysql, orm.Blob, "longblob", true },
+        .{ .mysql, orm.Date, "date", true },
+        .{ .mysql, orm.Timestamp, "datetime(6)", true },
+        .{ .mysql, orm.Timestamp, "timestamp(6)", true },
+        .{ .mysql, orm.Timestamp, "datetime", false },
+        .{ .mysql, D, "decimal(10,2)", true },
+        .{ .mysql, D, "decimal(10,1)", false },
+        .{ .mysql, orm.Json, "json", true },
+        .{ .mysql, orm.Json, "longtext", false },
+        .{ .mariadb, orm.Json, "longtext", true },
+        .{ .duckdb, i64, "INTEGER", true },
+        .{ .duckdb, i64, "HUGEINT", false },
+        .{ .duckdb, D, "DECIMAL(10,2)", true },
+        .{ .duckdb, orm.Timestamp, "TIMESTAMP", true },
+        .{ .duckdb, orm.Timestamp, "TIMESTAMP WITH TIME ZONE", false },
+        .{ .duckdb, orm.Timestamp, "TIMESTAMP_S", false },
+        .{ .duckdb, Role, "ENUM('admin', 'member')", true },
+        .{ .duckdb, orm.Json, "JSON", true },
+    })) |case| {
+        t.expectEqual(case[3], compatible(case[0], case[1], case[2])) catch |err| {
+            std.debug.print("{s} {s} {s}\n", .{ @tagName(case[0]), @typeName(case[1]), case[2] });
+            return err;
+        };
+        // Nullability is a separate check.
+        try t.expectEqual(case[3], compatible(case[0], ?case[1], case[2]));
+    }
+}

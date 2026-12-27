@@ -34,3 +34,52 @@ test "SQLite driver contract" {
     defer db.close();
     try @import("contract.zig").verify(db, .sqlite);
 }
+
+test "SQLite round trips every field type" {
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    try @import("types.zig").verify(db, std.testing.allocator, .sqlite);
+}
+
+const types = @import("types.zig");
+fn Read(comptime T: type, comptime text: [:0]const u8) type {
+    return struct {
+        pub const sql: [:0]const u8 = text;
+        pub const Args = @Tuple(&.{});
+        pub const Row = struct { v: T };
+    };
+}
+
+test "SQLite rejects stored values that do not fit the field" {
+    const t = std.testing;
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    try t.expectError(error.IntegerOutOfRange, db.one(Read(i16, "SELECT 40000"), .{}));
+    try t.expectError(error.InvalidEnum, db.one(Read(types.Role, "SELECT 'owner'"), .{}));
+    try t.expectError(error.DecimalInexact, db.one(Read(types.Money, "SELECT '1.005'"), .{}));
+    try t.expectError(error.ColumnType, db.one(Read(types.Money, "SELECT 1.5"), .{}));
+    try t.expectEqual(types.Role.member, (try db.one(Read(types.Role, "SELECT 'member'"), .{})).?.v);
+    try t.expectEqual(150, (try db.one(Read(types.Money, "SELECT '1.5'"), .{})).?.v.unscaled);
+    try t.expectEqual(7, (try db.one(Read(?types.Code, "SELECT 'C00007'"), .{})).?.v.?.n);
+}
+
+test "SQLite refuses to store a decimal beyond its precision" {
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    const T = orm.Model("t", struct { v: types.Money });
+    _ = try db.run(T.createTable(.sqlite, .{}), .{});
+    try std.testing.expectError(error.DecimalOverflow, db.run(T.insert(.sqlite), .{types.Money{ .unscaled = 10_000_000_000 }}));
+}
+
+test "owned custom types survive every allocation failure" {
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    const Work = struct {
+        fn fetch(gpa: std.mem.Allocator, conn: orm.Db) !void {
+            var got = try conn.fetchAll(gpa, Read(?types.Email, "SELECT 'a@b' UNION ALL SELECT NULL"), .{});
+            defer got.deinit();
+            try std.testing.expectEqualStrings("a@b", got.rows[0].v.?.text);
+        }
+    };
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, Work.fetch, .{db});
+}
