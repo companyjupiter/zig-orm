@@ -1,6 +1,8 @@
 # zig-orm
 
-[v3.5.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v3.5.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [공식 문서](https://companyjupiter.github.io/zig-orm/ko.html) · [API](https://companyjupiter.github.io/zig-orm/api/)
+[v3.6.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v3.6.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [공식 문서](https://companyjupiter.github.io/zig-orm/ko.html) · [API](https://companyjupiter.github.io/zig-orm/api/)
+
+**3.6** — 모든 드라이버에서 여러 폭의 정수, enum, Decimal, JSON, UUID, 날짜, 사용자 정의 타입을 [모델 필드](docs/usage.md#field-types)로 쓸 수 있습니다. 기존 서버 테이블은 대부분 캐스팅 없이 읽습니다.
 
 **3.5** — [pg.zig 및 zig-sqlite와 단일 값 조회 비교](docs/performance.md#35-peer-comparison)를 공개했습니다. CI는 4·16·64스레드에서 v3.1.0과 성능을 비교합니다. [설계 문서](docs/design.md)에서 연결 반환 시점과 조회 결과 수명을 확인하세요.
 
@@ -41,7 +43,7 @@ zig build run
 프로젝트 루트에서 아래 명령을 실행하고 변경된 `build.zig.zon`을 커밋하세요.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.5.0/zig-orm-3.5.0.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.6.0/zig-orm-3.6.0.tar.gz
 ```
 
 앱의 [build.zig](examples/quickstart/build.zig)에서 `target`, `optimize`를 설정하고 실행 파일 `exe`를 만든 뒤 모듈을 연결하세요.
@@ -114,14 +116,14 @@ zig build example
 <details>
 <summary>기본 키 조회 24쌍 모두 개선됐습니다. 전체 측정 이력과 제한 사항을 펼쳐 보세요.</summary>
 
-## v3.5.0 이후 main 브랜치의 반복 조회 성능
+## v3.5.0 이후의 반복 조회 성능
 
 순수 Zig MySQL·MariaDB TLS 드라이버는 연결마다 마지막 SELECT 준비 구문 하나를
 유지합니다. 같은 SQL을 반복하면 준비 단계의 네트워크 왕복을 한 번 줄입니다.
 매번 매개변수를 새로 바인딩하고 서버에서 결과를 읽습니다. 다른 SELECT로
 교체하거나 풀에서 세션을 초기화하면 기존 구문을 폐기합니다. 아래 결과는 풀 대기와 세션 초기화 시간을 제외했습니다.
 
-| 로컬 Docker, TLS 검증 사용 | v3.5.0 P99 | main P99 | 감소율 | 개선된 쌍 |
+| 로컬 Docker, TLS 검증 사용 | v3.5.0 P99 | 93b60fa P99 | 감소율 | 개선된 쌍 |
 | --- | ---: | ---: | ---: | ---: |
 | MySQL 8.4.5 | 313.25 µs | 140.00 µs | 55.3% | 10/10 |
 | MariaDB 11.4.5 | 559.42 µs | 178.19 µs | 68.1% | 9/10 |
@@ -129,7 +131,7 @@ zig build example
 SQLite에서 숫자 등 값으로 복사할 수 있는 필드를 반복 조회할 때는 준비 구문을
 한 번 만들고 `try stmt.one(.{42})`를 호출하세요. 단발 조회는 `try db.one(Find, .{42})`를
 사용할 수 있습니다. 두 함수는 첫 행만 `?Find.Row`로 반환합니다. 문자열과 Blob에는
-커서나 `fetchOne`을 사용하세요. 새 API는 v3.5.0 이후 소스에 포함되어 있습니다.
+커서나 `fetchOne`을 사용하세요. 이 API는 v3.6.0부터 쓸 수 있습니다.
 
 | SQLite 정수 조회 | zig-orm | zig-sqlite |
 | --- | ---: | ---: |
