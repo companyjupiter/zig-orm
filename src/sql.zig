@@ -1,5 +1,6 @@
 const std = @import("std");
-const scalar = @import("types.zig").scalar;
+const types_sql = @import("types.zig");
+const scalar = types_sql.scalar;
 pub const Dialect = enum {
     sqlite,
     duckdb,
@@ -65,6 +66,7 @@ pub fn Builder(comptime table: []const u8, comptime T: type, comptime Options: t
             for (options.filters, 0..) |filter, i| {
                 const field = @tagName(filter.field);
                 const F = @FieldType(T, field);
+                types_sql.requireFilter(d, F, filter.op);
                 if (i == 0 and filter.connector != null) @compileError("first filter cannot have a connector");
                 depth += filter.open_groups;
                 if (filter.close_groups > depth) @compileError("unexpected closing parenthesis");
@@ -74,7 +76,7 @@ pub fn Builder(comptime table: []const u8, comptime T: type, comptime Options: t
                 const operator = switch (filter.op) {
                     .between => " BETWEEN ",
                     .in_list => " IN (",
-                    .like => if (F == []const u8 or F == ?[]const u8) " LIKE " else @compileError("LIKE requires text"),
+                    .like => if (types_sql.family(scalar(F)) == .text) " LIKE " else @compileError("LIKE requires text"),
                     .eq => " = ",
                     .ne => " <> ",
                     .lt => " < ",
@@ -121,6 +123,7 @@ pub fn Builder(comptime table: []const u8, comptime T: type, comptime Options: t
                     bound += 1;
                 } else sql = sql ++ name ++ comparison ++ d.param(bound);
             }
+            for ([_]?Field{ options.order_by, options.tie_breaker }) |maybe| if (maybe) |key| types_sql.requireOrder(d, @FieldType(T, @tagName(key)));
             const direction = if (options.direction == .asc) " ASC" else " DESC";
             if (options.order_by) |col| sql = sql ++ " ORDER BY " ++ d.quote(@tagName(col)) ++ direction;
             if (options.tie_breaker) |key| {
@@ -149,6 +152,7 @@ pub fn Builder(comptime table: []const u8, comptime T: type, comptime Options: t
             for (cols, 0..) |col, i| {
                 for (cols[0..i]) |prev| if (prev == col) @compileError("duplicate update field");
                 types[i] = @FieldType(T, @tagName(col));
+                types_sql.requireSupported(d, types[i]);
                 sql = sql ++ (if (i == 0) " SET " else ", ") ++ d.quote(@tagName(col)) ++ " = " ++ d.param(i + 1);
             }
             if (revision) |field| {
@@ -158,6 +162,7 @@ pub fn Builder(comptime table: []const u8, comptime T: type, comptime Options: t
             for (keys, 0..) |key, i| {
                 for (keys[0..i]) |prev| if (prev == key) @compileError("duplicate write condition");
                 types[cols.len + i] = Key(key);
+                types_sql.requireFilter(d, Key(key), .eq);
                 sql = sql ++ (if (i == 0) " WHERE " else " AND ") ++ d.quote(@tagName(key)) ++ " = " ++ d.param(cols.len + i + 1);
             }
             if (revision) |field| {

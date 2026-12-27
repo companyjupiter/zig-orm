@@ -1,6 +1,7 @@
 const std = @import("std");
 const orm = @import("root.zig");
 const owned = @import("owned.zig");
+const isKey = @import("types.zig").isKey;
 
 pub const Kind = enum { one, many };
 
@@ -12,12 +13,15 @@ pub fn Relation(comptime Parent: type, comptime pk: Parent.Field, comptime Child
 
 pub fn ManyToMany(comptime Parent: type, comptime pk: Parent.Field, comptime Link: type, comptime left: Link.Field, comptime right: Link.Field, comptime Child: type, comptime ck: Child.Field) type {
     if (left == right) @compileError("distinct link keys required");
-    if (@FieldType(Link.Row, @tagName(left)) != i64 or @FieldType(Link.Row, @tagName(right)) != i64) @compileError("expected i64 link keys");
+    if (@FieldType(Link.Row, @tagName(left)) != @FieldType(Parent.Row, @tagName(pk)) or @FieldType(Link.Row, @tagName(right)) != @FieldType(Child.Row, @tagName(ck))) @compileError("link keys must match the related keys");
     return build(Parent, pk, Child, ck, .many, .{ .model = Link, .left = left, .right = right });
 }
 
 fn build(comptime Parent: type, comptime pk: Parent.Field, comptime Child: type, comptime fk: Child.Field, comptime kind: Kind, comptime through: anytype) type {
-    if (@FieldType(Parent.Row, @tagName(pk)) != i64 or @FieldType(Child.Row, @tagName(fk)) != i64) @compileError("eager loading requires i64 keys");
+    const L = @FieldType(Parent.Row, @tagName(pk));
+    const R = @FieldType(Child.Row, @tagName(fk));
+    // Both ends of a through relation are primary keys and may differ.
+    if (!isKey(L) or !isKey(R) or (@TypeOf(through) == @TypeOf(null) and L != R)) @compileError("eager loading requires i64 keys, or matching integer or Uuid keys");
     return struct {
         pub const Entry = struct { parent: Parent.Row, children: []const Child.Row };
         pub fn plan(comptime d: orm.Dialect) type {
@@ -39,7 +43,7 @@ fn build(comptime Parent: type, comptime pk: Parent.Field, comptime Child: type,
             const children = try arena.alloc(Child.Row, flat.rows.len);
             var used: usize = 0;
             for (flat.rows) |row| {
-                if (groups.items.len == 0 or @field(groups.items[groups.items.len - 1].parent, @tagName(pk)) != @field(row, "left_" ++ @tagName(pk))) {
+                if (groups.items.len == 0 or !std.meta.eql(@field(groups.items[groups.items.len - 1].parent, @tagName(pk)), @field(row, "left_" ++ @tagName(pk)))) {
                     var parent: Parent.Row = undefined;
                     inline for (comptime std.meta.fieldNames(Parent.Row)) |name| @field(parent, name) = @field(row, "left_" ++ name);
                     try groups.append(arena, .{ .parent = parent, .children = children[used..used] });
