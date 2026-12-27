@@ -1,5 +1,7 @@
 # SQLite baseline / SQLite 성능 측정
 
+[Results by release](performance-history.md) · [릴리스별 기록](performance-history.ko.md)
+
 Run `zig build bench -Doptimize=ReleaseFast` from the repository root. To measure the binary separately on macOS use the commands below.
 
 ```sh
