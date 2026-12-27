@@ -19,7 +19,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         pub const Field = std.meta.FieldEnum(T);
         /// Comptime branches a plan over n columns may use. Names count per character.
         fn quota(comptime n: usize) comptime_int {
-            return 10_000 + 2000 * (n + std.meta.fieldNames(T).len);
+            return 20_000 + 2000 * (n + std.meta.fieldNames(T).len);
         }
         pub const Row = T;
         pub const table_name = table;
@@ -448,6 +448,8 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         /// Runtime optional predicates. Null skips a predicate. Append required pagination arguments after filter values.
         pub fn search(db: anytype, allocator: std.mem.Allocator, comptime d: Dialect, comptime cols: []const Field, comptime options: Options, values: anytype) !OwnedResult(find(d, cols, .{}).Row) {
             const n = options.filters.len;
+            // One function builds a plan for every filter mask.
+            @setEvalBranchQuota(quota(cols.len) << @min(n, 6));
             if (n > 6) @compileError("search supports at most six filters");
             const page_args = comptime blk: {
                 var page = options;
@@ -477,7 +479,11 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         }
 
         pub fn find(comptime d: Dialect, comptime cols: []const Field, comptime options: Options) type {
-            return project(d, cols, options, false);
+            return project(d, cols, options, false, null);
+        }
+        /// find, with key as the last sort field so equal rows keep one order.
+        pub fn findKeyed(comptime d: Dialect, comptime cols: []const Field, comptime options: Options, comptime key: Field) type {
+            return project(d, cols, options, false, key);
         }
         /// Deduplicate complete projected rows before pagination.
         pub fn findDistinct(comptime d: Dialect, comptime cols: []const Field, comptime options: Options) type {
@@ -488,14 +494,14 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                     } else @compileError("DISTINCT ordering requires a projected field");
                 }
             }
-            return project(d, cols, options, true);
+            return project(d, cols, options, true, null);
         }
         /// Include one row for each distinct tuple, including tuples containing NULL.
         pub fn countDistinct(comptime d: Dialect, comptime cols: []const Field, comptime options: Options) type {
             const Sub = findDistinct(d, cols, .{ .filters = options.filters, .combine = options.combine });
             return Plan(.select, "SELECT COUNT(*) AS " ++ d.quote("total") ++ " FROM (" ++ Sub.sql ++ ") AS distinct_rows", Sub.Args, struct { total: i64 }, d);
         }
-        fn project(comptime d: Dialect, comptime cols: []const Field, comptime options: Options, comptime distinct: bool) type {
+        fn project(comptime d: Dialect, comptime cols: []const Field, comptime options: Options, comptime distinct: bool, comptime key: ?Field) type {
             if (cols.len == 0) @compileError("empty projection");
             @setEvalBranchQuota(quota(cols.len));
             var field_names: [cols.len][:0]const u8 = undefined;
@@ -510,7 +516,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 names = names ++ (if (i == 0) "" else ", ") ++ d.quote(name);
             }
             const R = @Struct(.auto, null, &field_names, &types, &@splat(.{}));
-            return readPlan(d, if (distinct) "DISTINCT " ++ names else names, R, options);
+            return Builder.keyedPlan(d, if (distinct) "DISTINCT " ++ names else names, R, options, key);
         }
         fn existencePlan(comptime d: Dialect, comptime options: Options) type {
             // A text marker has a consistent wire type on every supported driver.

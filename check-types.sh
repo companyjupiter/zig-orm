@@ -91,6 +91,8 @@ check '_ = U.joinWhere(.postgres,U,.left,.id,.id,&.{.id},&.{},.{.filters=&.{.{.l
 check '_ = U.joinWhere(.sqlite,U,.left,.id,.id,&.{.id},&.{},.{.limit=1,.bind_limit=true});' 'limit cannot be both bound and constant'
 check 'const a: U.joinWhere(.sqlite,U,.left,.id,.id,&.{.id},&.{},.{.filters=&.{.{.right=.{.field=.id}}}}).Args = .{"x"}; _ = a;' "expected type 'i64'"
 check '_ = orm.Relation(U,.id,U,.id,.many).planWhere(.sqlite,.{.children=.{.order_by=&.{.{.field=.id},.{.field=.id}}}});' 'duplicate order field'
+check '_ = orm.Relation(U,.id,U,.id,.many).planWhere(.sqlite,.{.parents=.{.tie_breaker=.name,.limit=1}});' 'tie_breaker requires a different order_by field'
+check '_ = orm.Relation(U,.id,U,.id,.many).planWhere(.sqlite,.{.parents=.{.bind_after=true,.limit=1}});' 'cursor requires order_by'
 check '_ = orm.Relation(U,.name,U,.id,.many);' 'eager loading requires i64 keys'
 check '_ = orm.ManyToMany(U,.id,U,.id,.id,U,.id);' 'distinct link keys required'
 check 'const db: orm.Db = undefined; _ = try U.exists(db,.sqlite,.{.filters=&.{.{.field=.id}}},.{"bad"});' "expected type 'i64'"

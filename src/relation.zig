@@ -48,13 +48,11 @@ fn build(comptime Parent: type, comptime pk: Parent.Field, comptime Child: type,
         /// Bind the parent plan's values, then the child filter values.
         pub fn planWhere(comptime d: orm.Dialect, comptime options: Options) type {
             const fields = std.meta.tags(Parent.Field);
-            var parents = options.parents;
-            const paged = parents.limit != null or parents.bind_limit;
-            // Without an order the database may pick different parents each time.
-            if (paged and parents.order_by == null) parents.order_by = pk;
-            const selected = parents;
-            // Also validates the options that the outer query repeats.
-            var Source = Parent.find(d, fields, selected);
+            const selected = options.parents;
+            const paged = selected.limit != null or selected.bind_limit;
+            // Pages need the parent key too, or equal sort values could move between them.
+            var Source = Parent.findKeyed(d, fields, selected, pk);
+            // Without a page only the outer query sorts.
             if (!paged) Source = Parent.find(d, fields, .{ .filters = selected.filters, .combine = selected.combine });
             @setEvalBranchQuota(100000);
             // The parent key keeps rows of parents with equal sort values together.

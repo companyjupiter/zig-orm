@@ -1029,8 +1029,13 @@ test "relation options limit parents and filter children" {
         .parents = .{ .filters = &.{.{ .field = .name, .op = .like }}, .order_by = .name, .direction = .desc, .bind_limit = true },
         .children = .{ .filters = &.{.{ .field = .title }}, .order_by = &.{.{ .field = .id, .direction = .desc }} },
     });
-    try t.expectEqualStrings("SELECT l.\"id\" AS \"left_id\", l.\"name\" AS \"left_name\", r.\"id\" AS \"right_id\", r.\"author\" AS \"right_author\", r.\"title\" AS \"right_title\" FROM (SELECT \"id\", \"name\" FROM \"authors\" WHERE \"name\" LIKE $1 ORDER BY \"name\" DESC LIMIT $2) AS l LEFT JOIN \"books\" AS r ON l.\"id\" = r.\"author\" AND (r.\"title\" = $3) ORDER BY l.\"name\" DESC, l.\"id\" DESC, r.\"id\" DESC", P.sql);
+    try t.expectEqualStrings("SELECT l.\"id\" AS \"left_id\", l.\"name\" AS \"left_name\", r.\"id\" AS \"right_id\", r.\"author\" AS \"right_author\", r.\"title\" AS \"right_title\" FROM (SELECT \"id\", \"name\" FROM \"authors\" WHERE \"name\" LIKE $1 ORDER BY \"name\" DESC, \"id\" DESC LIMIT $2) AS l LEFT JOIN \"books\" AS r ON l.\"id\" = r.\"author\" AND (r.\"title\" = $3) ORDER BY l.\"name\" DESC, l.\"id\" DESC, r.\"id\" DESC", P.sql);
     try t.expect(P.Args == @Tuple(&.{ []const u8, u32, []const u8 }));
+    // The key orders pages without becoming a cursor value.
+    const Next = Shelf.planWhere(.sqlite, .{ .parents = .{ .order_by = .id, .bind_after = true, .limit = 2 } });
+    try t.expect(std.mem.find(u8, Next.sql, "WHERE \"id\" > ? ORDER BY \"id\" ASC LIMIT 2) AS l") != null);
+    const Titles = orm.Relation(Books, .id, Books, .id, .many).planWhere(.sqlite, .{ .parents = .{ .order_by = .title, .tie_breaker = .author, .bind_after = true, .limit = 2 } });
+    try t.expect(std.mem.find(u8, Titles.sql, "(\"title\", \"author\") > (?, ?) ORDER BY \"title\" ASC, \"author\" ASC, \"id\" ASC LIMIT 2) AS l") != null);
     // A limit alone still selects a fixed set of parents.
     const Limited = Shelf.planWhere(.sqlite, .{ .parents = .{ .limit = 2 } });
     try t.expect(std.mem.find(u8, Limited.sql, "ORDER BY \"id\" ASC LIMIT 2) AS l") != null);

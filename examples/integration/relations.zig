@@ -65,6 +65,14 @@ fn filtered(db: anytype, a: std.mem.Allocator, comptime d: orm.Dialect) !void {
         try t.expectEqual(6, children);
     }
     {
+        // Pages over repeated labels return every parent once, in key order.
+        for ([_]i64{ 2, 4, 1, 3, 5 }, 0..) |id, offset| {
+            var page = try Many.loadWhere(db, a, d, .{ .parents = .{ .order_by = .label, .limit = 1, .bind_offset = true } }, .{@as(u32, @intCast(offset))});
+            defer page.deinit();
+            try t.expect(page.rows.len == 1 and page.rows[0].parent.id == id);
+        }
+    }
+    {
         var none = try Many.loadWhere(db, a, d, .{ .parents = .{ .filters = &.{.{ .field = .id }} } }, .{99});
         defer none.deinit();
         try t.expectEqual(0, none.rows.len);

@@ -149,9 +149,13 @@ pub fn Builder(comptime table: []const u8, comptime T: type, comptime Options: t
             return F;
         }
         pub fn readPlan(comptime d: Dialect, comptime names: []const u8, comptime R: type, comptime options: Options) type {
+            return keyedPlan(d, names, R, options, null);
+        }
+        /// last_key ends the ORDER BY unless the options already sort by it.
+        pub fn keyedPlan(comptime d: Dialect, comptime names: []const u8, comptime R: type, comptime options: Options, comptime last_key: ?Field) type {
             var capacity: usize = 3;
             for (options.filters) |f| capacity += @max(2, f.list_size);
-            @setEvalBranchQuota(4000 + capacity * 1000);
+            @setEvalBranchQuota(20_000 + capacity * 1000);
             const where = conditions(d, terms(T, "", options.filters), options.combine, 0);
             var args = where.args;
             var sql: []const u8 = "SELECT " ++ names ++ " FROM " ++ d.quote(table);
@@ -175,6 +179,9 @@ pub fn Builder(comptime table: []const u8, comptime T: type, comptime Options: t
                 if (options.order_by == null or options.order_by.? == key) @compileError("tie_breaker requires a different order_by field");
                 sql = sql ++ ", " ++ orderBy(d, T, "", @tagName(key), options.direction);
             }
+            if (last_key) |key| if (options.order_by != key and options.tie_breaker != key) {
+                sql = sql ++ (if (options.order_by == null) " ORDER BY " else ", ") ++ orderBy(d, T, "", @tagName(key), options.direction);
+            };
             const tail = page(d, options, args.len);
             return Plan(.select, sql ++ tail.sql ++ "", @Tuple(args ++ tail.args), R, d);
         }
