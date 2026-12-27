@@ -141,7 +141,7 @@ struct 또는 enum이 `Sql`, `toSql`, `fromSql(Sql) !Self`를 선언하면 사�
 
 ## 쓰기의 한계
 
-PostgreSQL과 MySQL 계열은 소수 자릿수나 시각 정밀도가 더 작은 컬럼에 쓰면 값을 반올림할 수 있다.
+PostgreSQL, MySQL 계열, DuckDB는 소수 자릿수나 시각 정밀도가 더 작은 컬럼에 쓰면 값을 반올림할 수 있다.
 쓰기 때마다 컬럼 정보를 조회하지는 않는다. 이 차이는 `checkColumns`가 찾아내며, 문서에 배포 전 실행을 권한다.
 
 ## 그 밖의 영향

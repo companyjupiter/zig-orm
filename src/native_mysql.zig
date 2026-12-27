@@ -206,6 +206,7 @@ fn takeValue(r: *Reader, comptime T: type, meta: Meta, remaining: *[]u8) !types.
     };
 }
 fn rowData(bytes: []const u8, comptime Row: type, meta: [std.meta.fieldNames(Row).len]Meta, remaining: *[]u8) !Row {
+    @setEvalBranchQuota(types.branches(Row));
     var r = Reader.fixed(bytes);
     if (try r.takeByte() != 0) return error.InvalidPacket;
     const fields = comptime std.meta.fieldNames(Row);
@@ -278,6 +279,7 @@ pub fn selectCached(p: *Link, comptime P: type, args: P.Args, rows: []P.Row, tex
 }
 
 fn read(r: *Reader, w: *Writer, comptime P: type, args: P.Args, rows: []P.Row, text: []u8, tx: bool, cache: ?*?Link.ReadStatement) ![]P.Row {
+    @setEvalBranchQuota(types.branches(P.Row));
     if ((P.dialect != .mysql and P.dialect != .mariadb) or !comptime std.mem.startsWith(u8, P.sql, "SELECT ")) @compileError("expected MySQL SELECT");
     var wire = Wire{ .r = r, .w = w };
     const fields = comptime std.meta.fieldNames(P.Row);
@@ -435,6 +437,7 @@ fn prepare(wire: *Wire, comptime P: type, comptime columns: usize, cache: ?*?Lin
 }
 
 fn execute(wire: *Wire, comptime P: type, args: P.Args, comptime columns: usize, cache: ?*?Link.ReadStatement) ![4]u8 {
+    @setEvalBranchQuota(types.branches(P.Args));
     const id = try prepare(wire, P, columns, cache);
     const names = comptime std.meta.fieldNames(P.Args);
     var buf: [32768]u8 = undefined;

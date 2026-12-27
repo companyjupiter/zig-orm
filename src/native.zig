@@ -50,6 +50,7 @@ fn Oids(comptime Row: type) type {
     return [std.meta.fieldNames(Row).len]u32;
 }
 fn description(r: *Reader, comptime Row: type, len: usize) !Oids(Row) {
+    @setEvalBranchQuota(types.branches(Row));
     const fields = comptime std.meta.fieldNames(Row);
     if (len < 2) return error.InvalidPacket;
     if (try r.takeInt(u16, .big) != fields.len) return error.ColumnCount;
@@ -71,6 +72,7 @@ fn description(r: *Reader, comptime Row: type, len: usize) !Oids(Row) {
     return oids;
 }
 fn dataRow(r: *Reader, comptime Row: type, oids: Oids(Row), len: usize, text: *[]u8) !Row {
+    @setEvalBranchQuota(types.branches(Row));
     const fields = comptime std.meta.fieldNames(Row);
     if (len < 2) return error.InvalidPacket;
     if (try r.takeInt(u16, .big) != fields.len) return error.ColumnCount;
@@ -179,6 +181,7 @@ pub const Postgres = struct {
         }
     }
     fn execute(w: *Writer, comptime P: type, args: P.Args, comptime read: bool) !void {
+        @setEvalBranchQuota(types.branches(P.Args));
         var scratch: [32768]u8 = undefined;
         var msg = Writer.fixed(&scratch);
         const fields = comptime std.meta.fieldNames(P.Args);

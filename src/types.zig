@@ -121,8 +121,14 @@ pub fn holdsSlice(comptime T: type) bool {
     return comptime containsPointer(T);
 }
 
+/// Comptime branch quota for a loop over every field of a row or argument tuple.
+pub fn branches(comptime T: type) comptime_int {
+    return 10_000 + 2000 * if (T == void) 0 else std.meta.fieldNames(T).len;
+}
+
 pub fn uses(comptime P: type, comptime wanted: Family) bool {
     return comptime blk: {
+        @setEvalBranchQuota(branches(P.Args) + if (@hasDecl(P, "Row")) branches(P.Row) else 0);
         // Write plans may leave out Row.
         for (.{ P.Args, if (@hasDecl(P, "Row")) P.Row else void }) |T| {
             if (T == void) continue;
@@ -231,6 +237,7 @@ pub fn needsPrefix(comptime d: Dialect, comptime T: type) bool {
 }
 
 fn longestTag(comptime T: type) usize {
+    @setEvalBranchQuota(branches(T));
     var n: usize = 1;
     // VARCHAR(n) counts characters. Bytes are an upper bound.
     for (std.meta.fieldNames(T)) |name| n = @max(n, name.len);

@@ -111,6 +111,7 @@ fn prepare(self: Db, comptime Plan: type, args: Plan.Args) !*c.sqlite3_stmt {
     return stmt;
 }
 fn bindArgs(self: Db, comptime Plan: type, stmt: *c.sqlite3_stmt, args: Plan.Args) !void {
+    @setEvalBranchQuota(types.branches(Plan.Args));
     if (self.trace) |log| log(Plan.sql);
     const fields = comptime std.meta.fieldNames(Plan.Args);
 
@@ -180,6 +181,7 @@ fn stepWrite(self: Db, stmt: *c.sqlite3_stmt) !usize {
 }
 
 fn requireValueRow(comptime Row: type) void {
+    @setEvalBranchQuota(types.branches(Row));
     inline for (std.meta.fieldNames(Row)) |field| {
         const T = types.scalar(@FieldType(Row, field));
         if (types.holdsSlice(T))
@@ -259,6 +261,7 @@ pub fn Cursor(comptime Row: type) type {
 }
 
 inline fn stepRow(self: Db, comptime Row: type, stmt: *c.sqlite3_stmt) !?Row {
+    @setEvalBranchQuota(types.branches(Row));
     switch (c.sqlite3_step(stmt)) {
         c.SQLITE_DONE => return null,
         c.SQLITE_ROW => {},
@@ -495,6 +498,7 @@ pub fn PreparedRead(comptime P: type) type {
         }
         /// Reset on every exit, including conversion errors.
         pub fn one(self: *@This(), args: P.Args) !?P.Row {
+            @setEvalBranchQuota(types.branches(P.Row));
             comptime requireValueRow(P.Row);
             var timer = Observer.begin(self.db.observer, .sqlite, P.sql);
             defer Observer.Timer.finish(timer);

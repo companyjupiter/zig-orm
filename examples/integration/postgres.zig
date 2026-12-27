@@ -81,6 +81,7 @@ pub fn main(init: std.process.Init) !void {
     try @import("joins.zig").verify(db, init.gpa, .postgres);
     try @import("types.zig").verify(db, init.gpa, .postgres);
     try legacy(db);
+    try mismatched(db);
     try @import("server.zig").bench(init.io, db, .postgres);
     if (init.environ_map.get("ORM_ITERATIONS") != null) try @import("load.zig").run(init, orm.Postgres, config, .postgres);
     try std.testing.expectError(error.NoVisibleColumns, db.checkColumns(Users));
@@ -132,6 +133,44 @@ pub fn main(init: std.process.Init) !void {
 }
 
 /// A table the ORM did not create, read and written without casts.
+/// Untyped parameters must never be reinterpreted by a column of another type.
+fn mismatched(db: orm.Postgres) !void {
+    const t = std.testing;
+    _ = try db.run(Statement("CREATE TEMP TABLE mismatched(id bigint, big bigint, ratio float8, small int, doc jsonb, at timestamptz, local_at timestamp)", void), .{});
+    const Big = orm.Model("mismatched", struct { id: i64, big: orm.Timestamp });
+    const Ratio = orm.Model("mismatched", struct { id: i64, ratio: orm.Timestamp });
+    const Small = orm.Model("mismatched", struct { id: i64, small: enum { user } });
+    const at: orm.Timestamp = .{ .unix_micros = 1_750_000_000_000_000 };
+    try t.expectError(error.ExecutionFailed, db.run(Big.insert(.postgres), .{ 1, at }));
+    try t.expectError(error.ExecutionFailed, db.run(Ratio.insert(.postgres), .{ 1, at }));
+    try t.expectError(error.ExecutionFailed, db.run(Small.insert(.postgres), .{ 1, .user }));
+    // A document may be part of a larger buffer with no terminator.
+    const Doc = orm.Model("mismatched", struct { id: i64, doc: orm.Json });
+    const buffer: []const u8 = "{\"a\": 1}, trailing";
+    try t.expectEqual(1, try db.run(Doc.insert(.postgres), .{ 2, .{ .text = buffer[0..8] } }));
+    // Ancient, far future and pre-epoch instants under unusual session settings.
+    const Times = orm.Model("mismatched", struct { id: i64, at: orm.Timestamp, local_at: orm.Timestamp });
+    _ = try db.run(Statement("SET DateStyle = 'SQL, DMY'", void), .{});
+    _ = try db.run(Statement("SET TIME ZONE 'Asia/Seoul'", void), .{});
+    const Epochs = Statement("SELECT (extract(epoch from at) * 1000000)::bigint AS a, (extract(epoch from local_at) * 1000000)::bigint AS b FROM mismatched WHERE id = 3", struct { a: i64, b: i64 });
+    for ([_]i64{ 0, -1, -1_500_000, 946_684_799_999_999, -62_135_596_800_000_001, -62_167_219_200_000_001, -210_866_803_200_000_000, 253_402_300_800_000_000, 8_999_999_999_999_999_999 }) |n| {
+        const value: orm.Timestamp = .{ .unix_micros = n };
+        _ = try db.run(Times.insert(.postgres), .{ 3, value, value });
+        var rows = try db.query(Epochs, .{});
+        defer rows.close();
+        const row = (try rows.next()).?;
+        try t.expectEqual(n, row.a);
+        try t.expectEqual(n, row.b);
+        var found = try db.query(Times.select(.postgres, &.{ .at, .local_at }, .at), .{value});
+        defer found.close();
+        const back = (try found.next()).?;
+        try t.expect(back.at.unix_micros == n and back.local_at.unix_micros == n);
+        _ = try db.run(Times.delete(.postgres, .id), .{3});
+    }
+    try t.expectError(error.InvalidTimestamp, db.run(Times.insert(.postgres), .{ 3, .{ .unix_micros = -210_866_803_200_000_001 }, at }));
+    _ = try db.run(Statement("RESET DateStyle", void), .{});
+    _ = try db.run(Statement("SET TIME ZONE DEFAULT", void), .{});
+}
 fn legacy(db: orm.Postgres) !void {
     const t = std.testing;
     inline for (.{

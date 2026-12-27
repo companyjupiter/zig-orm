@@ -141,3 +141,7 @@ check 'const C=struct{v:[]const u8, pub const Sql=[]const u8; pub const sql_buff
 check '_ = orm.Model("t",struct{v:enum(u8){a,_}}).createTable(.sqlite,.{});' 'enum must be exhaustive'
 check '_ = orm.Model("t",struct{v:u64}).createTable(.sqlite,.{});' 'unsupported field type: u64'
 check '_ = orm.Relation(orm.Model("p",struct{id:i32}),.id,orm.Model("c",struct{p:i64}),.p,.many);' 'eager loading requires i64 keys'
+# Wide models and large batches must compile on every driver.
+if [ "${shard%/*}" = 1 ]; then
+    "$zig_bin" build-exe -fno-emit-bin -lc --dep orm -Mroot=examples/integration/wide.zig -Morm=src/root.zig
+fi

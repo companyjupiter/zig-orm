@@ -17,6 +17,10 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         const readPlan = Builder.readPlan;
         const writePlan = Builder.writePlan;
         pub const Field = std.meta.FieldEnum(T);
+        /// Comptime branches a plan over n columns may use. Names count per character.
+        fn quota(comptime n: usize) comptime_int {
+            return 10_000 + 2000 * (n + std.meta.fieldNames(T).len);
+        }
         pub const Row = T;
         pub const table_name = table;
         pub fn quotedTable(comptime d: Dialect) []const u8 {
@@ -59,6 +63,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         pub fn createTable(comptime d: Dialect, comptime options: TableOptions) type {
             const fields = std.meta.fieldNames(T);
             if (fields.len == 0) @compileError("empty table");
+            @setEvalBranchQuota(quota(options.primary_key.len));
             var sql: []const u8 = (if (options.temporary) "CREATE TEMPORARY TABLE " else "CREATE TABLE ") ++ d.quote(table) ++ " (";
             for (fields, 0..) |name, i| {
                 sql = sql ++ (if (i == 0) "" else ", ");
@@ -98,6 +103,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
 
         pub fn createIndex(comptime d: Dialect, comptime name: []const u8, comptime cols: []const IndexColumn, comptime options: IndexOptions) type {
             if (cols.len == 0) @compileError("empty index");
+            @setEvalBranchQuota(quota(cols.len) + cols.len * cols.len);
             var sql: []const u8 = (if (options.unique) "CREATE UNIQUE INDEX " else "CREATE INDEX ") ++ d.quote(name) ++ " ON " ++ d.quote(table) ++ " (";
             for (cols, 0..) |col, i| {
                 for (cols[0..i]) |prev| if (prev.field == col.field) @compileError("duplicate index field");
@@ -405,6 +411,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         }
         fn project(comptime d: Dialect, comptime cols: []const Field, comptime options: Options, comptime distinct: bool) type {
             if (cols.len == 0) @compileError("empty projection");
+            @setEvalBranchQuota(quota(cols.len));
             var field_names: [cols.len][:0]const u8 = undefined;
             var types: [cols.len]type = undefined;
             var names: []const u8 = "";

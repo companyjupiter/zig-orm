@@ -63,6 +63,7 @@ const Buffer = struct {
     }
 };
 fn copyRow(value: anytype, storage: anytype) !@TypeOf(value) {
+    @setEvalBranchQuota(types.branches(@TypeOf(value)));
     var row = value;
     inline for (comptime std.meta.fieldNames(@TypeOf(row))) |field| {
         const T = @FieldType(@TypeOf(row), field);

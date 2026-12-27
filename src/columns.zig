@@ -93,6 +93,7 @@ const Declared = struct {
 };
 
 pub fn compare(comptime Model: type, comptime dialect: Dialect, rows: anytype) !void {
+    @setEvalBranchQuota(types.branches(Model.Row));
     const names = comptime std.meta.fieldNames(Model.Row);
     var seen: [names.len]bool = @splat(false);
     var any = false;

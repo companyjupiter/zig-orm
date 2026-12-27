@@ -56,12 +56,14 @@ pub fn close(self: Db) void {
     PQfinish(self.handle);
 }
 fn parameterTypes(comptime Args: type) [std.meta.fieldNames(Args).len]c_uint {
+    @setEvalBranchQuota(field_types.branches(Args));
     const fields = std.meta.fieldNames(Args);
     var out: [fields.len]c_uint = undefined;
     for (fields, &out) |name, *oid| oid.* = codec.parameterOid(scalar(@FieldType(Args, name)));
     return out;
 }
 fn execute(self: Db, comptime P: type, args: P.Args, expected: c_int, prepared: ?[*:0]const u8, comptime pipeline: bool) !*Result {
+    @setEvalBranchQuota(field_types.branches(P.Args));
     if (P.dialect != .postgres) @compileError("expected PostgreSQL plan");
     if (comptime std.mem.findScalar(u8, P.sql, 0) != null) return error.InvalidSql;
     const fields = comptime std.meta.fieldNames(P.Args);
@@ -182,6 +184,7 @@ fn cursor(self: Db, comptime P: type, args: P.Args, prepared: ?[*:0]const u8) !C
     return resultCursor(P, try self.execute(P, args, 2, prepared, false));
 }
 fn resultCursor(comptime P: type, result: *Result) !Cursor(P.Row) {
+    @setEvalBranchQuota(field_types.branches(P.Row));
     errdefer PQclear(result);
     const fields = comptime std.meta.fieldNames(P.Row);
     if (PQnfields(result) != fields.len) return error.ColumnCount;
@@ -208,6 +211,7 @@ pub fn Cursor(comptime Row: type) type {
             PQclear(self.result);
         }
         pub fn next(self: *@This()) !?Row {
+            @setEvalBranchQuota(field_types.branches(Row));
             errdefer if (self.timer) |*timer| {
                 timer.failed = true;
             };
@@ -399,6 +403,7 @@ pub fn fetchInto(self: Db, comptime P: type, args: P.Args, rows: []P.Row, text: 
 
 /// Internal transport for explicit AWS Emulator plans only.
 pub fn emulatorRead(self: Db, sql: [:0]const u8, comptime Row: type, rows: []Row, text: []u8) ![]Row {
+    @setEvalBranchQuota(field_types.branches(Row));
     const result = try self.checked(PQexec(self.handle, sql.ptr), 2);
     defer PQclear(result);
     const names = comptime std.meta.fieldNames(Row);

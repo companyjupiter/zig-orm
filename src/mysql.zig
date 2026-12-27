@@ -181,6 +181,7 @@ fn Slot(comptime T: type) type {
     };
 }
 fn Slots(comptime Args: type) type {
+    @setEvalBranchQuota(types.branches(Args));
     const names = std.meta.fieldNames(Args);
     var list: [names.len]type = undefined;
     for (names, 0..) |name, i| list[i] = Slot(scalar(@FieldType(Args, name)));
@@ -260,6 +261,7 @@ fn execute(self: Db, comptime P: type, args: P.Args, comptime read: bool) !*Stat
     return stmt;
 }
 fn bindExecute(self: Db, comptime P: type, stmt: *Statement, args: P.Args, comptime direct: bool) !void {
+    @setEvalBranchQuota(types.branches(P.Args));
     const fields = comptime std.meta.fieldNames(P.Args);
     var params: [fields.len]Param = undefined;
     var slots: Slots(P.Args) = undefined;
@@ -307,6 +309,7 @@ fn queryImpl(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
     return self.cursor(P, stmt, null, null);
 }
 fn cursor(self: Db, comptime P: type, stmt: *Statement, active: ?*bool, scratch: ?[]align(16) u8) !Cursor(P.Row) {
+    @setEvalBranchQuota(types.branches(P.Row));
     const fields = comptime std.meta.fieldNames(P.Row);
     if (mysql_stmt_field_count(stmt) != fields.len) return error.ColumnCount;
     var kinds: [fields.len]Kind = undefined;
@@ -350,6 +353,7 @@ pub fn Cursor(comptime Row: type) type {
         }
         /// Text borrows the current row until the next fetch or close.
         pub fn next(self: *@This()) !?Row {
+            @setEvalBranchQuota(types.branches(Row));
             errdefer if (self.timer) |*timer| {
                 timer.failed = true;
             };
@@ -549,6 +553,7 @@ pub fn fetchWithScratch(self: Db, comptime P: type, args: P.Args, rows: []P.Row,
 extern fn mysql_fetch_lengths(*anyopaque) ?[*]const c_ulong;
 /// Internal transport for explicit AWS Emulator plans only.
 pub fn emulatorRead(self: Db, sql: [:0]const u8, comptime Row: type, rows: []Row, text: []u8) ![]Row {
+    @setEvalBranchQuota(types.branches(Row));
     if (mysql_real_query(self.handle, sql.ptr, sql.len) != 0) return self.failure(null, error.ExecutionFailed);
     const result = mysql_store_result(self.handle) orelse return error.ResultFailed;
     defer mysql_free_result(result);

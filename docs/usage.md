@@ -48,7 +48,7 @@ Every driver accepts the same field types since 3.6. The table shows the columns
 | `orm.Decimal(p, s)` | NUMERIC(p,s) | DECIMAL(p,s) | DECIMAL(p,s) | TEXT |
 | `orm.Json` | JSONB | JSON | JSON | TEXT |
 
-Existing tables need no casts in SQL. A field reads any integer width and checks the range, so `i64` reads `integer` and `serial` columns, and `u32` reads `INT UNSIGNED`. Values outside the field return `IntegerOutOfRange` instead of wrapping. `f64` reads 32-bit floats. Enums also read and write native PostgreSQL, MySQL and DuckDB enum columns.
+Existing tables need no casts in SQL. A field reads integer columns up to 64 bits and checks the range, so `i64` reads `integer` and `serial` columns, and `u32` reads `INT UNSIGNED`. Values outside the field return `IntegerOutOfRange` instead of wrapping. `f64` reads 32-bit floats. Enums also read and write native PostgreSQL, MySQL and DuckDB enum columns.
 
 기존 테이블을 SQL 캐스팅 없이 읽습니다. 정수는 컬럼 폭과 상관없이 읽고 필드 범위를 넘으면 값을 자르지 않고 `IntegerOutOfRange`를 반환합니다.
 
@@ -87,14 +87,14 @@ const Email = struct {
 ### Limits to check before deploying
 
 - Run `db.checkColumns(Model)`. It reports columns that would lose data for this model, not differences from the generated DDL. A narrower integer column passes because the server rejects values that do not fit.
-- PostgreSQL, MySQL and MariaDB **round** decimals and timestamps written to a column with fewer decimals or less time precision. The ORM does not look up columns on each write. `checkColumns` finds these.
+- PostgreSQL, MySQL, MariaDB and DuckDB **round** decimals and timestamps written to a column with fewer decimals or less time precision. The ORM does not look up columns on each write. `checkColumns` finds these.
 - MySQL and MariaDB **truncate** out-of-range integers when strict SQL mode is off. Keep `STRICT_TRANS_TABLES`.
 - DuckDB `TIMESTAMPTZ` is unsupported. Reads return `ColumnType`, but a write can shift by the session time zone.
 - The ORM does not validate JSON when writing. JSON columns are validated by the server. SQLite TEXT and a plain MariaDB `LONGTEXT` are not.
-- MariaDB's native `UUID` type, arrays, `u64`, `f32` and intervals are unsupported.
+- MariaDB's native `UUID` type, DuckDB `HUGEINT`, arrays, `u64`, `f32` and intervals are unsupported.
 - The AWS Emulator mode accepts integers, enums and custom types over them, in addition to its previous types.
 
-배포 전에 `checkColumns`를 실행하세요. PostgreSQL과 MySQL 계열은 자릿수가 더 작은 컬럼에 쓴 소수와 시각을 반올림할 수 있습니다. 엄격 모드를 끈 MySQL은 범위를 넘는 정수를 자릅니다. DuckDB `TIMESTAMPTZ`는 지원하지 않으며, JSON 문법은 서버의 JSON 컬럼만 검증합니다.
+배포 전에 `checkColumns`를 실행하세요. PostgreSQL, MySQL 계열, DuckDB는 자릿수가 더 작은 컬럼에 쓴 소수와 시각을 반올림할 수 있습니다. 엄격 모드를 끈 MySQL은 범위를 넘는 정수를 자릅니다. DuckDB `TIMESTAMPTZ`는 지원하지 않으며, JSON 문법은 서버의 JSON 컬럼만 검증합니다.
 
 Pass `.sqlite = false` in b.dependency options to omit SQLite linkage and examples. For example, `zig build -Dsqlite=false -Dpostgres=true` builds the libpq examples.
 

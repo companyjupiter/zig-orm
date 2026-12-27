@@ -26,6 +26,7 @@ fn literal(w: *std.Io.Writer, x: anytype) !void {
     }
 }
 fn render(comptime P: type, args: P.Args, buf: []u8) ![:0]const u8 {
+    @setEvalBranchQuota(types.branches(P.Args));
     if (!std.mem.startsWith(u8, P.sql, "SELECT ") or std.mem.findAny(u8, P.sql, ";\x00'\\") != null or std.mem.find(u8, P.sql, "--") != null or std.mem.find(u8, P.sql, "/*") != null) return error.InvalidPlan;
     var w = std.Io.Writer.fixed(buf);
     var rest: []const u8 = P.sql;

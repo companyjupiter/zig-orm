@@ -1,6 +1,7 @@
 //! PostgreSQL type OIDs and binary values, shared by libpq and the native client.
 const std = @import("std");
 const types = @import("types.zig");
+const calendar = @import("calendar.zig");
 
 const unix_micros_at_2000 = 946_684_800_000_000;
 const unix_days_at_2000 = 10_957;
@@ -19,13 +20,17 @@ pub fn parameterOid(comptime T: type) u32 {
         .uuid => 2950,
         .date => 1082,
         .decimal => 1700,
-        .tag, .timestamp, .json => 0,
+        // Assigning json to a jsonb column converts it.
+        .json => 114,
+        .tag, .timestamp => 0,
     };
 }
 
-/// JSON is sent as text because json and jsonb differ in binary form.
+/// Values without a declared type travel as text. A column of another type would
+/// reinterpret their binary form instead of rejecting it. libpq ignores the length
+/// of text values, so those must end with a zero byte.
 pub fn parameterFormat(comptime T: type) u16 {
-    return if (comptime types.family(T) == .json) 0 else 1;
+    return if (parameterOid(T) == 0) 0 else 1;
 }
 
 pub fn accepts(comptime T: type, oid: u32) bool {
@@ -52,7 +57,8 @@ fn isText(oid: u32) bool {
 pub fn Scratch(comptime T: type) type {
     return [
         switch (types.family(T)) {
-            .int, .float, .timestamp => 8,
+            .int, .float => 8,
+            .timestamp => 40,
             .boolean => 1,
             .date => 4,
             .uuid => 16,
@@ -69,6 +75,7 @@ pub fn Slot(comptime T: type) type {
 
 /// One slot per argument, so large batches use only the space they need.
 pub fn Slots(comptime Args: type) type {
+    @setEvalBranchQuota(types.branches(Args));
     const names = std.meta.fieldNames(Args);
     var list: [names.len]type = undefined;
     for (names, 0..) |name, i| list[i] = Slot(types.scalar(@FieldType(Args, name)));
@@ -90,11 +97,18 @@ pub fn write(comptime T: type, value: types.Encoded(T), scratch: *Scratch(T)) ![
             std.mem.writeInt(i32, scratch, days, .big);
         },
         .timestamp => {
-            const micros = std.math.sub(i64, value.unix_micros, unix_micros_at_2000) catch return error.InvalidTimestamp;
-            std.mem.writeInt(i64, scratch, micros, .big);
+            // 4714-11-24 BC is the first instant PostgreSQL can store.
+            if (value.unix_micros < -210_866_803_200_000_000) return error.InvalidTimestamp;
+            const v = calendar.split(value.unix_micros);
+            // Year 0 is 1 BC. Leading four-digit years parse the same under any DateStyle.
+            const bc = v.date.year <= 0;
+            const year: u32 = @abs(if (bc) 1 - v.date.year else v.date.year);
+            return std.fmt.bufPrintSentinel(scratch, "{d:0>4}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}:{d:0>2}.{d:0>6}+00{s}", .{ year, v.date.month, v.date.day, v.hour, v.minute, v.second, v.micros, if (bc) " BC" else "" }, 0) catch unreachable;
         },
         .decimal => return writeNumeric(types.Encoded(T), value, scratch),
-        .text, .tag => return checkText(value),
+        .text => return checkText(value),
+        // Tag names are zero terminated.
+        .tag => return value,
         .json => return checkText(value.text),
         .blob => return value.bytes,
     }
@@ -259,14 +273,20 @@ test "numeric rejects special and malformed values" {
 
 test "dates and timestamps cross both epochs" {
     for ([_]i64{ 0, -1, 1, 946_684_799_999_999, 946_684_800_000_000, 253_402_300_799_999_999 }) |n| {
-        try roundTrip(types.Timestamp, .{ .unix_micros = n }, 1184);
-        try roundTrip(types.Timestamp, .{ .unix_micros = n }, 1114);
+        var wire: [8]u8 = undefined;
+        std.mem.writeInt(i64, &wire, n - unix_micros_at_2000, .big);
+        inline for (.{ 1184, 1114 }) |id| try t.expectEqual(n, (try read(types.Timestamp, id, &wire)).unix_micros);
     }
     for ([_]i32{ 0, -1, 10_956, 10_957, -354_285, 2_932_896 }) |n| try roundTrip(types.Date, .{ .days_since_epoch = n }, 1082);
     inline for (.{ "7fffffffffffffff", "8000000000000000" }) |bad| try t.expectError(error.InvalidTimestamp, read(types.Timestamp, 1184, &hex(bad)));
     inline for (.{ "7fffffff", "80000000" }) |bad| try t.expectError(error.InvalidDate, read(types.Date, 1082, &hex(bad)));
     var scratch: Scratch(types.Timestamp) = undefined;
     try t.expectError(error.InvalidTimestamp, write(types.Timestamp, .{ .unix_micros = std.math.minInt(i64) }, &scratch));
+    inline for (.{ -1, 0, 253_402_300_800_000_000, -62_135_596_800_000_001 }, .{ "1969-12-31 23:59:59.999999+00", "1970-01-01 00:00:00.000000+00", "10000-01-01 00:00:00.000000+00", "0001-12-31 23:59:59.999999+00 BC" }) |n, text| {
+        const bytes = try write(types.Timestamp, .{ .unix_micros = n }, &scratch);
+        try t.expectEqualStrings(text, bytes);
+        try t.expectEqual(0, bytes.ptr[bytes.len]);
+    }
     var small: Scratch(types.Date) = undefined;
     try t.expectError(error.InvalidDate, write(types.Date, .{ .days_since_epoch = std.math.minInt(i32) }, &small));
 }
@@ -300,7 +320,7 @@ test "columns are accepted by OID" {
     try t.expect(accepts(Role, 25) and accepts(Role, 16384) and !accepts(Role, 20));
     try t.expect(accepts([]const u8, 1042) and !accepts([]const u8, 16384));
     try t.expect(accepts(types.Timestamp, 1114) and accepts(types.Timestamp, 1184) and !accepts(types.Timestamp, 1082));
-    // The server infers these from the target column.
-    try t.expect(parameterOid(Role) == 0 and parameterOid(types.Timestamp) == 0 and parameterOid(types.Json) == 0);
-    try t.expect(parameterFormat(types.Json) == 0 and parameterFormat(Role) == 1);
+    // The server infers these from the target column, so they must be text.
+    inline for (.{ Role, types.Timestamp }) |T| try t.expect(parameterOid(T) == 0 and parameterFormat(T) == 0);
+    try t.expect(parameterOid(types.Json) == 114 and parameterFormat(types.Json) == 1);
 }

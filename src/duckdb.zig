@@ -188,6 +188,7 @@ fn execute(self: Db, comptime P: type, args: P.Args) !Result {
     return self.bound(P, stmt.?, args);
 }
 fn bound(self: Db, comptime P: type, stmt: *Statement, args: P.Args) !Result {
+    @setEvalBranchQuota(types.branches(P.Args));
     inline for (comptime std.meta.fieldNames(P.Args), 1..) |name, i| try bind(stmt, i, @field(args, name));
     var result = std.mem.zeroes(Result);
     errdefer duckdb_destroy_result(&result);
@@ -315,6 +316,7 @@ fn queryImpl(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
     return cursor(P, try self.execute(P, args));
 }
 fn cursor(comptime P: type, raw: Result) !Cursor(P.Row) {
+    @setEvalBranchQuota(types.branches(P.Row));
     var result = raw;
     errdefer duckdb_destroy_result(&result);
     const fields = comptime std.meta.fieldNames(P.Row);
@@ -346,6 +348,7 @@ pub fn Cursor(comptime Row: type) type {
             duckdb_destroy_result(&self.result);
         }
         pub fn next(self: *@This()) !?Row {
+            @setEvalBranchQuota(types.branches(Row));
             errdefer if (self.timer) |*timer| {
                 timer.failed = true;
             };
