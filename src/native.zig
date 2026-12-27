@@ -359,6 +359,7 @@ pub fn Client(comptime dialect: orm.Dialect) type {
         }
         pub fn fetchInto(self: Self, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) ![]P.Row {
             if (P.dialect != dialect) @compileError("wrong dialect");
+            if (dialect != .postgres) try MySql.requireUtc(P, self.link.utc);
             if (!self.link.gate.tryLock()) return error.ConnectionBusy;
             return self.fetchReserved(P, args, rows, text);
         }
@@ -389,6 +390,7 @@ pub fn Client(comptime dialect: orm.Dialect) type {
                 .insert, .update, .delete => {},
                 else => @compileError("expected INSERT, UPDATE or DELETE"),
             }
+            if (dialect != .postgres) try MySql.requireUtc(P, self.link.utc);
             if (!self.link.gate.tryLock()) return error.ConnectionBusy;
             defer self.link.gate.unlock(self.link.io);
             return self.link.timed(usize, Driver.run, .{ self.link, P, args });
@@ -419,6 +421,7 @@ pub fn Client(comptime dialect: orm.Dialect) type {
         }
         pub fn fetchAsync(self: Self, comptime P: type, args: P.Args, rows: []P.Row, text: []u8) !Io.Future(anyerror![]P.Row) {
             if (P.dialect != dialect) @compileError("wrong dialect");
+            if (dialect != .postgres) try MySql.requireUtc(P, self.link.utc);
             const Task = struct {
                 fn run(client: Self, params: P.Args, out: []P.Row, buf: []u8) anyerror![]P.Row {
                     return client.fetchReserved(P, params, out, buf);

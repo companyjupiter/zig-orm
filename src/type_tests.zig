@@ -263,3 +263,15 @@ test "columns that hold every model value are compatible" {
         try t.expectEqual(case[3], compatible(case[0], ?case[1], case[2]));
     }
 }
+
+test "instants split into calendar fields on both sides of 1970" {
+    const last = calendar.split(-1);
+    try t.expectEqual(calendar.Instant{ .date = .{ .year = 1969, .month = 12, .day = 31 }, .hour = 23, .minute = 59, .second = 59, .micros = 999_999 }, last);
+    for ([_]i64{ 0, -1, 1, -86_400_000_000, 951_868_799_000_001, 253_402_300_799_999_999, std.math.minInt(i64), std.math.maxInt(i64) }) |n| try t.expectEqual(n, try calendar.join(calendar.split(n)));
+    var bad = last;
+    bad.hour = 24;
+    try t.expectError(error.InvalidTimestamp, calendar.join(bad));
+    bad = last;
+    bad.date.month = 0;
+    try t.expectError(error.InvalidTimestamp, calendar.join(bad));
+}

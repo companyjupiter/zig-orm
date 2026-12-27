@@ -7,7 +7,7 @@ pub fn main(init: std.process.Init) !void {
         // The native clients run no DDL, so the script creates this table.
         inline for (.{ orm.Dialect.postgres, orm.Dialect.mysql, orm.Dialect.mariadb }) |engine|
             if (std.mem.eql(u8, env.get("ORM_ENGINE") orelse return error.MissingOrmEngine, @tagName(engine)))
-                return std.Io.File.stdout().writeStreamingAll(init.io, Types.Every.createTable(engine, .{}).sql);
+                return std.Io.File.stdout().writeStreamingAll(init.io, Types.Every.createTable(engine, .{}).sql ++ (if (engine == .postgres) "" else ";" ++ Types.Legacy.table));
         return error.InvalidEngine;
     }
     const ca_file = env.get("ORM_CA") orelse return error.MissingOrmCa;
@@ -83,7 +83,7 @@ fn verify(comptime d: orm.Dialect, c: orm.Native.Config, wrong_ca: []const u8, t
         try std.testing.expectEqual(42, (try db.fetchInto(Id, .{42}, &ids, &.{}))[0].id);
         try std.testing.expectEqualStrings("hello", (try db.fetchInto(P, .{42}, &rows, &text))[0].name);
     }
-    if (d == .postgres) try Types.verifyInto(db, d);
+    if (d == .postgres) try Types.verifyInto(db, d) else try mysqlTypes(d, c);
     // Once a result cannot be fully consumed, the next call must not read
     // the tail of the old response as a new result.
     try std.testing.expectError(error.TextBufferTooSmall, db.fetchInto(P, .{42}, &rows, text[0..1]));
@@ -103,6 +103,77 @@ fn verify(comptime d: orm.Dialect, c: orm.Native.Config, wrong_ca: []const u8, t
             std.debug.print("rejected " ++ field ++ " {s}\n", .{@errorName(err)});
         }
     }
+}
+
+/// Time zones, unsigned columns and wide decimals of the MySQL family.
+fn mysqlTypes(comptime d: orm.Dialect, c: orm.Native.Config) !void {
+    const t = std.testing;
+    const Client = orm.Native.Client(d);
+    const L = Types.Legacy;
+    const Add = L.Model.insert(d);
+    const Get = L.Model.select(d, std.enums.values(L.Model.Field), .id);
+    {
+        const local = try Client.open(c);
+        defer local.close();
+        var rows: [1]Get.Row = undefined;
+        try t.expectError(error.UtcSessionRequired, local.run(Add, L.values(d)));
+        try t.expectError(error.UtcSessionRequired, local.fetchInto(Get, .{1}, &rows, &.{}));
+        try t.expectError(error.UtcSessionRequired, local.fetchAsync(Get, .{1}, &rows, &.{}));
+        // Nothing was sent, so the session stays usable and no row exists.
+        try t.expect(local.healthy());
+        const Id = L.Model.select(d, &.{.id}, .id);
+        var ids: [1]Id.Row = undefined;
+        try t.expectEqual(0, (try local.fetchInto(Id, .{1}, &ids, &.{})).len);
+    }
+    var utc = c;
+    utc.utc = true;
+    const db = try Client.open(utc);
+    defer db.close();
+    try Types.verifyInto(db, d);
+    try t.expectEqual(1, try db.run(Add, L.values(d)));
+    var rows: [1]Get.Row = undefined;
+    try t.expectEqualDeep(L.values(d)[1], (try db.fetchInto(Get, .{1}, &rows, &.{}))[0].at);
+    try t.expectEqual(L.values(d)[2], rows[0].local_at);
+    try t.expectEqual(4294967295, rows[0].small);
+    {
+        // Another session in +09:00 must see the same instant in both columns.
+        const other = try Client.open(c);
+        defer other.close();
+        try orm.Native.MySql.control(other.link, "SET time_zone = '+09:00'", false);
+        const P = L.Epochs(d);
+        var got: [1]P.Row = undefined;
+        const row = (try other.fetchInto(P, .{}, &got, &.{}))[0];
+        try t.expectEqual(L.at.unix_micros, row.a);
+        try t.expectEqual(L.at.unix_micros, row.b);
+    }
+    {
+        const P = L.Wide.select(d, &.{.id}, .amount);
+        const Put = L.Wide.insert(d);
+        for ([_]i128{ 90071992547409930, 90071992547409931 }, 1..) |n, id| _ = try db.run(Put, .{ @as(i64, @intCast(id)), .{ .unscaled = n } });
+        var ids: [2]P.Row = undefined;
+        const found = try db.fetchInto(P, .{.{ .unscaled = 90071992547409931 }}, &ids, &.{});
+        try t.expectEqual(1, found.len);
+        try t.expectEqual(2, found[0].id);
+    }
+    const Zone = struct {
+        fn change(lease: Client, _: void) !void {
+            try orm.Native.MySql.control(lease.link, "SET time_zone = '+09:00'", false);
+        }
+        fn check(lease: Client, _: void) !void {
+            const P = L.TimeZone(d);
+            var got: [1]P.Row = undefined;
+            var text: [16]u8 = undefined;
+            try t.expectEqualStrings("+00:00", (try lease.fetchInto(P, .{}, &got, &text))[0].zone);
+        }
+    };
+    var pool = try orm.Pool(Client, 1).initManaged(c.io, utc, 1000);
+    defer pool.deinit();
+    try pool.withConnection({}, Zone.change);
+    try pool.withConnection({}, Zone.check);
+    try t.expectEqual(0, pool.stats().reconnects);
+    // Last, because a conversion error leaves the result unread.
+    var ids: [1]L.Huge(d).Row = undefined;
+    try t.expectError(error.IntegerOutOfRange, db.fetchInto(L.Huge(d), .{}, &ids, &.{}));
 }
 
 fn exercise(comptime d: orm.Dialect, c: orm.Native.Config) !void {

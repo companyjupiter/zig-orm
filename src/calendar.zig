@@ -30,3 +30,35 @@ pub fn toDays(c: Civil) error{InvalidDate}!i64 {
     const doy = @divTrunc(153 * (if (month > 2) month - 3 else month + 9) + 2, 5) + c.day - 1;
     return era * 146097 + yoe * 365 + @divTrunc(yoe, 4) - @divTrunc(yoe, 100) + doy - 719468;
 }
+
+/// A UTC instant as the calendar fields that MySQL-family drivers exchange.
+pub const Instant = struct { date: Civil, hour: u8 = 0, minute: u8 = 0, second: u8 = 0, micros: u32 = 0 };
+
+const micros_per_day = 86_400_000_000;
+
+pub fn split(unix_micros: i64) Instant {
+    // Floor so instants before 1970 stay on their own day.
+    const rest: u64 = @intCast(@mod(unix_micros, micros_per_day));
+    const seconds = rest / 1_000_000;
+    return .{
+        .date = fromDays(@divFloor(unix_micros, micros_per_day)),
+        .hour = @intCast(seconds / 3600),
+        .minute = @intCast(seconds / 60 % 60),
+        .second = @intCast(seconds % 60),
+        .micros = @intCast(rest % 1_000_000),
+    };
+}
+
+pub fn join(v: Instant) error{InvalidTimestamp}!i64 {
+    if (v.hour > 23 or v.minute > 59 or v.second > 59 or v.micros > 999_999) return error.InvalidTimestamp;
+    const days = toDays(v.date) catch return error.InvalidTimestamp;
+    const seconds = (@as(i64, v.hour) * 60 + v.minute) * 60 + v.second;
+    // The first representable day starts below minInt, so add in a wider type.
+    return std.math.cast(i64, @as(i128, days) * micros_per_day + seconds * 1_000_000 + v.micros) orelse error.InvalidTimestamp;
+}
+
+/// MySQL-family dates have four-digit years.
+pub fn serverYear(date: Civil) error{InvalidDate}!u16 {
+    if (date.year < 0 or date.year > 9999) return error.InvalidDate;
+    return @intCast(date.year);
+}

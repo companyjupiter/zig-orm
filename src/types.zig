@@ -123,7 +123,8 @@ pub fn holdsSlice(comptime T: type) bool {
 
 pub fn uses(comptime P: type, comptime wanted: Family) bool {
     return comptime blk: {
-        for (.{ P.Args, P.Row }) |T| {
+        // Write plans may leave out Row.
+        for (.{ P.Args, if (@hasDecl(P, "Row")) P.Row else void }) |T| {
             if (T == void) continue;
             for (std.meta.fieldNames(T)) |name| if (family(scalar(@FieldType(T, name))) == wanted) break :blk true;
         }

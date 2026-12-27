@@ -211,3 +211,33 @@ pub fn verifyInto(db: anytype, comptime d: orm.Dialect) !void {
     try t.expectEqual(1, try db.run(Every.update(d, .doc, .id), .{ orm.Json{ .text = "[1]" }, 3 }));
     try t.expectEqual(1, try db.run(Every.update(d, .maybe_role, .id), .{ Role.admin, 3 }));
 }
+
+/// MySQL-family columns that the ORM would not create itself.
+pub const Legacy = struct {
+    pub const table = "CREATE TABLE orm_legacy(id INT UNSIGNED PRIMARY KEY, at TIMESTAMP(6) NOT NULL, local_at DATETIME(6) NOT NULL, small INT UNSIGNED NOT NULL);" ++
+        "CREATE TABLE orm_wide(id BIGINT PRIMARY KEY, amount DECIMAL(38,0) NOT NULL);";
+    pub const Model = orm.Model("orm_legacy", struct { id: i64, at: orm.Timestamp, local_at: orm.Timestamp, small: u32 });
+    pub const Wide = orm.Model("orm_wide", struct { id: i64, amount: orm.Decimal(38, 0) });
+    pub const at: orm.Timestamp = .{ .unix_micros = 1_750_000_000_123_456 };
+    pub fn values(comptime d: orm.Dialect) Model.insert(d).Args {
+        return .{ 1, at, at, 4294967295 };
+    }
+    /// UNIX_TIMESTAMP reads the stored instant of a TIMESTAMP column directly.
+    pub fn Epochs(comptime d: orm.Dialect) type {
+        return Plan(d, "SELECT CAST(UNIX_TIMESTAMP(at) * 1000000 AS SIGNED) AS a, CAST(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', local_at) AS SIGNED) AS b FROM orm_legacy", struct { a: i64, b: i64 });
+    }
+    pub fn TimeZone(comptime d: orm.Dialect) type {
+        return Plan(d, "SELECT CAST(@@session.time_zone AS CHAR) AS zone", struct { zone: []const u8 });
+    }
+    pub fn Huge(comptime d: orm.Dialect) type {
+        return Plan(d, "SELECT CAST(18446744073709551615 AS UNSIGNED) AS v", struct { v: i64 });
+    }
+    fn Plan(comptime d: orm.Dialect, comptime text: [:0]const u8, comptime Result: type) type {
+        return struct {
+            pub const dialect = d;
+            pub const Args = @Tuple(&.{});
+            pub const Row = Result;
+            pub const sql = text;
+        };
+    }
+};
