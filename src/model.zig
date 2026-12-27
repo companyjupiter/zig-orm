@@ -19,7 +19,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         pub const Field = std.meta.FieldEnum(T);
         /// Comptime branches a plan over n columns may use. Names count per character.
         fn quota(comptime n: usize) comptime_int {
-            return 10_000 + 2000 * (n + std.meta.fieldNames(T).len);
+            return 20_000 + 2000 * (n + std.meta.fieldNames(T).len);
         }
         pub const Row = T;
         pub const table_name = table;
@@ -128,14 +128,85 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         pub fn join(comptime d: Dialect, comptime Right: type, comptime kind: JoinKind, comptime lhs: Field, comptime rhs: Right.Field, comptime left_cols: []const Field, comptime right_cols: []const Right.Field) type {
             return joinVia(d, Right, kind, lhs, rhs, left_cols, right_cols, null);
         }
+        pub const Sort = struct { field: Field, direction: sql_builder.Direction = .asc };
+        /// Filters and sort fields name their side with .left or .right.
+        pub fn JoinOptions(comptime Right: type) type {
+            return struct {
+                pub const Where = union(enum) { left: Filter, right: Right.Filter };
+                pub const OrderBy = union(enum) { left: Sort, right: Right.Sort };
+                /// Part of the join condition, so a left join keeps unmatched left rows.
+                on: []const Right.Filter = &.{},
+                on_combine: Combine = .all,
+                /// WHERE conditions on the joined rows.
+                filters: []const Where = &.{},
+                combine: Combine = .all,
+                order_by: []const OrderBy = &.{},
+                limit: ?u32 = null,
+                offset: u32 = 0,
+                bind_limit: bool = false,
+                bind_offset: bool = false,
+            };
+        }
+        /// Bind on values, filter values, limit, then offset.
+        pub fn joinWhere(comptime d: Dialect, comptime Right: type, comptime kind: JoinKind, comptime lhs: Field, comptime rhs: Right.Field, comptime left_cols: []const Field, comptime right_cols: []const Right.Field, comptime options: JoinOptions(Right)) type {
+            @setEvalBranchQuota(quota(left_cols.len + right_cols.len));
+            var filters: [options.filters.len]sql_builder.Term = undefined;
+            for (options.filters, &filters) |filter, *out| out.* = switch (filter) {
+                .left => |f| sql_builder.term(T, "l.", f),
+                .right => |f| sql_builder.term(Right.Row, "r.", f),
+            };
+            var order: []const u8 = "";
+            for (options.order_by, 0..) |sort, i| {
+                for (options.order_by[0..i]) |previous| if (std.meta.activeTag(previous) == sort) switch (sort) {
+                    .left => |s| if (previous.left.field == s.field) @compileError("duplicate order field"),
+                    .right => |s| if (previous.right.field == s.field) @compileError("duplicate order field"),
+                };
+                order = order ++ (if (i == 0) "" else ", ") ++ switch (sort) {
+                    .left => |s| sql_builder.orderBy(d, T, "l.", @tagName(s.field), s.direction),
+                    .right => |s| sql_builder.orderBy(d, Right.Row, "r.", @tagName(s.field), s.direction),
+                };
+            }
+            sql_builder.requirePage(options, order.len != 0);
+            const where = filters;
+            return joinPlan(d, Right, kind, lhs, rhs, left_cols, right_cols, null, .{
+                .on = sql_builder.terms(Right.Row, "r.", options.on),
+                .on_combine = options.on_combine,
+                .filters = &where,
+                .combine = options.combine,
+                .order_by = order,
+                .limit = options.limit,
+                .offset = options.offset,
+                .bind_limit = options.bind_limit,
+                .bind_offset = options.bind_offset,
+            });
+        }
         pub fn joinVia(comptime d: Dialect, comptime Right: type, comptime kind: JoinKind, comptime lhs: Field, comptime rhs: Right.Field, comptime left_cols: []const Field, comptime right_cols: []const Right.Field, comptime through: anytype) type {
+            return joinPlan(d, Right, kind, lhs, rhs, left_cols, right_cols, through, .{});
+        }
+        /// Resolved clauses of one join. Shared with relations.
+        pub const JoinParts = struct {
+            /// Replaces the left table. Its parameters come first.
+            source: ?sql_builder.Fragment = null,
+            on: []const sql_builder.Term = &.{},
+            on_combine: Combine = .all,
+            filters: []const sql_builder.Term = &.{},
+            combine: Combine = .all,
+            order_by: []const u8 = "",
+            limit: ?u32 = null,
+            offset: u32 = 0,
+            bind_limit: bool = false,
+            bind_offset: bool = false,
+        };
+        pub fn joinPlan(comptime d: Dialect, comptime Right: type, comptime kind: JoinKind, comptime lhs: Field, comptime rhs: Right.Field, comptime left_cols: []const Field, comptime right_cols: []const Right.Field, comptime through: anytype, comptime parts: JoinParts) type {
             const L = @FieldType(T, @tagName(lhs));
             const R = @FieldType(Right.Row, @tagName(rhs));
             if (scalar(L) != scalar(R)) @compileError("incompatible join key types");
             types_sql.requireFilter(d, L, .eq);
             const n = left_cols.len + right_cols.len;
             if (n == 0) @compileError("empty join projection");
-            @setEvalBranchQuota(4000 + 1000 * n);
+            var values: usize = parts.on.len + parts.filters.len;
+            for (parts.on ++ parts.filters) |filter| values += filter.list_size;
+            @setEvalBranchQuota(4000 + 1000 * (n + values));
             var names: [n][:0]const u8 = undefined;
             var types: [n]type = undefined;
             var sql: []const u8 = "SELECT ";
@@ -156,7 +227,8 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             }
             const Result = @Struct(.auto, null, &names, &types, &@splat(.{}));
             const op = if (kind == .left) " LEFT JOIN " else " INNER JOIN ";
-            const from = " FROM " ++ d.quote(table) ++ " AS l";
+            const source: sql_builder.Fragment = parts.source orelse .{ .sql = d.quote(table) };
+            const from = " FROM " ++ source.sql ++ " AS l";
             const to = op ++ d.quote(Right.table_name) ++ " AS r ON ";
             const a = "l." ++ d.quote(@tagName(lhs));
             const b = "r." ++ d.quote(@tagName(rhs));
@@ -166,7 +238,21 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 op ++ through.model.quotedTable(d) ++ " AS j ON " ++
                     a ++ " = j." ++ d.quote(@tagName(through.left)) ++
                     to ++ "j." ++ d.quote(@tagName(through.right)) ++ " = " ++ b;
-            return Plan(.select, sql ++ from ++ link, @Tuple(&.{}), Result, d);
+            var args = source.args;
+            sql = sql ++ from ++ link;
+            if (parts.on.len != 0) {
+                const on = sql_builder.conditions(d, parts.on, parts.on_combine, args.len);
+                sql = sql ++ " AND (" ++ on.sql ++ ")";
+                args = args ++ on.args;
+            }
+            if (parts.filters.len != 0) {
+                const where = sql_builder.conditions(d, parts.filters, parts.combine, args.len);
+                sql = sql ++ " WHERE " ++ where.sql;
+                args = args ++ where.args;
+            }
+            if (parts.order_by.len != 0) sql = sql ++ " ORDER BY " ++ parts.order_by;
+            const tail = sql_builder.page(d, parts, args.len);
+            return Plan(.select, sql ++ tail.sql ++ "", @Tuple(args ++ tail.args), Result, d);
         }
 
         pub fn insert(comptime d: Dialect) type {
@@ -318,13 +404,13 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             _ = Key(key);
             return find(d, cols, .{ .filters = &.{.{ .field = key }} });
         }
-        pub const Combine = enum { all, any };
+        pub const Combine = sql_builder.Combine;
         pub const Filter = struct {
             connector: ?Combine = null,
             open_groups: usize = 0,
             close_groups: usize = 0,
             field: Field,
-            op: enum { eq, ne, lt, lte, gt, gte, is_null, is_not_null, like, between, in_list } = .eq,
+            op: sql_builder.Op = .eq,
             list_size: usize = 0,
             negate: bool = false,
         };
@@ -332,7 +418,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
             filters: []const Filter = &.{},
             combine: Combine = .all,
             order_by: ?Field = null,
-            direction: enum { asc, desc } = .asc,
+            direction: sql_builder.Direction = .asc,
             tie_breaker: ?Field = null,
             limit: ?u32 = null,
             offset: u32 = 0,
@@ -362,6 +448,8 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         /// Runtime optional predicates. Null skips a predicate. Append required pagination arguments after filter values.
         pub fn search(db: anytype, allocator: std.mem.Allocator, comptime d: Dialect, comptime cols: []const Field, comptime options: Options, values: anytype) !OwnedResult(find(d, cols, .{}).Row) {
             const n = options.filters.len;
+            // One function builds a plan for every filter mask.
+            @setEvalBranchQuota(quota(cols.len) << @min(n, 6));
             if (n > 6) @compileError("search supports at most six filters");
             const page_args = comptime blk: {
                 var page = options;
@@ -391,7 +479,11 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
         }
 
         pub fn find(comptime d: Dialect, comptime cols: []const Field, comptime options: Options) type {
-            return project(d, cols, options, false);
+            return project(d, cols, options, false, null);
+        }
+        /// find, with key as the last sort field so equal rows keep one order.
+        pub fn findKeyed(comptime d: Dialect, comptime cols: []const Field, comptime options: Options, comptime key: Field) type {
+            return project(d, cols, options, false, key);
         }
         /// Deduplicate complete projected rows before pagination.
         pub fn findDistinct(comptime d: Dialect, comptime cols: []const Field, comptime options: Options) type {
@@ -402,14 +494,14 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                     } else @compileError("DISTINCT ordering requires a projected field");
                 }
             }
-            return project(d, cols, options, true);
+            return project(d, cols, options, true, null);
         }
         /// Include one row for each distinct tuple, including tuples containing NULL.
         pub fn countDistinct(comptime d: Dialect, comptime cols: []const Field, comptime options: Options) type {
             const Sub = findDistinct(d, cols, .{ .filters = options.filters, .combine = options.combine });
             return Plan(.select, "SELECT COUNT(*) AS " ++ d.quote("total") ++ " FROM (" ++ Sub.sql ++ ") AS distinct_rows", Sub.Args, struct { total: i64 }, d);
         }
-        fn project(comptime d: Dialect, comptime cols: []const Field, comptime options: Options, comptime distinct: bool) type {
+        fn project(comptime d: Dialect, comptime cols: []const Field, comptime options: Options, comptime distinct: bool, comptime key: ?Field) type {
             if (cols.len == 0) @compileError("empty projection");
             @setEvalBranchQuota(quota(cols.len));
             var field_names: [cols.len][:0]const u8 = undefined;
@@ -424,7 +516,7 @@ pub fn Model(comptime table: []const u8, comptime T: type) type {
                 names = names ++ (if (i == 0) "" else ", ") ++ d.quote(name);
             }
             const R = @Struct(.auto, null, &field_names, &types, &@splat(.{}));
-            return readPlan(d, if (distinct) "DISTINCT " ++ names else names, R, options);
+            return Builder.keyedPlan(d, if (distinct) "DISTINCT " ++ names else names, R, options, key);
         }
         fn existencePlan(comptime d: Dialect, comptime options: Options) type {
             // A text marker has a consistent wire type on every supported driver.

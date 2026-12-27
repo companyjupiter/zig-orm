@@ -21,6 +21,24 @@ const copied = std.enums.values(Copy.Field);
 const id = all[0];
 const Narrow = orm.Model("narrow", struct { id: i64, at: ?i64, score: ?f64, active: bool });
 
+// Six filters build 64 plans in one call.
+fn search(db: anytype, comptime d: orm.Dialect, comptime n: usize, gpa: std.mem.Allocator) !void {
+    const Search = orm.Model("search_table", blk: {
+        var names: [n][:0]const u8 = undefined;
+        for (&names, 0..) |*name, i| name.* = std.fmt.comptimePrint("search_field{d:0>2}", .{i});
+        break :blk @Struct(.auto, null, &names, &@as([n]type, @splat(i64)), &@splat(.{}));
+    });
+    const fields = std.enums.values(Search.Field);
+    const filters = comptime blk: {
+        var out: [6]Search.Filter = undefined;
+        for (&out, 0..) |*f, i| f.* = .{ .field = fields[i] };
+        break :blk out;
+    };
+    const value: ?i64 = null;
+    var found = try Search.search(db, gpa, d, fields[0..2], .{ .filters = &filters }, .{ value, value, value, value, value, value });
+    defer found.deinit();
+}
+
 fn use(comptime Driver: type, comptime d: orm.Dialect) type {
     return struct {
         fn reads(db: Driver, gpa: std.mem.Allocator) !void {
@@ -36,6 +54,8 @@ fn use(comptime Driver: type, comptime d: orm.Dialect) type {
             defer stmt.close();
             _ = Wide.whereIn(all, id, Narrow.select(d, &.{.id}, .id), .subquery);
             _ = Wide.summarize(d, id, all[1], true);
+            _ = Wide.joinWhere(d, Copy, .left, id, copied[0], all, copied, .{ .on = &.{.{ .field = copied[1] }}, .filters = &.{.{ .left = .{ .field = id } }}, .limit = 1 });
+            _ = orm.Relation(Wide, id, Copy, copied[0], .many).planWhere(d, .{ .parents = .{ .filters = &.{.{ .field = id }}, .limit = 1 }, .children = .{ .filters = &.{.{ .field = copied[1] }} } });
             _ = Wide.countDistinct(d, all, .{});
         }
         fn writes(db: Driver) !void {
@@ -80,6 +100,7 @@ pub fn main(init: std.process.Init) !void {
     inline for (.{ .{ orm.Postgres, .postgres }, .{ orm.MySql, .mysql }, .{ orm.MySql, .mariadb }, .{ orm.DuckDb, .duckdb }, .{ orm.Db, .sqlite } }) |pair| {
         const db: pair[0] = undefined;
         try use(pair[0], pair[1]).reads(db, init.gpa);
+        inline for (.{ 10, 16 }) |n| try search(db, pair[1], n, init.gpa);
         if (pair[1] != .duckdb) try use(pair[0], pair[1]).writes(db);
     }
     inline for (.{ .postgres, .mysql, .mariadb }) |d| try native(d, undefined);

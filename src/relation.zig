@@ -1,6 +1,7 @@
 const std = @import("std");
 const orm = @import("root.zig");
 const owned = @import("owned.zig");
+const sql_builder = @import("sql.zig");
 const isKey = @import("types.zig").isKey;
 
 pub const Kind = enum { one, many };
@@ -34,9 +35,54 @@ fn build(comptime Parent: type, comptime pk: Parent.Field, comptime Child: type,
                 pub const sql = Flat.sql ++ " ORDER BY l." ++ d.quote(@tagName(pk));
             };
         }
+        pub const Options = struct {
+            /// Select parents as in find. The limit counts parents, not joined rows.
+            parents: Parent.Options = .{},
+            /// Parents without a matching child keep an empty list.
+            children: struct {
+                filters: []const Child.Filter = &.{},
+                combine: Child.Combine = .all,
+                order_by: []const Child.Sort = &.{},
+            } = .{},
+        };
+        /// Bind the parent plan's values, then the child filter values.
+        pub fn planWhere(comptime d: orm.Dialect, comptime options: Options) type {
+            const fields = std.meta.tags(Parent.Field);
+            const selected = options.parents;
+            const paged = selected.limit != null or selected.bind_limit;
+            // Pages need the parent key too, or equal sort values could move between them.
+            var Source = Parent.findKeyed(d, fields, selected, pk);
+            // Without a page only the outer query sorts.
+            if (!paged) Source = Parent.find(d, fields, .{ .filters = selected.filters, .combine = selected.combine });
+            @setEvalBranchQuota(100000);
+            // The parent key keeps rows of parents with equal sort values together.
+            const keys = [_]?Parent.Field{ selected.order_by, selected.tie_breaker, if (selected.order_by == pk or selected.tie_breaker == pk) null else pk };
+            var order: []const u8 = "";
+            for (keys) |maybe| if (maybe) |key| {
+                order = order ++ (if (order.len == 0) "" else ", ") ++ sql_builder.orderBy(d, Parent.Row, "l.", @tagName(key), selected.direction);
+            };
+            for (options.children.order_by, 0..) |sort, i| {
+                for (options.children.order_by[0..i]) |previous| if (previous.field == sort.field) @compileError("duplicate order field");
+                order = order ++ ", " ++ sql_builder.orderBy(d, Child.Row, "r.", @tagName(sort.field), sort.direction);
+            }
+            return Parent.joinPlan(d, Child, .left, pk, fk, fields, std.meta.tags(Child.Field), through, .{
+                .source = if (paged or selected.filters.len != 0) .{ .sql = "(" ++ Source.sql ++ ")", .args = argTypes(Source.Args) } else null,
+                .on = sql_builder.terms(Child.Row, "r.", options.children.filters),
+                .on_combine = options.children.combine,
+                .order_by = order,
+            });
+        }
+        /// Load selected parents with their selected children in one query.
+        pub fn loadWhere(db: anytype, allocator: std.mem.Allocator, comptime d: orm.Dialect, comptime options: Options, args: planWhere(d, options).Args) !owned.Result(Entry) {
+            return group(try db.fetchAll(allocator, planWhere(d, options), args));
+        }
         /// One ordered LEFT JOIN; rows and all text share a single arena.
         pub fn load(db: anytype, allocator: std.mem.Allocator, comptime d: orm.Dialect) !owned.Result(Entry) {
-            var flat = try db.fetchAll(allocator, plan(d), .{});
+            return group(try db.fetchAll(allocator, plan(d), .{}));
+        }
+        /// Rows of one parent must be adjacent.
+        fn group(result: anytype) !owned.Result(Entry) {
+            var flat = result;
             errdefer flat.deinit();
             const arena = flat.arena.allocator();
             var groups: std.ArrayList(Entry) = .empty;
@@ -49,16 +95,25 @@ fn build(comptime Parent: type, comptime pk: Parent.Field, comptime Child: type,
                     try groups.append(arena, .{ .parent = parent, .children = children[used..used] });
                 }
                 if (@field(row, "right_" ++ @tagName(fk)) == null) continue;
-                const group = &groups.items[groups.items.len - 1];
-                if (kind == .one and group.children.len > 0) return error.CardinalityViolation;
+                const entry = &groups.items[groups.items.len - 1];
+                if (kind == .one and entry.children.len > 0) return error.CardinalityViolation;
                 inline for (comptime std.meta.fieldNames(Child.Row)) |name| {
                     const value = @field(row, "right_" ++ name);
                     @field(children[used], name) = if (@typeInfo(@FieldType(Child.Row, name)) == .optional) value else value orelse return error.UnexpectedNull;
                 }
                 used += 1;
-                group.children = children[used - group.children.len - 1 .. used];
+                entry.children = children[used - entry.children.len - 1 .. used];
             }
             return .{ .arena = flat.arena, .rows = groups.items };
         }
     };
+}
+
+fn argTypes(comptime Args: type) []const type {
+    const names = std.meta.fieldNames(Args);
+    @setEvalBranchQuota(1000 + 100 * names.len);
+    var out: [names.len]type = undefined;
+    for (names, &out) |name, *T| T.* = @FieldType(Args, name);
+    const result = out;
+    return &result;
 }

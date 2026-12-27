@@ -64,6 +64,8 @@ MySQL과 MariaDB에서도 InnoDB 같은 트랜잭션 지원 테이블에 `try db
 
 [저자와 책 예제](../examples/integration/joins.zig)는 `Authors.join(.sqlite, Books, .left, .id, .author_id, &.{.id}, &.{ .id, .title })`로 책이 없는 저자도 조회합니다. 결과의 `left_id`와 `right_id`로 각 테이블의 ID를 구분합니다. LEFT JOIN의 오른쪽 필드는 모두 옵셔널이며, 일치하는 행만 필요하면 `.inner`를 사용하세요. 옵셔널을 제외한 조인 키 타입이 같아야 합니다. 현재 셀프 조인을 포함해 두 대상 사이의 동등 조건 하나를 지원합니다.
 
+`Authors.joinWhere`는 마지막 인자로 필터, 정렬, LIMIT을 받습니다. 필터와 정렬 필드는 `.left`나 `.right`로 테이블을 고릅니다. `on`은 조인 조건이라 LEFT JOIN에서 맞는 책이 없는 저자도 남고, `filters`의 오른쪽 조건은 그런 저자를 뺍니다. 값은 `on`, `filters`, limit, offset 순서로 바인딩하세요. LIMIT은 결합된 행의 수입니다. 부모 수로 제한하려면 [관계 조회](usage.md#filter-and-limit-relations)를 쓰세요. NULL의 정렬 위치는 DB마다 다릅니다.
+
 ### 모델에서 테이블 만들기
 
 `Users.createTable(.sqlite, .{ .primary_key = &.{.id} })`로 생성한 SQL을 확인한 뒤 `db.run(Create, .{})`으로 실행하세요. 옵셔널 필드에만 NULL을 허용합니다. 기본 키 목록에 여러 필드를 넣으면 복합 키가 됩니다. MySQL과 MariaDB의 TEXT 기본 키에는 별도 DDL이 필요합니다. [조인 예제](../examples/integration/joins.zig)는 임시 테이블을 사용합니다. 기존 테이블이 있으면 오류를 반환하며 스키마를 자동 변경하지 않습니다.

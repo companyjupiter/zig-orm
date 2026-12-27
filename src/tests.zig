@@ -997,3 +997,47 @@ test "single and multiple results clean up optional text and blobs on allocation
     try db.exec("CREATE TABLE payloads(id INTEGER, label TEXT, bytes BLOB); INSERT INTO payloads VALUES (1,'text',zeroblob(5000)), (2,NULL,NULL)");
     try t.checkAllAllocationFailures(t.allocator, Work.read, .{db});
 }
+
+const Authors = orm.Model("authors", struct { id: i64, name: ?[]const u8 });
+const Books = orm.Model("books", struct { id: i64, author: i64, title: []const u8 });
+
+test "existing joins and relations keep their SQL" {
+    const Join = Authors.join(.postgres, Books, .left, .id, .author, &.{.id}, &.{.title});
+    try t.expectEqualStrings("SELECT l.\"id\" AS \"left_id\", r.\"title\" AS \"right_title\" FROM \"authors\" AS l LEFT JOIN \"books\" AS r ON l.\"id\" = r.\"author\"", Join.sql);
+    const All = orm.Relation(Authors, .id, Books, .author, .many).plan(.mysql);
+    try t.expectEqualStrings("SELECT l.`id` AS `left_id`, l.`name` AS `left_name`, r.`id` AS `right_id`, r.`author` AS `right_author`, r.`title` AS `right_title` FROM `authors` AS l LEFT JOIN `books` AS r ON l.`id` = r.`author` ORDER BY l.`id`", All.sql);
+    try t.expectEqual(0, std.meta.fieldNames(All.Args).len);
+}
+
+test "join options bind in SQL order" {
+    const P = Authors.joinWhere(.postgres, Books, .left, .id, .author, &.{.id}, &.{.title}, .{
+        .on = &.{ .{ .field = .title, .op = .like }, .{ .field = .id, .op = .in_list, .list_size = 2, .connector = .any } },
+        .filters = &.{ .{ .left = .{ .field = .id, .op = .between, .open_groups = 1 } }, .{ .right = .{ .field = .title, .connector = .any, .close_groups = 1 } }, .{ .left = .{ .field = .name, .op = .is_null } } },
+        .order_by = &.{ .{ .left = .{ .field = .name, .direction = .desc } }, .{ .right = .{ .field = .id } } },
+        .bind_limit = true,
+        .bind_offset = true,
+    });
+    try t.expectEqualStrings("SELECT l.\"id\" AS \"left_id\", r.\"title\" AS \"right_title\" FROM \"authors\" AS l LEFT JOIN \"books\" AS r ON l.\"id\" = r.\"author\" AND (r.\"title\" LIKE $1 OR r.\"id\" IN ($2, $3)) WHERE (l.\"id\" BETWEEN $4 AND $5 OR r.\"title\" = $6) AND l.\"name\" IS NULL ORDER BY l.\"name\" DESC, r.\"id\" ASC LIMIT $7 OFFSET $8", P.sql);
+    try t.expect(P.Args == @Tuple(&.{ []const u8, i64, i64, i64, i64, []const u8, u32, u32 }));
+    const Any = Authors.joinWhere(.mysql, Books, .inner, .id, .author, &.{.id}, &.{}, .{ .combine = .any, .filters = &.{ .{ .left = .{ .field = .id } }, .{ .right = .{ .field = .id } } }, .limit = 5 });
+    try t.expectEqualStrings("SELECT l.`id` AS `left_id` FROM `authors` AS l INNER JOIN `books` AS r ON l.`id` = r.`author` WHERE l.`id` = ? OR r.`id` = ? LIMIT 5", Any.sql);
+}
+
+test "relation options limit parents and filter children" {
+    const Shelf = orm.Relation(Authors, .id, Books, .author, .many);
+    const P = Shelf.planWhere(.postgres, .{
+        .parents = .{ .filters = &.{.{ .field = .name, .op = .like }}, .order_by = .name, .direction = .desc, .bind_limit = true },
+        .children = .{ .filters = &.{.{ .field = .title }}, .order_by = &.{.{ .field = .id, .direction = .desc }} },
+    });
+    try t.expectEqualStrings("SELECT l.\"id\" AS \"left_id\", l.\"name\" AS \"left_name\", r.\"id\" AS \"right_id\", r.\"author\" AS \"right_author\", r.\"title\" AS \"right_title\" FROM (SELECT \"id\", \"name\" FROM \"authors\" WHERE \"name\" LIKE $1 ORDER BY \"name\" DESC, \"id\" DESC LIMIT $2) AS l LEFT JOIN \"books\" AS r ON l.\"id\" = r.\"author\" AND (r.\"title\" = $3) ORDER BY l.\"name\" DESC, l.\"id\" DESC, r.\"id\" DESC", P.sql);
+    try t.expect(P.Args == @Tuple(&.{ []const u8, u32, []const u8 }));
+    // The key orders pages without becoming a cursor value.
+    const Next = Shelf.planWhere(.sqlite, .{ .parents = .{ .order_by = .id, .bind_after = true, .limit = 2 } });
+    try t.expect(std.mem.find(u8, Next.sql, "WHERE \"id\" > ? ORDER BY \"id\" ASC LIMIT 2) AS l") != null);
+    const Titles = orm.Relation(Books, .id, Books, .id, .many).planWhere(.sqlite, .{ .parents = .{ .order_by = .title, .tie_breaker = .author, .bind_after = true, .limit = 2 } });
+    try t.expect(std.mem.find(u8, Titles.sql, "(\"title\", \"author\") > (?, ?) ORDER BY \"title\" ASC, \"author\" ASC, \"id\" ASC LIMIT 2) AS l") != null);
+    // A limit alone still selects a fixed set of parents.
+    const Limited = Shelf.planWhere(.sqlite, .{ .parents = .{ .limit = 2 } });
+    try t.expect(std.mem.find(u8, Limited.sql, "ORDER BY \"id\" ASC LIMIT 2) AS l") != null);
+    try t.expect(std.mem.endsWith(u8, Limited.sql, " ORDER BY l.\"id\" ASC"));
+}

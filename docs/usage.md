@@ -232,6 +232,22 @@ Each load runs one ordered LEFT JOIN and materializes all projected values in an
 
 관계 조회는 부모마다 별도 쿼리를 실행하지 않습니다. 한 번의 조인 결과 전체를 메모리에 담으므로 큰 테이블은 평면 쿼리로 읽으세요. 부모 키는 고유해야 하며 일대일 관계에서 자식이 중복되면 오류를 반환합니다.
 
+### Filter and limit relations
+
+`loadWhere` reads selected parents and children in the same single query.
+
+```zig
+var page = try Roster.loadWhere(db, allocator, .sqlite, .{
+    .parents = .{ .filters = &.{.{ .field = .label, .op = .like }}, .order_by = .label, .tie_breaker = .id, .limit = 20 },
+    .children = .{ .filters = &.{.{ .field = .name, .op = .is_not_null }}, .order_by = &.{.{ .field = .id }} },
+}, .{"r%"});
+defer page.deinit();
+```
+
+`parents` takes the same options as `find`, including `bind_limit` and `bind_after`. The limit counts parents, so no parent loses children to it. Parents with equal sort values are ordered by the parent key, so offset pages neither repeat nor skip them on unchanged data. With `bind_after`, set `tie_breaker` to the key unless `order_by` is unique. Parents without a matching child stay with an empty slice. `.one` counts only children that pass the filter. Bind the parent values first, in `find` order, then the child filter values. The number of children per parent is not limited. Use `Roster.planWhere(d, options)` for flat rows.
+
+`loadWhere`는 고른 부모와 자식만 한 번의 쿼리로 읽습니다. LIMIT은 부모 수에 적용되어 자식이 잘리지 않습니다. 조건에 맞는 자식이 없는 부모도 빈 목록으로 남습니다. 부모 조회의 값을 먼저, 자식 필터의 값을 나중에 바인딩하세요. 부모마다 읽는 자식 수는 제한하지 않습니다.
+
 ### Filters, subqueries and grouping
 
 ```zig
