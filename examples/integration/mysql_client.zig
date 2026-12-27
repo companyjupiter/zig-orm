@@ -6,6 +6,10 @@ pub fn main(init: std.process.Init) !void {
     const password = try init.arena.allocator().dupeSentinel(u8, init.environ_map.get("ORM_PASSWORD") orelse return error.MissingPassword, 0);
     const config: orm.MySql.PoolConfig = .{ .host = "127.0.0.1", .port = port, .user = "fixture", .database = "fixture", .password = password };
     try checkPoolReset(init.io, config);
+    if (std.mem.eql(u8, init.environ_map.get("ORM_ENGINE") orelse return error.MissingEngine, "mariadb"))
+        try checkTypes(init.io, init.gpa, config, .mariadb)
+    else
+        try checkTypes(init.io, init.gpa, config, .mysql);
     try @import("server.zig").recovery(orm.MySql, config);
     var db = try orm.MySql.open(config);
     defer db.close();
@@ -105,6 +109,103 @@ pub fn main(init: std.process.Init) !void {
     try db.transaction(10, insert);
     try std.testing.expectEqual(1, try db.run(Items.delete(.mysql, .id), .{10}));
     std.debug.print("Connector/C prepared CRUD and transactions passed\n", .{});
+}
+
+fn checkTypes(io: std.Io, gpa: std.mem.Allocator, config: orm.MySql.PoolConfig, comptime d: orm.Dialect) !void {
+    const t = std.testing;
+    const Types = @import("types.zig");
+    const L = Types.Legacy;
+    const Add = L.Model.insert(d);
+    const Get = L.Model.select(d, comptime std.enums.values(L.Model.Field), .id);
+    var utc = config;
+    utc.utc = true;
+    const db = try orm.MySql.open(utc);
+    defer db.close();
+    try Types.verify(db, gpa, d);
+    inline for (L.tables) |sql| try db.exec(sql);
+    try db.checkColumns(L.Model);
+    try db.checkColumns(L.Wide);
+    const local = try orm.MySql.open(config);
+    defer local.close();
+    try t.expectError(error.UtcSessionRequired, local.run(Add, L.values(d)));
+    try t.expectError(error.UtcSessionRequired, local.query(Get, .{1}));
+    try t.expectError(error.UtcSessionRequired, local.prepareRead(Get));
+    {
+        var none = try db.query(L.Model.count(d, .{}), .{});
+        defer none.close();
+        try t.expectEqual(0, (try none.next()).?.total);
+    }
+    try t.expectEqual(1, try db.run(Add, L.values(d)));
+    {
+        var rows = try db.query(Get, .{1});
+        defer rows.close();
+        const row = (try rows.next()).?;
+        try t.expectEqual(L.at, row.at);
+        try t.expectEqual(L.at, row.local_at);
+        try t.expectEqual(4294967295, row.small);
+    }
+    {
+        // Another session in +09:00 must see the same instant in both columns.
+        try local.exec("SET time_zone = '+09:00'");
+        var rows = try local.query(L.Epochs(d), .{});
+        defer rows.close();
+        const row = (try rows.next()).?;
+        try t.expectEqual(L.at.unix_micros, row.a);
+        try t.expectEqual(L.at.unix_micros, row.b);
+    }
+    {
+        for ([_]i128{ 90071992547409930, 90071992547409931 }, 1..) |n, id| _ = try db.run(L.Wide.insert(d), .{ @as(i64, @intCast(id)), .{ .unscaled = n } });
+        var rows = try db.query(L.Wide.select(d, &.{.id}, .amount), .{.{ .unscaled = 90071992547409931 }});
+        defer rows.close();
+        try t.expectEqual(2, (try rows.next()).?.id);
+        try t.expect(try rows.next() == null);
+    }
+    {
+        var rows = try db.query(L.Huge(d), .{});
+        defer rows.close();
+        try t.expectError(error.IntegerOutOfRange, rows.next());
+    }
+    try db.exec("CREATE TEMPORARY TABLE odd(id BIGINT PRIMARY KEY, tiny TINYINT UNSIGNED, year4 YEAR, ratio FLOAT, mood ENUM('admin','member'), day DATE)");
+    {
+        const Odd = orm.Model("odd", struct { id: i64, tiny: ?u8, year4: ?i16, ratio: ?f64, mood: ?Types.Role, day: ?orm.Date });
+        try t.expectEqual(1, try db.run(Odd.insert(d), .{ 1, 255, 2025, 1.5, .member, .{ .days_since_epoch = 11016 } }));
+        var rows = try db.query(Odd.find(d, comptime std.enums.values(Odd.Field), .{ .filters = &.{.{ .field = .mood }} }), .{.member});
+        defer rows.close();
+        const row = (try rows.next()).?;
+        try t.expect(row.tiny.? == 255 and row.year4.? == 2025 and row.ratio.? == 1.5);
+        try t.expectEqual(Types.Role.member, row.mood.?);
+        try t.expectEqual(11016, row.day.?.days_since_epoch);
+    }
+    {
+        try db.exec("SET SESSION sql_mode = ''");
+        try db.exec("INSERT INTO odd(id, day) VALUES (2, '0000-00-00')");
+        const Odd = orm.Model("odd", struct { id: i64, day: orm.Date });
+        var rows = try db.query(Odd.select(d, &.{.day}, .id), .{2});
+        defer rows.close();
+        try t.expectError(error.InvalidDate, rows.next());
+    }
+    // The server validates JSON columns. The ORM does not.
+    const Bad = Types.Every.update(d, .doc, .id);
+    const rejected = db.run(Bad, .{ orm.Json{ .text = "{" }, 1 });
+    if (d == .mariadb) try t.expectError(error.CheckViolation, rejected) else try t.expectError(error.ExecutionFailed, rejected);
+    const Zone = struct {
+        fn change(lease: orm.MySql, defaults_differ: bool) !void {
+            try lease.exec("SET time_zone = '+09:00'");
+            if (defaults_differ) try lease.exec("USE information_schema");
+        }
+        fn check(lease: orm.MySql, _: void) !void {
+            var rows = try lease.query(L.TimeZone(d), .{});
+            defer rows.close();
+            try t.expectEqualStrings("+00:00", (try rows.next()).?.zone);
+        }
+    };
+    var pool = try orm.Pool(orm.MySql, 1).initManaged(io, utc, 1000);
+    defer pool.deinit();
+    for ([_]bool{ false, true }) |differ| {
+        try pool.withConnection(differ, Zone.change);
+        try pool.withConnection({}, Zone.check);
+    }
+    try t.expectEqual(0, pool.stats().reconnects);
 }
 
 fn insert(db: orm.MySql, id: i64) !void {

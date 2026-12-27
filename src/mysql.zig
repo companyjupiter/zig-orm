@@ -3,11 +3,16 @@ const std = @import("std");
 const Db = @This();
 const Observer = @import("telemetry.zig");
 const Diagnostic = @import("diagnostic.zig");
+const types = @import("types.zig");
+const calendar = @import("calendar.zig");
+const scalar = types.scalar;
 const Connection = opaque {};
 const Statement = opaque {};
 observer: ?*const Observer = null,
 diagnostic: ?*Diagnostic = null,
 handle: *Connection,
+/// The session time zone is UTC. Set by Config.utc.
+utc: bool = false,
 extern fn mysql_init(?*Connection) ?*Connection;
 extern fn mysql_real_connect(*Connection, [*:0]const u8, [*:0]const u8, [*:0]const u8, [*:0]const u8, c_uint, ?[*:0]const u8, c_ulong) ?*Connection;
 extern fn mysql_close(*Connection) void;
@@ -21,7 +26,10 @@ extern fn mysql_stmt_prepare(*Statement, [*]const u8, c_ulong) c_int;
 extern fn mysql_stmt_close(*Statement) u8;
 extern fn mysql_stmt_field_count(*Statement) c_uint;
 extern fn mysql_stmt_affected_rows(*Statement) u64;
-const Param = extern struct { ptr: ?*const anyopaque, len: c_ulong, kind: enum(c_int) { nil, integer, real, boolean, text, unsigned32 } };
+/// Shared with mysql_bind.c, which owns the MYSQL_BIND and MYSQL_TIME layouts.
+const Kind = enum(c_int) { nil, integer, real, boolean, text, blob, decimal, date, datetime, json };
+const Param = extern struct { ptr: ?*const anyopaque, len: c_ulong, kind: Kind };
+const Time = extern struct { year: c_uint, month: c_uint, day: c_uint, hour: c_uint = 0, minute: c_uint = 0, second: c_uint = 0, micros: c_ulong = 0 };
 extern fn orm_mariadb_114(*Connection) c_int;
 extern fn orm_execute(*Statement, [*]const Param, usize, ?[*]const u8, usize) c_int;
 
@@ -50,7 +58,18 @@ fn failure(self: Db, stmt: ?*Statement, fallback: Failure) Failure {
     };
 }
 
-pub const Config = struct { host: [:0]const u8, user: [:0]const u8, password: [:0]const u8, database: [:0]const u8, port: u16 = 3306, connect_seconds: u32 = 5, io_seconds: u32 = 30, tls_ca: ?[:0]const u8 = null };
+pub const Config = struct {
+    host: [:0]const u8,
+    user: [:0]const u8,
+    password: [:0]const u8,
+    database: [:0]const u8,
+    port: u16 = 3306,
+    connect_seconds: u32 = 5,
+    io_seconds: u32 = 30,
+    tls_ca: ?[:0]const u8 = null,
+    /// Set the session time zone to UTC. Timestamp fields require it.
+    utc: bool = false,
+};
 pub const PoolConfig = Config;
 extern fn orm_disable_reconnect(*Connection) c_int;
 extern fn orm_timeouts(*Connection, c_uint, c_uint) c_int;
@@ -84,11 +103,19 @@ pub fn open(cfg: Config) !Db {
     _ = mysql_real_connect(conn, cfg.host.ptr, cfg.user.ptr, cfg.password.ptr, cfg.database.ptr, cfg.port, null, 0) orelse return error.ConnectionFailed;
     if (cfg.tls_ca != null and mysql_get_ssl_cipher(conn) == null) return error.TlsRequired;
     if (mysql_set_character_set(conn, "utf8mb4") != 0) return error.CharsetFailed;
-    return .{ .handle = conn };
+    const self: Db = .{ .handle = conn, .utc = cfg.utc };
+    if (cfg.utc) self.exec(set_utc) catch return error.TimeZoneFailed;
+    return self;
 }
 extern fn orm_reset_defaults_match(*Connection, [*:0]const u8) c_int;
 extern fn mysql_select_db(*Connection, [*:0]const u8) c_int;
+const set_utc = "SET time_zone = '+00:00'";
 pub fn resetSession(self: Db, cfg: Config) !void {
+    try self.resetDefaults(cfg);
+    // A reset restores the server time zone.
+    if (self.utc or cfg.utc) self.exec(set_utc) catch return error.ResetFailed;
+}
+fn resetDefaults(self: Db, cfg: Config) !void {
     if (mysql_reset_connection(self.handle) != 0) return error.ResetFailed;
     if (cfg.database.len != 0) {
         const match = orm_reset_defaults_match(self.handle, cfg.database.ptr);
@@ -128,20 +155,68 @@ pub fn exec(self: Db, sql: []const u8) !void {
         return error.ExpectedWrite;
     }
 }
-fn param(ptr: anytype) Param {
-    const T = @TypeOf(ptr.*);
-    if (@typeInfo(T) == .optional) {
-        if (ptr.*) |*v| return param(v);
-        return .{ .ptr = null, .len = 0, .kind = .nil };
-    }
-    if (T == []const u8) return .{ .ptr = if (ptr.len == 0) @ptrCast("".ptr) else ptr.ptr, .len = @intCast(ptr.len), .kind = .text };
-    return .{ .ptr = ptr, .len = @sizeOf(T), .kind = switch (T) {
-        i64 => .integer,
-        u32 => .unsigned32,
-        f64 => .real,
-        bool => .boolean,
-        else => @compileError("unsupported MySQL parameter"),
-    } };
+fn kind(comptime T: type) Kind {
+    return switch (comptime types.family(T)) {
+        .int => .integer,
+        .float => .real,
+        .boolean => .boolean,
+        .text, .tag => .text,
+        .blob, .uuid => .blob,
+        .decimal => .decimal,
+        .date => .date,
+        .timestamp => .datetime,
+        .json => .json,
+    };
+}
+/// Stable storage for one argument until execution ends.
+fn Slot(comptime T: type) type {
+    return struct {
+        value: types.Encoded(T),
+        buffer: types.Buffer(T),
+        wire: switch (types.family(T)) {
+            .decimal => [41]u8,
+            .date, .timestamp => Time,
+            else => void,
+        },
+    };
+}
+fn Slots(comptime Args: type) type {
+    const names = std.meta.fieldNames(Args);
+    var list: [names.len]type = undefined;
+    for (names, 0..) |name, i| list[i] = Slot(scalar(@FieldType(Args, name)));
+    return @Tuple(&list);
+}
+fn param(comptime T: type, value: T, slot: *Slot(T)) !Param {
+    slot.value = types.encode(T, value, &slot.buffer);
+    const v = &slot.value;
+    const bytes: []const u8 = switch (comptime types.family(T)) {
+        .text, .tag => v.*,
+        .json => v.text,
+        .blob => v.bytes,
+        .uuid => v,
+        .decimal => blk: {
+            try v.check();
+            break :blk v.write(&slot.wire);
+        },
+        .date => blk: {
+            slot.wire = try time(.{ .date = calendar.fromDays(v.days_since_epoch) });
+            break :blk std.mem.asBytes(&slot.wire);
+        },
+        .timestamp => blk: {
+            slot.wire = time(calendar.split(v.unix_micros)) catch return error.InvalidTimestamp;
+            break :blk std.mem.asBytes(&slot.wire);
+        },
+        .int, .float, .boolean => std.mem.asBytes(v),
+    };
+    return .{ .ptr = if (bytes.len == 0) "" else bytes.ptr, .len = std.math.cast(c_ulong, bytes.len) orelse return error.TextTooLong, .kind = kind(T) };
+}
+fn time(v: calendar.Instant) !Time {
+    return .{ .year = try calendar.serverYear(v.date), .month = v.date.month, .day = v.date.day, .hour = v.hour, .minute = v.minute, .second = v.second, .micros = v.micros };
+}
+/// TIMESTAMP columns follow the session time zone, and the column type is
+/// unknown when writing. Refuse before anything is sent.
+fn requireUtc(self: Db, comptime P: type) error{UtcSessionRequired}!void {
+    if (comptime types.uses(P, .timestamp)) if (!self.utc) return error.UtcSessionRequired;
 }
 fn compile(self: Db, comptime P: type, comptime read: bool) !*Statement {
     if (P.dialect != .mysql and P.dialect != .mariadb) @compileError("expected MySQL or MariaDB plan");
@@ -169,6 +244,7 @@ fn directRead(comptime P: type) bool {
     return true;
 }
 fn execute(self: Db, comptime P: type, args: P.Args, comptime read: bool) !*Statement {
+    try self.requireUtc(P);
     if (comptime read and directRead(P)) {
         if (orm_mariadb_114(self.handle) != 0) {
             const stmt = mysql_stmt_init(self.handle) orelse return error.OutOfMemory;
@@ -186,7 +262,12 @@ fn execute(self: Db, comptime P: type, args: P.Args, comptime read: bool) !*Stat
 fn bindExecute(self: Db, comptime P: type, stmt: *Statement, args: P.Args, comptime direct: bool) !void {
     const fields = comptime std.meta.fieldNames(P.Args);
     var params: [fields.len]Param = undefined;
-    inline for (fields, 0..) |name, i| params[i] = param(&@field(args, name));
+    var slots: Slots(P.Args) = undefined;
+    inline for (fields, 0..) |name, i| {
+        const T = scalar(@FieldType(P.Args, name));
+        const maybe: ?T = @field(args, name);
+        params[i] = if (maybe) |value| try param(T, value, &slots[i]) else .{ .ptr = null, .len = 0, .kind = .nil };
+    }
     if (orm_execute(stmt, &params, params.len, if (direct) P.sql.ptr else null, P.sql.len) != 0) return self.failure(stmt, error.ExecutionFailed);
 }
 pub fn run(self: Db, comptime P: type, args: P.Args) !u64 {
@@ -204,15 +285,12 @@ fn runImpl(self: Db, comptime P: type, args: P.Args) !u64 {
 }
 
 const Columns = opaque {};
-const Kind = @FieldType(Param, "kind");
 extern fn orm_columns(*Statement, [*]const Kind, usize, **Columns, ?[*]u8, usize) c_int;
 extern fn orm_free_columns(*Columns, usize) void;
-extern fn orm_cell(*Columns, usize, **const anyopaque, *c_ulong) c_int;
+extern fn orm_cell(*Columns, usize, **const anyopaque, *c_ulong, *c_int) c_int;
+extern fn orm_time(*Columns, usize, *Time) void;
 extern fn mysql_stmt_fetch(*Statement) c_int;
 
-fn base(comptime T: type) type {
-    return if (@typeInfo(T) == .optional) @typeInfo(T).optional.child else T;
-}
 pub fn query(self: Db, comptime P: type, args: P.Args) !Cursor(P.Row) {
     var timer = Observer.begin(self.observer, P.dialect, P.sql);
     errdefer {
@@ -232,13 +310,7 @@ fn cursor(self: Db, comptime P: type, stmt: *Statement, active: ?*bool, scratch:
     const fields = comptime std.meta.fieldNames(P.Row);
     if (mysql_stmt_field_count(stmt) != fields.len) return error.ColumnCount;
     var kinds: [fields.len]Kind = undefined;
-    inline for (fields, 0..) |name, i| kinds[i] = switch (base(@FieldType(P.Row, name))) {
-        i64 => .integer,
-        f64 => .real,
-        bool => .boolean,
-        []const u8 => .text,
-        else => @compileError("unsupported MySQL result type"),
-    };
+    inline for (fields, 0..) |name, i| kinds[i] = comptime kind(scalar(@FieldType(P.Row, name)));
     var cols: *Columns = undefined;
     switch (orm_columns(stmt, &kinds, kinds.len, &cols, if (scratch) |b| b.ptr else null, if (scratch) |b| b.len else 0)) {
         0 => return .{ .db = self, .stmt = stmt, .cols = cols, .active = active, .borrowed = scratch != null },
@@ -264,6 +336,18 @@ pub fn Cursor(comptime Row: type) type {
             } else _ = mysql_stmt_close(self.stmt);
             if (!self.borrowed) orm_free_columns(self.cols, std.meta.fieldNames(Row).len);
         }
+        fn instant(self: *@This(), i: usize, comptime invalid: anyerror) @TypeOf(invalid)!calendar.Instant {
+            var v: Time = undefined;
+            orm_time(self.cols, i, &v);
+            if (v.year > 9999 or v.month > 12 or v.day > 31 or v.hour > 23 or v.minute > 59 or v.second > 59 or v.micros > 999_999) return invalid;
+            return .{
+                .date = .{ .year = @intCast(v.year), .month = @intCast(v.month), .day = @intCast(v.day) },
+                .hour = @intCast(v.hour),
+                .minute = @intCast(v.minute),
+                .second = @intCast(v.second),
+                .micros = @intCast(v.micros),
+            };
+        }
         /// Text borrows the current row until the next fetch or close.
         pub fn next(self: *@This()) !?Row {
             errdefer if (self.timer) |*timer| {
@@ -281,20 +365,36 @@ pub fn Cursor(comptime Row: type) type {
                 const T = @FieldType(Row, name);
                 var data: *const anyopaque = undefined;
                 var len: c_ulong = undefined;
-                switch (orm_cell(self.cols, i, &data, &len)) {
+                var unsigned: c_int = undefined;
+                switch (orm_cell(self.cols, i, &data, &len, &unsigned)) {
                     0 => {
                         if (@typeInfo(T) != .optional) return error.UnexpectedNull;
                         @field(row, name) = null;
                     },
-                    1 => @field(row, name) = switch (base(T)) {
-                        i64, f64 => @as(*const base(T), @ptrCast(@alignCast(data))).*,
-                        bool => switch (@as(*const u8, @ptrCast(data)).*) {
-                            0 => false,
-                            1 => true,
-                            else => return error.InvalidBoolean,
-                        },
-                        []const u8 => @as([*]const u8, @ptrCast(data))[0..@intCast(len)],
-                        else => unreachable,
+                    1 => {
+                        const F = scalar(T);
+                        const bytes = @as([*]const u8, @ptrCast(data))[0..@intCast(len)];
+                        @field(row, name) = try types.decode(F, switch (comptime types.family(F)) {
+                            .int => blk: {
+                                const n = @as(*const i64, @ptrCast(@alignCast(data))).*;
+                                // The sign bit of an unsigned column is a value above maxInt(i64).
+                                if (unsigned != 0 and n < 0) return error.IntegerOutOfRange;
+                                break :blk n;
+                            },
+                            .float => @as(*const f64, @ptrCast(@alignCast(data))).*,
+                            .boolean => switch (@as(*const u8, @ptrCast(data)).*) {
+                                0 => false,
+                                1 => true,
+                                else => return error.InvalidBoolean,
+                            },
+                            .text, .tag => bytes,
+                            .blob => .{ .bytes = bytes },
+                            .json => .{ .text = bytes },
+                            .uuid => if (bytes.len == 16) bytes[0..16].* else return error.ColumnType,
+                            .decimal => try types.Encoded(F).parse(bytes),
+                            .date => .{ .days_since_epoch = @intCast(calendar.toDays((try self.instant(i, error.InvalidDate)).date) catch return error.InvalidDate) },
+                            .timestamp => .{ .unix_micros = try calendar.join(try self.instant(i, error.InvalidTimestamp)) },
+                        });
                     },
                     else => return error.Truncated,
                 }
@@ -324,6 +424,7 @@ pub fn transaction(self: Db, context: anytype, comptime callback: anytype) !void
 
 extern fn mysql_fetch_row(*anyopaque) ?[*]?[*:0]const u8;
 extern fn mysql_errno(*Connection) c_uint;
+extern fn mysql_get_server_info(*Connection) [*:0]const u8;
 
 const ColumnInfo = struct {
     result: *anyopaque,
@@ -362,6 +463,9 @@ pub fn checkColumns(self: Db, comptime Model: type) !void {
     defer mysql_free_result(result);
     if (mysql_field_count(self.handle) < 6) return error.InvalidMetadata;
     const info = ColumnInfo{ .result = result, .conn = self.handle };
+    // MariaDB reports JSON columns as longtext.
+    if (std.mem.find(u8, std.mem.span(mysql_get_server_info(self.handle)), "MariaDB") != null)
+        return @import("columns.zig").compare(Model, .mariadb, info);
     try @import("columns.zig").compare(Model, .mysql, info);
 }
 
@@ -379,6 +483,7 @@ pub fn fetchAll(self: Db, allocator: std.mem.Allocator, comptime P: type, args: 
 extern fn mysql_stmt_free_result(*Statement) u8;
 pub fn prepareRead(self: Db, comptime P: type) !PreparedRead(P) {
     if (comptime !std.mem.startsWith(u8, P.sql, "SELECT ")) @compileError("expected SELECT");
+    try self.requireUtc(P);
     return .{ .db = self, .stmt = try self.compile(P, true) };
 }
 pub fn PreparedRead(comptime P: type) type {

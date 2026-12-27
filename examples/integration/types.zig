@@ -214,8 +214,8 @@ pub fn verifyInto(db: anytype, comptime d: orm.Dialect) !void {
 
 /// MySQL-family columns that the ORM would not create itself.
 pub const Legacy = struct {
-    pub const table = "CREATE TABLE orm_legacy(id INT UNSIGNED PRIMARY KEY, at TIMESTAMP(6) NOT NULL, local_at DATETIME(6) NOT NULL, small INT UNSIGNED NOT NULL);" ++
-        "CREATE TABLE orm_wide(id BIGINT PRIMARY KEY, amount DECIMAL(38,0) NOT NULL);";
+    pub const table = tables[0] ++ ";" ++ tables[1] ++ ";";
+    pub const tables = [2][:0]const u8{ "CREATE TABLE orm_legacy(id INT UNSIGNED PRIMARY KEY, at TIMESTAMP(6) NOT NULL, local_at DATETIME(6) NOT NULL, small INT UNSIGNED NOT NULL)", "CREATE TABLE orm_wide(id BIGINT PRIMARY KEY, amount DECIMAL(38,0) NOT NULL)" };
     pub const Model = orm.Model("orm_legacy", struct { id: i64, at: orm.Timestamp, local_at: orm.Timestamp, small: u32 });
     pub const Wide = orm.Model("orm_wide", struct { id: i64, amount: orm.Decimal(38, 0) });
     pub const at: orm.Timestamp = .{ .unix_micros = 1_750_000_000_123_456 };
