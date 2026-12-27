@@ -71,3 +71,27 @@ test "3.2 manual leases share the pool and keep diagnostics local" {
     try other.finish();
     try t.expectEqual(0, pool.stats().active);
 }
+
+test "3.6 field types keep their storage and conversion rules" {
+    const Role = enum { admin, member };
+    const Accounts = orm.Model("accounts", struct { id: i32, role: Role, balance: orm.Decimal(10, 2), doc: ?orm.Json, at: orm.Timestamp });
+    try t.expect(Accounts.select(.postgres, &.{.id}, .role).Args == @Tuple(&.{Role}));
+    try t.expectEqualStrings("0.05", try std.fmt.bufPrint(&struct {
+        var buf: [16]u8 = undefined;
+    }.buf, "{f}", .{orm.Decimal(10, 2){ .unscaled = 5 }}));
+    const db = try orm.Db.open(":memory:");
+    defer db.close();
+    _ = try db.run(Accounts.createTable(.sqlite, .{ .primary_key = &.{.id} }), .{});
+    try db.checkColumns(Accounts);
+    _ = try db.run(Accounts.insert(.sqlite), .{ 1, .member, try .parse("-12.5"), null, .{ .unix_micros = -1 } });
+    try t.expectEqual(1, try db.run(orm.Model("accounts", struct { id: i64, role: []const u8 }).update(.sqlite, .role, .id), .{ "owner", 1 }));
+    const One = Accounts.select(.sqlite, &.{ .balance, .at }, .id);
+    var row = try db.fetchOne(t.allocator, One, .{1});
+    defer row.deinit();
+    try t.expectEqual(-1250, row.first().?.balance.unscaled);
+    try t.expectEqual(-1, row.first().?.at.unix_micros);
+    try t.expectError(error.InvalidEnum, db.fetchOne(t.allocator, Accounts.select(.sqlite, &.{.role}, .id), .{1}));
+    // MySQL-family sessions opt in to UTC.
+    const mysql: orm.MySql.Config = .{ .host = "db", .user = "app", .password = "", .database = "app" };
+    try t.expect(!mysql.utc);
+}

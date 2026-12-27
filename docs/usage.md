@@ -18,7 +18,7 @@ defer result.deinit();
 if (result.first()) |user| std.debug.print("{s}\n", .{user.name});
 ```
 
-SQLite, PostgreSQL, MySQL and MariaDB can generate an i64 primary key. Use `insertGenerated` to omit it. SQLite 3.35+ and PostgreSQL support the following example. DuckDB supports RETURNING with an ordinary write. For MySQL and MariaDB call `db.run(Add, args)` without RETURNING. SQLite row IDs may be reused after deletion.
+SQLite, PostgreSQL, MySQL and MariaDB can generate an i32 or i64 primary key. Use `insertGenerated` to omit it. SQLite 3.35+ and PostgreSQL support the following example. DuckDB supports RETURNING with an ordinary write. For MySQL and MariaDB call `db.run(Add, args)` without RETURNING. SQLite row IDs may be reused after deletion.
 
 자동 키는 별도 primary_key 없이 지정하세요. SQLite 3.35 이상과 PostgreSQL에서는 아래 예제로 생성된 ID를 조회할 수 있습니다. MySQL과 MariaDB에서는 RETURNING 없이 실행하세요.
 
@@ -29,14 +29,72 @@ var ids = try db.fetchAll(allocator, Users.returning(Add, &.{.id}), .{"Ada"});
 defer ids.deinit();
 ```
 
-SQLite only / SQLite 전용 타입
+## Field types
 
-| Field | Storage |
-| --- | --- |
-| orm.Blob | BLOB, borrowed `bytes` until next step or close |
-| orm.Uuid | BLOB, exactly 16 bytes |
-| orm.Date | BIGINT, signed `days_since_epoch` from 1970-01-01 UTC |
-| orm.Timestamp | BIGINT, signed `unix_micros` UTC |
+Every driver accepts the same field types since 3.6. The table shows the columns that `createTable` generates. [examples/types.zig](../examples/types.zig) uses them in one model.
+
+3.6부터 모든 드라이버에서 같은 필드 타입을 쓸 수 있습니다. 표는 `createTable`이 만드는 컬럼입니다.
+
+| Field | PostgreSQL | MySQL, MariaDB | DuckDB | SQLite |
+| --- | --- | --- | --- | --- |
+| `i16`, `u8` | SMALLINT | SMALLINT | SMALLINT | BIGINT |
+| `i32`, `u16` | INTEGER | INT | INTEGER | BIGINT |
+| `i64`, `u32` | BIGINT | BIGINT | BIGINT | BIGINT |
+| enum | TEXT | VARCHAR(longest name) | VARCHAR | TEXT |
+| `orm.Uuid` | UUID | BINARY(16) | UUID | BLOB, 16 bytes |
+| `orm.Blob` | BYTEA | LONGBLOB | BLOB | BLOB |
+| `orm.Date` | DATE | DATE | DATE | BIGINT, days since 1970-01-01 |
+| `orm.Timestamp` | TIMESTAMPTZ | DATETIME(6) | TIMESTAMP | BIGINT, Unix microseconds |
+| `orm.Decimal(p, s)` | NUMERIC(p,s) | DECIMAL(p,s) | DECIMAL(p,s) | TEXT |
+| `orm.Json` | JSONB | JSON | JSON | TEXT |
+
+Existing tables need no casts in SQL. A field reads any integer width and checks the range, so `i64` reads `integer` and `serial` columns, and `u32` reads `INT UNSIGNED`. Values outside the field return `IntegerOutOfRange` instead of wrapping. `f64` reads 32-bit floats. Enums also read and write native PostgreSQL, MySQL and DuckDB enum columns.
+
+기존 테이블을 SQL 캐스팅 없이 읽습니다. 정수는 컬럼 폭과 상관없이 읽고 필드 범위를 넘으면 값을 자르지 않고 `IntegerOutOfRange`를 반환합니다.
+
+### Rules
+
+- **Enums** store the tag name. Unknown names return `InvalidEnum`. Filters accept equality, lists and null checks. Ordering is a compile error because text and native enums sort differently.
+- **Decimal** holds `unscaled`, an `i128` equal to the value times 10^s, with up to 38 digits (scale up to 30 on MySQL and MariaDB). Use `parse("19.90")` and `{f}`. It never passes through a float. A column with more decimals is read only when the value stays exact, otherwise `DecimalInexact`. SQLite stores text, so only equality and null checks compile there.
+- **Json** holds the document text. `value.parse(T, allocator)` returns `std.json.Parsed(T)`. Filters accept null checks only. PostgreSQL `jsonb` does not keep whitespace or key order.
+- **Timestamp** is a UTC instant in microseconds. PostgreSQL `timestamp` without a time zone is read as UTC.
+- **Borrowed values** in `Json`, `Blob` and text follow the cursor lifetime. Owned results copy them.
+
+### MySQL and MariaDB time zones
+
+`TIMESTAMP` columns convert through the session time zone. Set `.utc = true` in `orm.MySql.Config`, `orm.Native.Config`, `orm.Native.MySql` or `orm.Rds.Config` before using `orm.Timestamp`. Without it, plans with a Timestamp field return `UtcSessionRequired` before anything is sent. The driver sets the session to `+00:00` after connecting and after every pool reset. The default is false, so existing applications keep their session time zone. Raw SQL that relies on `NOW()` in local time changes meaning on a UTC session.
+
+MySQL과 MariaDB에서 `orm.Timestamp`를 쓰려면 연결 설정에 `.utc = true`를 지정하세요. 지정하지 않으면 실행 전에 `UtcSessionRequired`를 반환합니다. 같은 연결의 `NOW()`도 UTC가 되므로 기존 SQL을 확인하세요.
+
+### Custom types
+
+```zig
+const Email = struct {
+    text: []const u8,
+    pub const Sql = []const u8;
+    pub fn toSql(self: Email) Sql {
+        return self.text;
+    }
+    pub fn fromSql(value: Sql) !Email {
+        if (std.mem.findScalar(u8, value, '@') == null) return error.InvalidEmail;
+        return .{ .text = value };
+    }
+};
+```
+
+`Sql` must be one of the built-in non-optional types. Errors from `fromSql` reach the caller. When `toSql` has to render new text, declare `pub const sql_buffer_len = N` and take a second parameter `buf: *[N]u8`. For example, a `CHAR(36)` UUID uses N = 36. Such types cannot hold slices. Types that hold slices are copied into owned results through `toSql` and `fromSql`, so a round trip must return an equal value.
+
+### Limits to check before deploying
+
+- Run `db.checkColumns(Model)`. It reports columns that would lose data for this model, not differences from the generated DDL. A narrower integer column passes because the server rejects values that do not fit.
+- PostgreSQL, MySQL and MariaDB **round** decimals and timestamps written to a column with fewer decimals or less time precision. The ORM does not look up columns on each write. `checkColumns` finds these.
+- MySQL and MariaDB **truncate** out-of-range integers when strict SQL mode is off. Keep `STRICT_TRANS_TABLES`.
+- DuckDB `TIMESTAMPTZ` is unsupported. Reads return `ColumnType`, but a write can shift by the session time zone.
+- The ORM does not validate JSON when writing. JSON columns are validated by the server. SQLite TEXT and a plain MariaDB `LONGTEXT` are not.
+- MariaDB's native `UUID` type, arrays, `u64`, `f32` and intervals are unsupported.
+- The AWS Emulator mode accepts integers, enums and custom types over them, in addition to its previous types.
+
+배포 전에 `checkColumns`를 실행하세요. PostgreSQL과 MySQL 계열은 자릿수가 더 작은 컬럼에 쓴 소수와 시각을 반올림할 수 있습니다. 엄격 모드를 끈 MySQL은 범위를 넘는 정수를 자릅니다. DuckDB `TIMESTAMPTZ`는 지원하지 않으며, JSON 문법은 서버의 JSON 컬럼만 검증합니다.
 
 Pass `.sqlite = false` in b.dependency options to omit SQLite linkage and examples. For example, `zig build -Dsqlite=false -Dpostgres=true` builds the libpq examples.
 
@@ -170,7 +228,7 @@ for (teams.rows) |group| {
 }
 ```
 
-Each load runs one ordered LEFT JOIN and materializes all projected values in an arena. Parent keys must be unique, and relation and link keys must be non-null i64. Child order is unspecified. Empty parents receive an empty slice. Use `.one` for zero or one child. More than one match returns `CardinalityViolation`. Enforce uniqueness and foreign keys in the schema. Many-to-many links should be unique pairs. For large results use `db.query(Roster.plan(.sqlite), .{})` to consume flat rows.
+Each load runs one ordered LEFT JOIN and materializes all projected values in an arena. Parent keys must be unique, and relation and link keys must be non-null integers or Uuid of the same type on both sides. Child order is unspecified. Empty parents receive an empty slice. Use `.one` for zero or one child. More than one match returns `CardinalityViolation`. Enforce uniqueness and foreign keys in the schema. Many-to-many links should be unique pairs. For large results use `db.query(Roster.plan(.sqlite), .{})` to consume flat rows.
 
 관계 조회는 부모마다 별도 쿼리를 실행하지 않습니다. 한 번의 조인 결과 전체를 메모리에 담으므로 큰 테이블은 평면 쿼리로 읽으세요. 부모 키는 고유해야 하며 일대일 관계에서 자식이 중복되면 오류를 반환합니다.
 

@@ -59,7 +59,7 @@ sh examples/check-client.sh mariadb
 
 If Connector/C is installed outside its standard location and MySQL 8 authentication fails, check for `caching_sha2_password.so` under `$PREFIX/lib/mariadb/plugin`. If present, set `MARIADB_PLUGIN_DIR="$PREFIX/lib/mariadb/plugin"` for the client check. Use a trusted installation directory.
 
-Use `db.query(Plan, args)` for typed projections and counts. Connector/C buffers the complete result. Close the cursor before closing its connection. Copy text before the next fetch or cursor close. The adapter reads BIGINT into i64, DOUBLE into f64, TINYINT values 0 and 1 into bool, and string or blob columns into byte slices. Nullable fields use Zig optionals.
+Use `db.query(Plan, args)` for typed projections and counts. Connector/C buffers the complete result. Close the cursor before closing its connection. Copy text before the next fetch or cursor close. The adapter reads every integer width, FLOAT and DOUBLE into f64, TINYINT values 0 and 1 into bool, and string or blob columns into byte slices. See [field types](usage.md#field-types). Nullable fields use Zig optionals.
 
 Use `try db.transaction(context, callback)` with transactional tables such as InnoDB. Propagate statement errors with `try` to roll back the callback. A handled statement error may still allow a commit. Keep DDL and manual transaction control outside the callback. Nested calls return `NestedTransaction`. If the server already ended the transaction, `TransactionEnded` does not guarantee rollback. Check persisted state before retrying an unknown commit outcome.
 

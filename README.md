@@ -79,7 +79,7 @@ SQLite, PostgreSQL, DuckDB, MySQL and MariaDB reject embedded NUL bytes in custo
 
 SQLite custom plans accept one statement. An extra command returns `error.MultipleStatements` before the first statement is stepped. Previously SQLite could execute the first command and silently ignore the rest. Use separate bound plans in a transaction for related writes. Reserve `db.exec` for trusted scripts. See the [SQLite integration test](examples/integration/users.zig).
 
-- Model fields support `i64`, `f64`, `bool`, `[]const u8` and their optionals. Insert values follow declaration order. Updates take new values first, then conditions. All matching rows can change.
+- Model fields support integers, `f64`, `bool`, `[]const u8`, enums, `orm.Uuid`, `orm.Date`, `orm.Timestamp`, `orm.Decimal(p, s)`, `orm.Json`, `orm.Blob`, custom types and their optionals. See [field types](docs/usage.md#field-types) for column mappings and limits. Types beyond `i64`, `f64`, `bool` and text on server databases require 3.6. Insert values follow declaration order. Updates take new values first, then conditions. All matching rows can change.
 - Use bound parameters for user input. Reserve `exec` for trusted SQL. Copy borrowed text before advancing or closing a cursor.
 - The model describes the expected schema. Call `db.checkColumns(Users)` to compare live column names, declared types and nullability. This does not verify keys, indexes or uniqueness.
 - SQLite rejects ambiguous double-quoted strings. Use single quotes for SQL literals. See [error handling and compatibility changes](docs/errors.md).
