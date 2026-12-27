@@ -3,6 +3,7 @@ const std = @import("std");
 const Io = std.Io;
 const Tls = @import("vendor/tls_client.zig");
 const Link = @This();
+const Session = @import("native_common.zig").Session;
 // One server-side read statement per MySQL-family TLS session.
 pub const ReadStatement = struct { sql: []const u8, id: [4]u8, params: usize, columns: usize };
 pub const Config = struct {
@@ -39,7 +40,7 @@ utc: bool,
 gate: Io.Mutex = .init,
 read_statement: ?ReadStatement = null,
 broken: bool = false,
-in_transaction: bool = false,
+session: Session = .{},
 
 pub fn validate(c: Config) !void {
     for ([_][]const u8{ c.host, c.user, c.database }) |v| if (v.len == 0 or std.mem.findScalar(u8, v, 0) != null) return error.InvalidConfig;
@@ -58,7 +59,7 @@ pub fn connect(c: Config) !*Link {
     p.gate = .init;
     p.read_statement = null;
     p.broken = false;
-    p.in_transaction = false;
+    p.session = .{};
     const options: Io.net.IpAddress.ConnectOptions = .{ .mode = .stream };
     p.stream = if (c.address) |ip| try (try Io.net.IpAddress.parse(ip, c.port)).connect(c.io, options) else try host.connect(c.io, c.port, options);
     p.raw_r = p.stream.reader(c.io, &p.rx);
@@ -111,14 +112,21 @@ fn interrupt(io: Io, stream: Io.net.Stream, deadline: Io.Timeout) bool {
     return true;
 }
 pub fn timed(p: *Link, comptime Result: type, comptime operation: anytype, args: anytype) anyerror!Result {
+    // The link outlives the caller's diagnostic.
+    defer p.session.diagnostic = null;
     if (p.broken) return error.ConnectionLost;
-    // A failed exchange (including a health probe) may leave unread bytes.
+    // A failed exchange (including a health probe) may leave unread bytes. Keep
+    // the stream only if the operation reached the end of the response.
     // Join the timer before aborting so it cannot shut down a reused fd.
-    errdefer p.abort();
+    p.session.settled = false;
+    errdefer if (!p.session.settled) p.abort();
     if (p.query_timeout_ms == 0) return @call(.auto, operation, args);
     const timeout: Io.Timeout = .{ .duration = .{ .clock = .awake, .raw = .fromMilliseconds(p.query_timeout_ms) } };
     var timer = try p.io.concurrent(interrupt, .{ p.io, p.stream, timeout.toDeadline(p.io) });
     const result = @call(.auto, operation, args);
-    if (timer.cancel(p.io)) return error.QueryTimeout;
+    if (timer.cancel(p.io)) {
+        p.session.settled = false;
+        return error.QueryTimeout;
+    }
     return result;
 }

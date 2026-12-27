@@ -42,18 +42,9 @@ fn failure(self: Db, stmt: ?*Statement, fallback: Failure) Failure {
     const code = if (stmt) |st| mysql_stmt_errno(st) else mysql_errno(self.handle);
     const msg = if (stmt) |st| mysql_stmt_error(st) else mysql_error(self.handle);
     Diagnostic.record(self.diagnostic, .{ .mysql = code }, std.mem.span(msg));
+    if (@import("server_errors.zig").mysql(code)) |err| return err;
     return switch (code) {
-        1062 => error.UniqueViolation,
-        1451, 1452 => error.ForeignKeyViolation,
-        1048 => error.NotNullViolation,
-        3819, 4025 => error.CheckViolation,
-        1054, 1146 => error.SchemaMismatch,
-        1213 => error.Deadlock,
-        3024, 1969 => error.QueryTimeout,
-        1205 => error.DatabaseBusy,
-        1792, 1836 => error.ReadOnlyServer,
         2006, 2013 => error.ConnectionLost,
-        1064 => error.InvalidSql,
         else => fallback,
     };
 }

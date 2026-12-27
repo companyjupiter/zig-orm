@@ -52,6 +52,7 @@ The [server benchmarks](performance.md) cover PostgreSQL, MariaDB and MySQL. [Re
 | 3.4.0 | [Measurements](performance.md#34-release-measurements) | Row allocation, deadlines and 64-worker load |
 | 3.5.0 | [Peer comparisons](performance.md#35-peer-comparison) | Driver contracts, allocation failures, compatibility and performance checks |
 | 3.6.0 | [Field types](usage.md#field-types) | Integer widths, enums, decimals, JSON, UUID, dates and custom types on every driver |
+| 3.7.0 | [Native errors and session reuse](native.md#errors-and-session-reuse) | Server error names, large values, owned reads and RETURNING |
 
 ## Follow-up
 

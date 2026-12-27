@@ -27,6 +27,15 @@ No code or schema change is required. SQLite storage is unchanged. Three behavio
 
 3.5에서 올릴 때 코드나 스키마를 바꿀 필요는 없습니다. 전에 `ColumnType`이던 일부 조회가 성공하고, `checkColumns`는 값 손실 여부를 기준으로 검사합니다.
 
+## Upgrade from 3.6
+
+No code or schema change is required unless you match errors from the Pure Zig TLS clients.
+
+- Failures that returned `ServerError` can now return a specific error, such as `UniqueViolation`. Handle both.
+- After a rejected statement in a transaction, later calls return `TransactionAborted` instead of `ConnectionLost`. A rejected COMMIT returns its own error.
+
+순수 Zig TLS 클라이언트의 오류를 직접 구분하는 코드만 확인하면 됩니다. `ServerError`로 나오던 일부 오류가 `UniqueViolation` 같은 이름으로 바뀝니다.
+
 ## 3.x contract
 
 The package name is zig_orm and the exported module is orm. The source version is available as `orm.version`. Version numbers follow [Semantic Versioning](https://semver.org/). Public behavior covers documented Model plan constructors, field selection, parameter order, nullability, result ownership, SQLite, PostgreSQL and MySQL/MariaDB driver methods, pool callbacks, observers and migration history. The [consumer contract](../examples/quickstart/src/compat.zig) exercises representative invariants against the packaged module.

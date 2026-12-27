@@ -70,6 +70,8 @@ fn native(comptime d: orm.Dialect, c: orm.Native.Config) !void {
     const P = Wide.select(d, all, id);
     var rows: [1]P.Row = undefined;
     _ = try db.fetchInto(P, .{1}, &rows, &.{});
+    var owned = try db.fetchAll(c.allocator, P, .{1});
+    defer owned.deinit();
 }
 
 pub fn main(init: std.process.Init) !void {

@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.7.0
+
+Pure Zig TLS clients classify server errors, stay connected after them and no longer limit values to 32 KiB. See [errors and session reuse](docs/native.md#errors-and-session-reuse).
+
+- Some failures that returned `ServerError` now return the names used by the C drivers, such as `UniqueViolation`. `db.diagnostic` receives the server code and message.
+- A rejected statement in a transaction still prevents its commit. Later calls return `TransactionAborted` instead of `ConnectionLost`, and the connection survives the rollback.
+- A rejected COMMIT returns its own error, such as `SerializationFailure`, instead of always `TransactionAborted`.
+- Added `fetchAll` and `fetchOne`, plus `RETURNING` on PostgreSQL. `Model.exists` and `Relation.load` accept these clients.
+
+순수 Zig TLS 클라이언트가 서버 오류를 종류별로 반환하고, 오류 뒤에도 연결을 유지합니다. 32KiB 제한을 없애고 `fetchAll`, `fetchOne`, PostgreSQL `RETURNING`을 추가했습니다. 트랜잭션에서 문장이 거절되면 지금처럼 커밋되지 않습니다.
+
 ## 3.6.0
 
 Models support `i16`, `i32`, `u8`, `u16`, `u32`, enums, `orm.Decimal(p, s)`, `orm.Json` and custom types with `Sql`, `toSql` and `fromSql`. `orm.Uuid`, `orm.Date`, `orm.Timestamp` and `orm.Blob` now work on every driver. See [field types](docs/usage.md#field-types).

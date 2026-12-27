@@ -6,9 +6,9 @@ In v3.1, use `orm.OwnedResult(Find.Row)` to name the return type of a lookup hel
 
 v3.1에서는 조회 함수의 반환 타입을 `orm.OwnedResult(Find.Row)`로 지정할 수 있습니다. `result.first()`는 추가 할당 없이 `?Row`를 반환합니다. 행에 포함된 슬라이스는 `result.deinit()` 전까지만 유효합니다. v3.0.0에서는 `result.rows.len`을 확인한 뒤 인덱스로 접근하세요.
 
-The SQLite, libpq, Connector/C and DuckDB adapters support the following reads. For Pure Zig sessions use [caller-provided buffers](native.md#tcp-sessions). The caller owns the result, including copied strings. Release it once even when empty. `fetchOne` takes the first match and returns zero or one rows. Use ordering to select a specific match. For unbounded queries use a cursor.
+The SQLite, libpq, Connector/C and DuckDB adapters and the [Pure Zig TLS clients](native.md#tcp-sessions) support the following reads. The caller owns the result, including copied strings. Release it once even when empty. `fetchOne` takes the first match and returns zero or one rows. Use ordering to select a specific match. For unbounded queries use a cursor.
 
-SQLite, libpq, Connector/C, DuckDB 어댑터에서는 결과를 복사하므로 커서를 닫아도 문자열을 사용할 수 있습니다. 결과가 비어도 한 번은 해제하세요. `fetchOne`은 첫 행만, `fetchAll`은 전체를 복사합니다.
+SQLite, libpq, Connector/C, DuckDB 어댑터와 순수 Zig TLS 클라이언트에서는 결과를 복사하므로 커서를 닫아도 문자열을 사용할 수 있습니다. 결과가 비어도 한 번은 해제하세요. `fetchOne`은 첫 행만, `fetchAll`은 전체를 복사합니다.
 
 ```zig
 const Users = orm.Model("users", struct { id: i64, name: []const u8 });
