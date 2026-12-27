@@ -1,6 +1,8 @@
 # zig-orm
 
-[v3.6.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v3.6.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Documentation](https://companyjupiter.github.io/zig-orm/) · [API](https://companyjupiter.github.io/zig-orm/api/)
+[v3.7.0 release](https://github.com/companyjupiter/zig-orm/releases/tag/v3.7.0) · [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Documentation](https://companyjupiter.github.io/zig-orm/) · [API](https://companyjupiter.github.io/zig-orm/api/)
+
+**3.7** — [Pure Zig clients](docs/native.md#errors-and-session-reuse) name server errors such as `UniqueViolation`, stay connected after them and accept values over 32 KiB. They also support `fetchAll`, `fetchOne` and PostgreSQL `RETURNING`.
 
 **3.6** — Use integers of several widths, enums, decimals, JSON, UUIDs, dates and custom types as [model fields](docs/usage.md#field-types) on every driver. Existing server tables usually need no casts.
 
@@ -43,7 +45,7 @@ Having trouble? Run `python3 tools/doctor.py` from the repository root. [Setup a
 Run this in your project root and commit the updated `build.zig.zon`.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.6.0/zig-orm-3.6.0.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.7.0/zig-orm-3.7.0.tar.gz
 ```
 
 In [build.zig](examples/quickstart/build.zig), after creating `exe` with the standard `target` and `optimize` options, add the module.

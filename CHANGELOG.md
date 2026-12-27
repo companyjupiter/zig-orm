@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.7.0
 
 Pure Zig TLS clients classify server errors, stay connected after them and no longer limit values to 32 KiB. See [errors and session reuse](docs/native.md#errors-and-session-reuse).
 
