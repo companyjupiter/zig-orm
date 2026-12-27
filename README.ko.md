@@ -1,8 +1,8 @@
 # zig-orm
 
-[v3.7.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v3.7.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [공식 문서](https://companyjupiter.github.io/zig-orm/ko.html) · [API](https://companyjupiter.github.io/zig-orm/api/)
+[v3.8.0 릴리스](https://github.com/companyjupiter/zig-orm/releases/tag/v3.8.0) · [변경 기록](CHANGELOG.md) · [기여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md) · [공식 문서](https://companyjupiter.github.io/zig-orm/ko.html) · [API](https://companyjupiter.github.io/zig-orm/api/)
 
-**3.7** — [순수 Zig 드라이버](docs/native.md#errors-and-session-reuse)가 `UniqueViolation`처럼 서버 오류를 구분하고, 오류 뒤에도 연결을 유지합니다. 32KiB가 넘는 값과 `fetchAll`, `fetchOne`, PostgreSQL `RETURNING`도 지원합니다.
+**3.8** — [조인](docs/guide.md#joining-two-models)과 [관계 조회](docs/usage.md#filter-and-limit-relations)에 필터, 정렬, LIMIT을 쓸 수 있습니다. 관계 조회의 LIMIT은 부모 수에 적용되어 자식이 잘리지 않습니다.
 
 **3.6** — 모든 드라이버에서 여러 폭의 정수, enum, Decimal, JSON, UUID, 날짜, 사용자 정의 타입을 [모델 필드](docs/usage.md#field-types)로 쓸 수 있습니다. 기존 서버 테이블은 대부분 캐스팅 없이 읽습니다.
 
@@ -45,7 +45,7 @@ zig build run
 프로젝트 루트에서 아래 명령을 실행하고 변경된 `build.zig.zon`을 커밋하세요.
 
 ```sh
-zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.7.0/zig-orm-3.7.0.tar.gz
+zig fetch --save=zig_orm https://github.com/companyjupiter/zig-orm/releases/download/v3.8.0/zig-orm-3.8.0.tar.gz
 ```
 
 앱의 [build.zig](examples/quickstart/build.zig)에서 `target`, `optimize`를 설정하고 실행 파일 `exe`를 만든 뒤 모듈을 연결하세요.

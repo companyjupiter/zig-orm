@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 3.8.0
 
 Joins and relations can select part of a table. Existing calls keep their SQL.
 
 - `Model.joinWhere` adds filters, sorting, limit and offset to a join. See [joining two models](docs/guide.md#joining-two-models).
 - `Relation.loadWhere` and `planWhere` select parents and children in one query. The limit counts parents. See [filter and limit relations](docs/usage.md#filter-and-limit-relations).
+- `Model.search` with six filters compiles for models that exceeded the compile-time limit.
 
 조인과 관계 조회에 필터, 정렬, LIMIT을 쓸 수 있습니다. 관계 조회의 LIMIT은 부모 수에 적용됩니다. 기존 호출이 만드는 SQL은 그대로입니다.
 
