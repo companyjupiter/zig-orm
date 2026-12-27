@@ -36,6 +36,8 @@ fn use(comptime Driver: type, comptime d: orm.Dialect) type {
             defer stmt.close();
             _ = Wide.whereIn(all, id, Narrow.select(d, &.{.id}, .id), .subquery);
             _ = Wide.summarize(d, id, all[1], true);
+            _ = Wide.joinWhere(d, Copy, .left, id, copied[0], all, copied, .{ .on = &.{.{ .field = copied[1] }}, .filters = &.{.{ .left = .{ .field = id } }}, .limit = 1 });
+            _ = orm.Relation(Wide, id, Copy, copied[0], .many).planWhere(d, .{ .parents = .{ .filters = &.{.{ .field = id }}, .limit = 1 }, .children = .{ .filters = &.{.{ .field = copied[1] }} } });
             _ = Wide.countDistinct(d, all, .{});
         }
         fn writes(db: Driver) !void {

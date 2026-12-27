@@ -225,6 +225,9 @@ fn reads(comptime d: orm.Dialect, gpa: std.mem.Allocator, db: anytype) !void {
     var related = try Links.load(db, gpa, d);
     defer related.deinit();
     try t.expectEqual(4, related.rows.len);
+    var some = try Links.loadWhere(db, gpa, d, .{ .parents = .{ .filters = &.{.{ .field = .id, .op = .gte }}, .bind_limit = true }, .children = .{ .filters = &.{.{ .field = .id, .op = .lt }} } }, .{ 70, 2, 1000 });
+    defer some.deinit();
+    try t.expect(some.rows.len == 2 and some.rows[0].parent.id == 70);
     for (0..4) |fail_index| {
         var failing = std.testing.FailingAllocator.init(gpa, .{ .fail_index = fail_index });
         if (db.fetchAll(failing.allocator(), Page, .{ 70, 10 })) |ok| {

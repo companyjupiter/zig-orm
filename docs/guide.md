@@ -74,7 +74,22 @@ var rows = try db.query(List, .{});
 defer rows.close();
 ```
 
-Both sides may select the same column name. The result exposes `left_id`, `right_id` and `right_title`. A left join makes every right field optional. Use `.inner` for matching rows only. Keys must have the same Zig type after removing optionality. This API currently supports one equality condition across two sources, including self joins.
+Both sides may select the same column name. The result exposes `left_id`, `right_id` and `right_title`. A left join makes every right field optional. Use `.inner` for matching rows only. Keys must have the same Zig type after removing optionality. Both functions join two sources on one pair of keys, including self joins.
+
+Use `joinWhere` to filter, sort and limit joined rows. Each filter and sort field names its side.
+
+```zig
+const Recent = Authors.joinWhere(.sqlite, Books, .left, .id, .author_id,
+    &.{.id}, &.{ .id, .title }, .{
+        .on = &.{.{ .field = .title, .op = .like }},
+        .filters = &.{.{ .left = .{ .field = .id, .op = .gte } }},
+        .order_by = &.{ .{ .left = .{ .field = .id } }, .{ .right = .{ .field = .id, .direction = .desc } } },
+        .bind_limit = true,
+    });
+var recent = try db.query(Recent, .{ "Z%", 1, 20 });
+```
+
+`on` filters the right model inside the join condition, so a left join keeps authors without a matching book. A right-side entry in `filters` is a WHERE condition and drops them. Bind `on` values, `filters` values, limit, then offset. The limit counts joined rows. To limit parents instead, use a [relation](usage.md#filter-and-limit-relations). Databases place NULL differently when sorting.
 
 ### Create tables from models
 
